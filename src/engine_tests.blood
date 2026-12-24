@@ -1,0 +1,614 @@
+namespace teclado_blood_core
+
+priv fn mini_rules_json() -> str {
+    rules_json_with_limit(2u64)
+}
+
+priv fn rules_json_with_limit(limit: u64) -> str {
+    let fold: Vec<RulePair> = Vec.new()
+    let upper: Vec<RulePair> = Vec.new()
+    let cp: u32 = 65u32
+    while cp <= 90u32 {
+        let up_text: str = std.text.from_scalar(cp)
+        let low_text: str = std.text.from_scalar(cp + 32u32)
+        fold.push(RulePair { from: up_text.clone(), to: low_text.clone() })
+        upper.push(RulePair { from: low_text.clone(), to: up_text.clone() })
+        cp += 1u32
+    }
+    fold.push(RulePair { from: "á", to: "a" })
+    fold.push(RulePair { from: "é", to: "e" })
+    fold.push(RulePair { from: "í", to: "i" })
+    fold.push(RulePair { from: "ó", to: "o" })
+    fold.push(RulePair { from: "ú", to: "u" })
+    fold.push(RulePair { from: "ü", to: "u" })
+    fold.push(RulePair { from: "ñ", to: "n" })
+    fold.push(RulePair { from: "Á", to: "a" })
+    fold.push(RulePair { from: "É", to: "e" })
+    fold.push(RulePair { from: "Í", to: "i" })
+    fold.push(RulePair { from: "Ó", to: "o" })
+    fold.push(RulePair { from: "Ú", to: "u" })
+    fold.push(RulePair { from: "Ü", to: "u" })
+    fold.push(RulePair { from: "Ñ", to: "n" })
+    upper.push(RulePair { from: "á", to: "Á" })
+    upper.push(RulePair { from: "é", to: "É" })
+    upper.push(RulePair { from: "í", to: "Í" })
+    upper.push(RulePair { from: "ó", to: "Ó" })
+    upper.push(RulePair { from: "ú", to: "Ú" })
+    upper.push(RulePair { from: "ü", to: "Ü" })
+    upper.push(RulePair { from: "ñ", to: "Ñ" })
+    let plural: Vec<RulePair> = Vec.new()
+    plural.push(RulePair { from: "ces", to: "z" })
+    plural.push(RulePair { from: "es", to: "" })
+    plural.push(RulePair { from: "s", to: "" })
+    let r: RulesJson = RulesJson {
+        schema_version: 1u64,
+        word_chars: "abcdefghijklmnñopqrstuvwxyzáéíóúü",
+        fold,
+        upper,
+        accept_capitalized: true,
+        accept_uppercase: true,
+        accent_edit_cost: 1u64,
+        max_suggestions: limit,
+        max_edits_cap: 4u64,
+        plural_rules: plural,
+    }
+    std.json.encode<RulesJson>(r)
+}
+
+priv fn mini_lexicon_text() -> str {
+    let out: str = std.text.with_capacity(256u64)
+    out.push("casa\t100\n")
+    out.push("canto\t200\n")
+    out.push("ca\t10\n")
+    out.push("hola\t80\n")
+    out.push("perro\t70\n")
+    out.push("perros\t20\n")
+    out.push("luz\t40\n")
+    out.push("mañana\t60\n")
+    out.push("canción\t30\n")
+    out.push("gobierno\t90\n")
+    out.push("acción\t35\n")
+    out.push("son\t500\n")
+    out.push("recomendaciones\t35\n")
+    out.push("muy\t400\n")
+    out.push("los\t300\n")
+    out.push("las\t250\n")
+    out
+}
+
+priv fn mini_ngrams_text() -> str {
+    let out: str = std.text.with_capacity(256u64)
+    out.push("el perro\tcome\t9\n")
+    out.push("el perro\tes\t4\n")
+    out.push("perro\tes\t7\n")
+    out.push("perro\tcome\t3\n")
+    out.push("son recomendaciones\tmuy\t50\n")
+    out.push("son recomendaciones\tlos\t40\n")
+    out.push("son recomendaciones\tlas\t30\n")
+    out.push("recomendaciones\tmuy\t20\n")
+    out.push("recomendaciones\tpara\t10\n")
+    out.push("casa\tde\t5\n")
+    out
+}
+
+priv fn cyr_rules_json() -> str {
+    let fold: Vec<RulePair> = Vec.new()
+    let upper: Vec<RulePair> = Vec.new()
+    fold.push(RulePair { from: "К", to: "к" })
+    fold.push(RulePair { from: "О", to: "о" })
+    fold.push(RulePair { from: "Т", to: "т" })
+    fold.push(RulePair { from: "И", to: "и" })
+    fold.push(RulePair { from: "М", to: "м" })
+    fold.push(RulePair { from: "Р", to: "р" })
+    upper.push(RulePair { from: "к", to: "К" })
+    upper.push(RulePair { from: "о", to: "О" })
+    upper.push(RulePair { from: "т", to: "Т" })
+    upper.push(RulePair { from: "и", to: "И" })
+    upper.push(RulePair { from: "м", to: "М" })
+    upper.push(RulePair { from: "р", to: "Р" })
+    let plural: Vec<RulePair> = Vec.new()
+    let r: RulesJson = RulesJson {
+        schema_version: 1u64,
+        word_chars: "котмир",
+        fold,
+        upper,
+        accept_capitalized: true,
+        accept_uppercase: true,
+        accent_edit_cost: 1u64,
+        max_suggestions: 4u64,
+        max_edits_cap: 4u64,
+        plural_rules: plural,
+    }
+    std.json.encode<RulesJson>(r)
+}
+
+priv fn cyr_lexicon_text() -> str {
+    let out: str = std.text.with_capacity(64u64)
+    out.push("кот\t100\n")
+    out.push("кит\t90\n")
+    out.push("мир\t80\n")
+    out.push("рот\t70\n")
+    out
+}
+
+priv fn cyr_ngrams_text() -> str {
+    let out: str = std.text.with_capacity(32u64)
+    out.push("кот\tмир\t5\n")
+    out
+}
+
+priv fn write_pack_text(
+    root: str,
+    rules_text: str,
+    lexicon_text: str,
+    ngrams_text: str
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rf: Vec<u8> = std.bytes.of_str(rules_text)
+    let lf: Vec<u8> = std.bytes.of_str(lexicon_text)
+    let nf: Vec<u8> = std.bytes.of_str(ngrams_text)
+    let files: Vec<ManifestFile> = Vec.new()
+    files.push(ManifestFile {
+        path: "rules.json",
+        size: rf.len(),
+        sha256: std.enc.hex_32(std.crypto.sha256(rf.view_of())),
+    })
+    files.push(ManifestFile {
+        path: "lexicon.txt",
+        size: lf.len(),
+        sha256: std.enc.hex_32(std.crypto.sha256(lf.view_of())),
+    })
+    files.push(ManifestFile {
+        path: "ngrams.txt",
+        size: nf.len(),
+        sha256: std.enc.hex_32(std.crypto.sha256(nf.view_of())),
+    })
+    let manifest: Manifest = Manifest {
+        schema_version: 1u64,
+        id: "mini",
+        version: "0.1.0",
+        layout: "test",
+        license: "CC0-1.0",
+        source: "test",
+        attribution: "test",
+        files,
+    }
+    let manifest_text: str = std.json.encode<Manifest>(manifest)
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.write(std.path.join(root, "manifest.json"), std.bytes.of_str(manifest_text))?
+    std.sys.Fs.write(std.path.join(root, "rules.json"), rf)?
+    std.sys.Fs.write(std.path.join(root, "lexicon.txt"), lf)?
+    std.sys.Fs.write(std.path.join(root, "ngrams.txt"), nf)?
+}
+
+priv fn write_mini_pack(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_pack_text(root, mini_rules_json(), mini_lexicon_text(), mini_ngrams_text())?
+}
+
+test "loads a valid in-memory pack and exposes its manifest" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert manifest_id(engine) == "mini"
+        assert manifest_version(engine) == "0.1.0"
+        assert manifest_layout(engine) == "test"
+        assert engine_schema_version(engine) == 1u64
+        assert engine_word_count(engine) == 16u64
+        assert engine_ngram_count(engine) == 10u64
+    }
+}
+
+test "predict ranks by frequency, applies prefix case and honors the limit" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        let lower: Vec<str> = engine.predict("ca")
+        assert lower.len() == 2u64
+        assert lower[0] == "canto" && lower[1] == "casa"
+        let titled: Vec<str> = engine.predict("Ca")
+        assert titled.len() == 2u64
+        assert titled[0] == "Canto" && titled[1] == "Casa"
+        let upper: Vec<str> = engine.predict("CA")
+        assert upper.len() == 2u64
+        assert upper[0] == "CANTO" && upper[1] == "CASA"
+        let hol: Vec<str> = engine.predict("hol")
+        assert hol.len() == 1u64 && hol[0] == "hola"
+        let accent: Vec<str> = engine.predict("mann")
+        assert accent.len() == 0u64
+        let con: Vec<str> = engine.predict("canci")
+        assert con.len() == 1u64 && con[0] == "canción"
+    }
+}
+
+test "predict prioritizes a frequent exact prefix word with extra and floor rules" {
+    provide { std.sys.MemFs } {
+        let lex: str = std.text.with_capacity(128u64)
+        lex.push("va\t1000\n")
+        lex.push("varios\t8000\n")
+        lex.push("vale\t4000\n")
+        lex.push("vas\t2000\n")
+        lex.push("vata\t40\n")
+        lex.push("vayan\t10\n")
+        lex.push("ah\t2000\n")
+        lex.push("ahora\t25000\n")
+        lex.push("ahí\t7000\n")
+        lex.push("ahorrar\t90\n")
+        lex.push("sol\t900\n")
+        lex.push("solo\t110\n")
+        lex.push("solitario\t24\n")
+        write_pack_text("/prio", rules_json_with_limit(10u64), lex, "va\ta\t1\n")?
+        let engine: Engine = Engine.load("/prio")?
+        let va: Vec<str> = engine.predict("va")
+        assert va.len() == 4u64
+        assert va[0] == "va" && va[1] == "vale" && va[2] == "vas" && va[3] == "varios"
+        let ah: Vec<str> = engine.predict("ah")
+        assert ah.len() == 3u64
+        assert ah[0] == "ah" && ah[1] == "ahí" && ah[2] == "ahora"
+        let sol: Vec<str> = engine.predict("sol")
+        assert sol.len() == 2u64
+        assert sol[0] == "sol" && sol[1] == "solo"
+        let ca: Vec<str> = engine.predict("ca")
+        assert ca.len() == 0u64
+    }
+}
+
+test "next_words uses context then backs off to the current word" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        let ctx: Vec<str> = engine.next_words("el", "perro")
+        assert ctx.len() == 2u64
+        assert ctx[0] == "come" && ctx[1] == "es"
+        let back: Vec<str> = engine.next_words("zzz", "perro")
+        assert back.len() == 2u64
+        assert back[0] == "es" && back[1] == "come"
+        let pair: Vec<str> = engine.next_words("son", "recomendaciones")
+        assert pair.len() == 2u64
+        assert pair[0] == "muy" && pair[1] == "los"
+        let one: Vec<str> = engine.next_words("son", "recomendaciones")
+        assert one[0] == "muy"
+        let none: Vec<str> = engine.next_words("zzz", "qqq")
+        assert none.len() == 0u64
+    }
+}
+
+test "autocorrect fixes typos, keeps valid words and follows pack case/accent rules" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert engine.autocorrect("hola", 1u64) is Option.None
+        assert engine.autocorrect("Hola", 1u64) is Option.None
+        assert engine.autocorrect("HOLA", 1u64) is Option.None
+        assert engine.autocorrect("perro", 1u64) is Option.None
+        match engine.autocorrect("perrro", 1u64) {
+            .Some(word) => assert word == "perro",
+            .None => assert false,
+        }
+        match engine.autocorrect("Perrro", 1u64) {
+            .Some(word) => assert word == "Perro",
+            .None => assert false,
+        }
+        match engine.autocorrect("PERRRO", 1u64) {
+            .Some(word) => assert word == "PERRO",
+            .None => assert false,
+        }
+        match engine.autocorrect("gobirno", 1u64) {
+            .Some(word) => assert word == "gobierno",
+            .None => assert false,
+        }
+        match engine.autocorrect("accion", 1u64) {
+            .Some(word) => assert word == "acción",
+            .None => assert false,
+        }
+        match engine.autocorrect("Accion", 1u64) {
+            .Some(word) => assert word == "Acción",
+            .None => assert false,
+        }
+        match engine.autocorrect("manana", 1u64) {
+            .Some(word) => assert word == "mañana",
+            .None => assert false,
+        }
+        assert engine.autocorrect("perrro", 0u64) is Option.None
+        assert engine.autocorrect("qqqqqqqqqq", 1u64) is Option.None
+    }
+}
+
+test "autocorrect counts edits in unicode scalars on a non-ascii pack" {
+    provide { std.sys.MemFs } {
+        write_pack_text("/cyr", cyr_rules_json(), cyr_lexicon_text(), cyr_ngrams_text())?
+        let engine: Engine = Engine.load("/cyr")?
+        assert engine.is_known("кот")
+        match engine.autocorrect("коот", 1u64) {
+            .Some(w) => assert w == "кот",
+            .None => assert false,
+        }
+        match engine.autocorrect("кт", 1u64) {
+            .Some(w) => assert w == "кот",
+            .None => assert false,
+        }
+        match engine.autocorrect("кат", 1u64) {
+            .Some(w) => assert w == "кот",
+            .None => assert false,
+        }
+        match engine.autocorrect("мри", 1u64) {
+            .Some(w) => assert w == "мир",
+            .None => assert false,
+        }
+        match engine.autocorrect("КООТ", 1u64) {
+            .Some(w) => assert w == "КОТ",
+            .None => assert false,
+        }
+        assert engine.autocorrect("кооот", 1u64) is Option.None
+        match engine.autocorrect("кооот", 2u64) {
+            .Some(w) => assert w == "кот",
+            .None => assert false,
+        }
+    }
+}
+
+test "plural rules make valid plural forms without explicit lexicon entries" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert engine.is_known("casas")
+        assert engine.is_known("luces")
+        assert engine.is_known("perros")
+        assert !engine.is_known("perrros")
+        assert engine.autocorrect("casas", 1u64) is Option.None
+        assert engine.autocorrect("luces", 1u64) is Option.None
+        let seg: Vec<str> = engine.segment("luces")
+        assert seg.len() == 1u64 && seg[0] == "luces"
+    }
+}
+
+test "segmentation splits concatenated text into known words" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        let seg: Vec<str> = engine.segment("sonrecomendaciones")
+        assert seg.len() == 2u64
+        assert seg[0] == "son" && seg[1] == "recomendaciones"
+        let seg2: Vec<str> = engine.segment("holaperro")
+        assert seg2.len() == 2u64
+        assert seg2[0] == "hola" && seg2[1] == "perro"
+        let seg3: Vec<str> = engine.segment("hola")
+        assert seg3.len() == 1u64 && seg3[0] == "hola"
+        let seg4: Vec<str> = engine.segment("xyz")
+        assert seg4.len() == 0u64
+        let seg5: Vec<str> = engine.segment("")
+        assert seg5.len() == 0u64
+    }
+}
+
+priv fn same_str_vec(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn same_option_str(a: Option<str>, b: Option<str>) -> bool {
+    match a {
+        .Some(x) => match b {
+            .Some(y) => x == y,
+            .None => false,
+        },
+        .None => match b {
+            .Some(_) => false,
+            .None => true,
+        },
+    }
+}
+
+priv fn suggest_matches_components(
+    engine: Engine,
+    text: str,
+    max_edits: u64,
+    want_autocorrect: bool
+) -> bool {
+    let got: SuggestResult = engine.suggest(text, max_edits, want_autocorrect)
+    let want_candidates: Vec<str> = engine.predict(text)
+    let want_correction: Option<str> = if want_autocorrect {
+        engine.autocorrect(text, max_edits)
+    } else {
+        Option.None
+    }
+    same_str_vec(got.candidates, want_candidates)
+        && same_option_str(got.correction, want_correction)
+}
+
+test "suggest fuses folded prediction and correction on the mini pack" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        let hol0: SuggestResult = engine.suggest("hol", 1u64, false)
+        assert hol0.correction is Option.None
+        assert hol0.candidates.len() == 1u64 && hol0.candidates[0] == "hola"
+        let hol1: SuggestResult = engine.suggest("hol", 1u64, true)
+        match hol1.correction {
+            .Some(w) => assert w == "hola",
+            .None => assert false,
+        }
+        assert hol1.candidates.len() == 1u64 && hol1.candidates[0] == "hola"
+        let valid: SuggestResult = engine.suggest("hola", 1u64, true)
+        assert valid.correction is Option.None
+        assert valid.candidates.len() == 1u64 && valid.candidates[0] == "hola"
+        let typo0: SuggestResult = engine.suggest("perrro", 1u64, false)
+        assert typo0.correction is Option.None && typo0.candidates.len() == 0u64
+        let typo1: SuggestResult = engine.suggest("perrro", 1u64, true)
+        match typo1.correction {
+            .Some(w) => assert w == "perro",
+            .None => assert false,
+        }
+        assert typo1.candidates.len() == 0u64
+        let accent: SuggestResult = engine.suggest("manana", 1u64, true)
+        match accent.correction {
+            .Some(w) => assert w == "mañana",
+            .None => assert false,
+        }
+        assert accent.candidates.len() == 1u64 && accent.candidates[0] == "mañana"
+        let ca: SuggestResult = engine.suggest("ca", 1u64, false)
+        assert ca.candidates.len() == 2u64
+        assert ca.candidates[0] == "canto" && ca.candidates[1] == "casa"
+        let known_ca: SuggestResult = engine.suggest("ca", 1u64, true)
+        assert known_ca.correction is Option.None
+        assert suggest_matches_components(engine, "hol", 1u64, true)
+        assert suggest_matches_components(engine, "hol", 1u64, false)
+        assert suggest_matches_components(engine, "perrro", 1u64, true)
+        assert suggest_matches_components(engine, "perrro", 1u64, false)
+        assert suggest_matches_components(engine, "perrro", 0u64, true)
+        assert suggest_matches_components(engine, "hola", 1u64, true)
+        assert suggest_matches_components(engine, "HOL", 1u64, true)
+        assert suggest_matches_components(engine, "ca", 1u64, true)
+        assert suggest_matches_components(engine, "casas", 1u64, true)
+        assert suggest_matches_components(engine, "manana", 1u64, true)
+        assert suggest_matches_components(engine, "qqqqqqq", 1u64, true)
+        assert suggest_matches_components(engine, "", 1u64, true)
+    }
+}
+
+test "suggest matches predict and autocorrect on a non-ascii pack" {
+    provide { std.sys.MemFs } {
+        write_pack_text("/cyr", cyr_rules_json(), cyr_lexicon_text(), cyr_ngrams_text())?
+        let engine: Engine = Engine.load("/cyr")?
+        assert suggest_matches_components(engine, "коот", 1u64, true)
+        assert suggest_matches_components(engine, "КООТ", 1u64, true)
+        assert suggest_matches_components(engine, "кт", 1u64, true)
+        let fixed: SuggestResult = engine.suggest("коот", 1u64, true)
+        match fixed.correction {
+            .Some(w) => assert w == "кот",
+            .None => assert false,
+        }
+        assert fixed.candidates.len() == 0u64
+        let nofix: SuggestResult = engine.suggest("коот", 1u64, false)
+        assert nofix.correction is Option.None
+    }
+}
+
+test "real spanish pack suggest matches predict plus autocorrect" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        assert suggest_matches_components(engine, "hol", 1u64, true)
+        assert suggest_matches_components(engine, "hol", 1u64, false)
+        assert suggest_matches_components(engine, "Hol", 1u64, true)
+        assert suggest_matches_components(engine, "HOL", 1u64, true)
+        assert suggest_matches_components(engine, "perrro", 1u64, true)
+        assert suggest_matches_components(engine, "perrro", 1u64, false)
+        assert suggest_matches_components(engine, "Perrro", 1u64, true)
+        assert suggest_matches_components(engine, "PERRRO", 1u64, true)
+        assert suggest_matches_components(engine, "hola", 1u64, true)
+        assert suggest_matches_components(engine, "xqz", 1u64, true)
+        assert suggest_matches_components(engine, "h", 1u64, true)
+        assert suggest_matches_components(engine, "h", 1u64, false)
+        assert suggest_matches_components(engine, "canci", 1u64, true)
+        assert suggest_matches_components(engine, "accion", 1u64, true)
+        assert suggest_matches_components(engine, "manana", 1u64, true)
+        assert suggest_matches_components(engine, "casas", 1u64, true)
+        assert suggest_matches_components(engine, "perrrro", 2u64, true)
+        assert suggest_matches_components(engine, "perrro", 0u64, true)
+        assert suggest_matches_components(engine, "", 1u64, true)
+        let hol0: SuggestResult = engine.suggest("hol", 1u64, false)
+        assert hol0.correction is Option.None
+        assert hol0.candidates.len() >= 1u64 && hol0.candidates[0] == "hola"
+        let hol1: SuggestResult = engine.suggest("hol", 1u64, true)
+        assert hol1.candidates.len() >= 1u64 && hol1.candidates[0] == "hola"
+        match hol1.correction {
+            .Some(w) => assert w == "hoy",
+            .None => assert false,
+        }
+        let perrro: SuggestResult = engine.suggest("perrro", 1u64, true)
+        match perrro.correction {
+            .Some(w) => assert w == "perro",
+            .None => assert false,
+        }
+        assert perrro.candidates.len() == 0u64
+        let hola: SuggestResult = engine.suggest("hola", 1u64, true)
+        assert hola.correction is Option.None
+        assert hola.candidates.len() >= 1u64 && hola.candidates[0] == "hola"
+        let typo0: SuggestResult = engine.suggest("perrro", 1u64, false)
+        assert typo0.correction is Option.None && typo0.candidates.len() == 0u64
+        let xqz: SuggestResult = engine.suggest("xqz", 1u64, true)
+        assert xqz.correction is Option.None && xqz.candidates.len() == 0u64
+    }
+}
+
+test "pack loading rejects missing, corrupted and invalid manifests" {
+    provide { std.sys.MemFs } {
+        assert try { let _ = Engine.load("/missing")?; false } catch {
+            EngineError.Io => true,
+            _ => ?,
+        }
+        write_mini_pack("/tamper")?
+        std.sys.Fs.write("/tamper/lexicon.txt", std.bytes.of_str("casa\t999\n"))?
+        assert try { let _ = Engine.load("/tamper")?; false } catch {
+            EngineError.BadSize | EngineError.BadHash => true,
+            _ => ?,
+        }
+        write_mini_pack("/tamper2")?
+        let original: str = std.sys.Fs.read_text("/tamper2/lexicon.txt")?
+        let mutated: str = original.replace("casa\t100", "casa\t101")
+        assert mutated.len() == original.len()
+        std.sys.Fs.write("/tamper2/lexicon.txt", std.bytes.of_str(mutated))?
+        assert try { let _ = Engine.load("/tamper2")?; false } catch {
+            EngineError.BadHash => true,
+            _ => ?,
+        }
+        write_mini_pack("/badjson")?
+        std.sys.Fs.write("/badjson/manifest.json", std.bytes.of_str("{"))?
+        assert try { let _ = Engine.load("/badjson")?; false } catch {
+            EngineError.BadJson => true,
+            _ => ?,
+        }
+        write_mini_pack("/badmanifest")?
+        std.sys.Fs.write(
+            "/badmanifest/manifest.json",
+            std.bytes.of_str("{\"schema_version\":1,\"id\":\"\",\"version\":\"1\",\"layout\":\"x\",\"license\":\"x\",\"source\":\"x\",\"attribution\":\"x\",\"files\":[]}"),
+        )?
+        assert try { let _ = Engine.load("/badmanifest")?; false } catch {
+            EngineError.InvalidManifest => true,
+            _ => ?,
+        }
+        write_mini_pack("/missingfile")?
+        let mf: str = std.sys.Fs.read_text("/missingfile/manifest.json")?
+        let m: Manifest = std.json.decode<Manifest>(mf)?
+        let xb: Vec<u8> = std.bytes.of_str("x")
+        m.files.push(ManifestFile {
+            path: "absent.txt",
+            size: 1u64,
+            sha256: std.enc.hex_32(std.crypto.sha256(xb.view_of())),
+        })
+        std.sys.Fs.write("/missingfile/manifest.json", std.bytes.of_str(std.json.encode<Manifest>(m)))?
+        assert try { let _ = Engine.load("/missingfile")?; false } catch {
+            EngineError.MissingFile => true,
+            _ => ?,
+        }
+        write_pack_text("/badrules", "not json", mini_lexicon_text(), mini_ngrams_text())?
+        assert try { let _ = Engine.load("/badrules")?; false } catch {
+            EngineError.InvalidRules => true,
+            _ => ?,
+        }
+        write_pack_text("/badlex", mini_rules_json(), "casa\tnope\n", mini_ngrams_text())?
+        assert try { let _ = Engine.load("/badlex")?; false } catch {
+            EngineError.BadLexicon => true,
+            _ => ?,
+        }
+        write_pack_text("/badngrams", mini_rules_json(), mini_lexicon_text(), "solo_una_columna\n")?
+        assert try { let _ = Engine.load("/badngrams")?; false } catch {
+            EngineError.BadNgrams => true,
+            _ => ?,
+        }
+        write_mini_pack("/traversal")?
+        let mf2: str = std.sys.Fs.read_text("/traversal/manifest.json")?
+        let m2: Manifest = std.json.decode<Manifest>(mf2)?
+        m2.files.push(ManifestFile {
+            path: "../escape",
+            size: 1u64,
+            sha256: std.enc.hex_32(std.crypto.sha256(xb.view_of())),
+        })
+        std.sys.Fs.write("/traversal/manifest.json", std.bytes.of_str(std.json.encode<Manifest>(m2)))?
+        assert try { let _ = Engine.load("/traversal")?; false } catch {
+            EngineError.InvalidManifest => true,
+            _ => ?,
+        }
+    }
+}

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "word_chars": "abcdefghijklmnopqrstuvwxyz'",
+  "fold": [
+    {"from": "A", "to": "a"}, {"from": "B", "to": "b"}, {"from": "C", "to": "c"},
+    {"from": "D", "to": "d"}, {"from": "E", "to": "e"}, {"from": "F", "to": "f"},
+    {"from": "G", "to": "g"}, {"from": "H", "to": "h"}, {"from": "I", "to": "i"},
+    {"from": "J", "to": "j"}, {"from": "K", "to": "k"}, {"from": "L", "to": "l"},
+    {"from": "M", "to": "m"}, {"from": "N", "to": "n"}, {"from": "O", "to": "o"},
+    {"from": "P", "to": "p"}, {"from": "Q", "to": "q"}, {"from": "R", "to": "r"},
+    {"from": "S", "to": "s"}, {"from": "T", "to": "t"}, {"from": "U", "to": "u"},
+    {"from": "V", "to": "v"}, {"from": "W", "to": "w"}, {"from": "X", "to": "x"},
+    {"from": "Y", "to": "y"}, {"from": "Z", "to": "z"},
+    {"from": "’", "to": "'"}
+  ],
+  "upper": [
+    {"from": "a", "to": "A"}, {"from": "b", "to": "B"}, {"from": "c", "to": "C"},
+    {"from": "d", "to": "D"}, {"from": "e", "to": "E"}, {"from": "f", "to": "F"},
+    {"from": "g", "to": "G"}, {"from": "h", "to": "H"}, {"from": "i", "to": "I"},
+    {"from": "j", "to": "J"}, {"from": "k", "to": "K"}, {"from": "l", "to": "L"},
+    {"from": "m", "to": "M"}, {"from": "n", "to": "N"}, {"from": "o", "to": "O"},
+    {"from": "p", "to": "P"}, {"from": "q", "to": "Q"}, {"from": "r", "to": "R"},
+    {"from": "s", "to": "S"}, {"from": "t", "to": "T"}, {"from": "u", "to": "U"},
+    {"from": "v", "to": "V"}, {"from": "w", "to": "W"}, {"from": "x", "to": "X"},
+    {"from": "y", "to": "Y"}, {"from": "z", "to": "Z"}
+  ],
+  "accept_capitalized": true,
+  "accept_uppercase": true,
+  "accent_edit_cost": 1,
+  "max_suggestions": 10,
+  "max_edits_cap": 4,
+  "plural_rules": [
+    {"from": "ies", "to": "y"},
+    {"from": "es", "to": ""},
+    {"from": "s", "to": ""}
+  ]
+}

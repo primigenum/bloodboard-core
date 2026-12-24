@@ -1,0 +1,210 @@
+namespace teclado_blood_core
+
+/// Strict UTF-8 decode of caller bytes, or `None` on malformed input.
+pub fn wire_strict_utf8(raw: [u8]) -> Option<str> {
+    try {
+        Option.Some(std.text.from_utf8_slice(raw)?)
+    } catch {
+        std.Malformed { .. } => Option.None,
+    }
+}
+
+/// True for a non-empty absolute path without NUL bytes.
+pub fn wire_dir_valid(dir: str) -> bool {
+    if dir.len() == 0u64 || !dir.starts_with("/") { return false }
+    let raw: [u8] = dir
+    for i in 0u64..raw.len() {
+        if raw[i] == 0u8 { return false }
+    }
+    true
+}
+
+/// Copies `bytes` into `out` when it fits; returns `-2` when the buffer is too small,
+/// otherwise the number of bytes written.
+pub fn wire_write_out(mut out: [u8], bytes: Vec<u8>) -> i64 {
+    let total: u64 = bytes.len()
+    if total > out.len { return -2i64 }
+    let src: [u8] = bytes.view_of()
+    let i: u64 = 0u64
+    while i < total {
+        out[i] = src[i]
+        i += 1u64
+    }
+    total.to_i64()
+}
+
+priv fn encode_candidates(candidates: Vec<str>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(32u64)
+    for i in 0u64..candidates.len() {
+        if i > 0u64 { out.push_byte(10u8) }
+        let text: str = candidates[i].clone()
+        out.push_str(text)
+    }
+    out
+}
+
+/// Wire for `suggest`: a `=`/`=<correction>` header line terminated by `\n`, followed
+/// by the same newline-separated candidate bytes as `predict`.
+priv fn encode_suggest(correction: Option<str>, candidates: Vec<str>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(32u64)
+    out.push_byte(61u8)
+    match correction {
+        .Some(word) => out.push_str(word),
+        .None => {}
+    }
+    out.push_byte(10u8)
+    for i in 0u64..candidates.len() {
+        if i > 0u64 { out.push_byte(10u8) }
+        let text: str = candidates[i].clone()
+        out.push_str(text)
+    }
+    out
+}
+
+/// Loads a pack directory and writes the raw `std.hot` handle into `out_handle`.
+/// Returns `0` on success, `-1` on a null `out_handle`, invalid arguments or an
+/// invalid/incomplete pack without writing `out_handle` on error.
+/// `Option` keeps a C `NULL` out-parameter in the ABI without the entry wrapper's
+/// non-null trap, so `out_handle == NULL` reaches the `-1` return path.
+@export("teclado_blood_init")
+pub fn c_init(dir: [u8], out_handle: Option<std.ffi.MutPtr<u64>>) -> i64 {
+    let slot: std.ffi.MutPtr<u64> = match out_handle {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    if slot.is_null() { return -1i64 }
+    let dir_str: str = match wire_strict_utf8(dir) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    if !wire_dir_valid(dir_str) {
+        return -1i64
+    }
+    provide { std.sys.SystemFs } {
+        let engine: Engine = try {
+            Engine.load(dir_str)?
+        } catch {
+            EngineError.Io | EngineError.BadJson | EngineError.InvalidManifest
+                | EngineError.InvalidRules | EngineError.BadLexicon | EngineError.BadNgrams
+                | EngineError.MissingFile | EngineError.BadSize | EngineError.BadHash => return -1i64,
+        }
+        if engine_schema_version(engine) != 1u64 { return -1i64 }
+        match std.hot.try_box_new<Engine>(move engine) {
+            .Ok(handle) => {
+                provide { std.Unsafe } {
+                    slot.write(handle)
+                }
+                0i64
+            },
+            .Err(_) => -1i64,
+        }
+    }
+}
+
+/// Prefix completions as UTF-8 candidates separated by `\n` (no trailing newline).
+@export("teclado_blood_predict")
+pub fn c_predict(handle: u64, prefix: [u8], mut out: [u8]) -> i64 {
+    let prefix_str: str = match wire_strict_utf8(prefix) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let encoded: Vec<u8> = match std.hot.try_with_box<Engine, Vec<u8>>(
+        handle,
+        |engine: Engine| -> Vec<u8> {
+            encode_candidates(engine.predict(prefix_str))
+        },
+    ) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    wire_write_out(mut out, encoded)
+}
+
+/// Next-word candidates for the two-word context `(prev, current)`, newline separated.
+@export("teclado_blood_next_words")
+pub fn c_next_words(
+    handle: u64,
+    prev: [u8],
+    current: [u8],
+    mut out: [u8]
+) -> i64 {
+    let prev_str: str = match wire_strict_utf8(prev) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let cur_str: str = match wire_strict_utf8(current) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let encoded: Vec<u8> = match std.hot.try_with_box<Engine, Vec<u8>>(
+        handle,
+        |engine: Engine| -> Vec<u8> {
+            encode_candidates(engine.next_words(prev_str, cur_str))
+        },
+    ) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    wire_write_out(mut out, encoded)
+}
+
+/// Corrected word bytes, `0` when the word is valid or no correction fits `max_edits`.
+@export("teclado_blood_autocorrect")
+pub fn c_autocorrect(handle: u64, word: [u8], max_edits: u32, mut out: [u8]) -> i64 {
+    let word_str: str = match wire_strict_utf8(word) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let encoded: Vec<u8> = match std.hot.try_with_box<Engine, Vec<u8>>(
+        handle,
+        |engine: Engine| -> Vec<u8> {
+            match engine.autocorrect(word_str, max_edits.to_u64()) {
+                .Some(fixed) => std.bytes.of_str(fixed),
+                .None => Vec.new(),
+            }
+        },
+    ) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    wire_write_out(mut out, encoded)
+}
+
+/// Fused prefix candidates and optional autocorrection. Wire: `=` or `=<correction>`
+/// header line, `\n`, then the `predict` candidate lines. `=` is reserved by rules
+/// validation and never occurs in a candidate word.
+@export("teclado_blood_suggest")
+pub fn c_suggest(
+    handle: u64,
+    text: [u8],
+    max_edits: u32,
+    want_autocorrect: i32,
+    mut out: [u8]
+) -> i64 {
+    let text_str: str = match wire_strict_utf8(text) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let encoded: Vec<u8> = match std.hot.try_with_box<Engine, Vec<u8>>(
+        handle,
+        |engine: Engine| -> Vec<u8> {
+            let result: SuggestResult = engine.suggest(
+                text_str,
+                max_edits.to_u64(),
+                want_autocorrect != 0i32,
+            )
+            encode_suggest(result.correction, result.candidates)
+        },
+    ) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    wire_write_out(mut out, encoded)
+}
+
+/// Releases the engine box; safe on `0` and on already-closed or invalid handles.
+@export("teclado_blood_close")
+pub fn c_close(handle: u64) {
+    if handle == 0u64 { return }
+    let _ = std.hot.try_box_drop<Engine>(handle)
+}

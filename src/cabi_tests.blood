@@ -1,0 +1,325 @@
+namespace teclado_blood_core
+
+/// Test-only libc bridge so Blood unit tests can hand `teclado_blood_init` a real
+/// writable `uint64_t *` slot, exactly as a C caller does.
+priv extern service CabiHeap {
+    fn alloc(mut out: Option<std.ffi.MutPtr<u64>>, align: std.ffi.CSize, size: std.ffi.CSize) -> i32 = "posix_memalign";
+    fn release(p: std.ffi.MutPtr<u64>) = "free";
+}
+
+priv fn cb_contains(xs: Vec<str>, s: str) -> bool {
+    for x in xs {
+        if x == s { return true }
+    }
+    false
+}
+
+priv fn cb_bytes_eq(raw: [u8], s: str) -> bool {
+    let b: [u8] = s
+    if raw.len != b.len { return false }
+    for i in 0u64..raw.len {
+        if raw[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn cb_decode(raw: [u8]) -> Option<str> {
+    wire_strict_utf8(raw)
+}
+
+priv fn cb_slice_eq(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0u64..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn cb_wire_matches(
+    pred: [u8],
+    plen: i64,
+    corr: [u8],
+    clen: i64,
+    sug: [u8],
+    slen: i64,
+    want: i32
+) -> bool {
+    if plen < 0i64 || clen < 0i64 || slen < 0i64 { return false }
+    let expected: [u8; 4096] = [0u8; 4096]
+    let elen: u64 = 0u64
+    expected[elen] = 61u8
+    elen += 1u64
+    if want != 0i32 && clen > 0i64 {
+        let ci: u64 = 0u64
+        while ci < clen.to_u64() {
+            expected[elen] = corr[ci]
+            elen += 1u64
+            ci += 1u64
+        }
+    }
+    expected[elen] = 10u8
+    elen += 1u64
+    let pi: u64 = 0u64
+    while pi < plen.to_u64() {
+        expected[elen] = pred[pi]
+        elen += 1u64
+        pi += 1u64
+    }
+    if slen.to_u64() != elen { return false }
+    cb_slice_eq(sug[0u64..elen], expected[0u64..elen])
+}
+
+test "wire helpers validate utf8, directory paths and output buffers" {
+    match wire_strict_utf8(b"hola") {
+        .Some(v) => assert v == "hola",
+        .None => assert false,
+    }
+    let bad_ff: Vec<u8> = Vec.with_capacity(1u64)
+    bad_ff.push_byte(0xFFu8)
+    assert cb_decode(bad_ff.view_of()) is Option.None
+    let bad_trunc: Vec<u8> = Vec.with_capacity(1u64)
+    bad_trunc.push_byte(0xC3u8)
+    assert cb_decode(bad_trunc.view_of()) is Option.None
+    let bad_cont: Vec<u8> = Vec.with_capacity(1u64)
+    bad_cont.push_byte(0x80u8)
+    assert cb_decode(bad_cont.view_of()) is Option.None
+    let overlong: Vec<u8> = Vec.with_capacity(2u64)
+    overlong.push_byte(0xC0u8)
+    overlong.push_byte(0xAFu8)
+    assert cb_decode(overlong.view_of()) is Option.None
+    let surrogate: Vec<u8> = Vec.with_capacity(3u64)
+    surrogate.push_byte(0xEDu8)
+    surrogate.push_byte(0xA0u8)
+    surrogate.push_byte(0x80u8)
+    assert cb_decode(surrogate.view_of()) is Option.None
+    let valid_two: Vec<u8> = Vec.with_capacity(2u64)
+    valid_two.push_byte(0xC3u8)
+    valid_two.push_byte(0xB1u8)
+    match cb_decode(valid_two.view_of()) {
+        .Some(v) => assert v == "ñ",
+        .None => assert false,
+    }
+    assert wire_dir_valid("/a/b")
+    assert !wire_dir_valid("")
+    assert !wire_dir_valid("relative/path")
+    let with_nul: Vec<u8> = Vec.with_capacity(3u64)
+    with_nul.push_byte(47u8)
+    with_nul.push_byte(0u8)
+    with_nul.push_byte(97u8)
+    match cb_decode(with_nul.view_of()) {
+        .Some(v) => assert !wire_dir_valid(v),
+        .None => assert false,
+    }
+    let payload: Vec<u8> = std.bytes.of_str("abc")
+    let tiny: [u8; 2] = [0u8; 2]
+    assert wire_write_out(mut tiny, payload) == -2i64
+    assert tiny[0] == 0u8 && tiny[1] == 0u8
+    let exact: [u8; 3] = [0u8; 3]
+    assert wire_write_out(mut exact, payload) == 3i64
+    assert cb_bytes_eq(exact[0u64..3u64], "abc")
+    let big: [u8; 8] = [9u8; 8]
+    let small_payload: Vec<u8> = std.bytes.of_str("xy")
+    assert wire_write_out(mut big, small_payload) == 2i64
+    assert cb_bytes_eq(big[0u64..2u64], "xy")
+}
+
+test "cabi suggest emits a header plus predict lines and matches components" {
+    provide { std.sys.SystemFs } {
+        let abs: str = std.sys.Fs.resolve("packs/es")?
+        let dir_bytes: [u8] = abs
+        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+        provide { CabiHeap } {
+            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
+            assert rc == 0
+        }
+        let Option.Some(slot_ptr) = slot else { assert false; return }
+        assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
+        let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert h != 0u64
+        let out: [u8; 512] = [0u8; 512]
+        assert c_suggest(h, b"hol", 1u32, 0i32, mut out) > 6i64
+        assert cb_bytes_eq(out[0u64..6u64], "=\nhola")
+        assert c_suggest(h, b"hol", 1u32, 1i32, mut out) > 9i64
+        assert cb_bytes_eq(out[0u64..9u64], "=hoy\nhola")
+        assert c_suggest(h, b"perrro", 1u32, 1i32, mut out) == 7i64
+        assert cb_bytes_eq(out[0u64..7u64], "=perro\n")
+        assert c_suggest(h, b"perrro", 1u32, 0i32, mut out) == 2i64
+        assert cb_bytes_eq(out[0u64..2u64], "=\n")
+        assert c_suggest(h, b"hola", 1u32, 1i32, mut out) == 6i64
+        assert cb_bytes_eq(out[0u64..6u64], "=\nhola")
+        assert c_suggest(h, b"xqz", 1u32, 1i32, mut out) == 2i64
+        assert cb_bytes_eq(out[0u64..2u64], "=\n")
+        let pred: [u8; 1024] = [0u8; 1024]
+        let corr: [u8; 256] = [0u8; 256]
+        let sug: [u8; 4096] = [0u8; 4096]
+        let plen: i64 = c_predict(h, b"hol", mut pred)
+        let clen: i64 = c_autocorrect(h, b"hol", 1u32, mut corr)
+        let slen: i64 = c_suggest(h, b"hol", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"hol", mut pred)
+        clen = c_autocorrect(h, b"hol", 1u32, mut corr)
+        slen = c_suggest(h, b"hol", 1u32, 0i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 0i32)
+        plen = c_predict(h, b"perrro", mut pred)
+        clen = c_autocorrect(h, b"perrro", 1u32, mut corr)
+        slen = c_suggest(h, b"perrro", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"perrro", mut pred)
+        clen = c_autocorrect(h, b"perrro", 1u32, mut corr)
+        slen = c_suggest(h, b"perrro", 1u32, 0i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 0i32)
+        plen = c_predict(h, b"hola", mut pred)
+        clen = c_autocorrect(h, b"hola", 1u32, mut corr)
+        slen = c_suggest(h, b"hola", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"Hol", mut pred)
+        clen = c_autocorrect(h, b"Hol", 1u32, mut corr)
+        slen = c_suggest(h, b"Hol", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"PERRRO", mut pred)
+        clen = c_autocorrect(h, b"PERRRO", 1u32, mut corr)
+        slen = c_suggest(h, b"PERRRO", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"canci", mut pred)
+        clen = c_autocorrect(h, b"canci", 1u32, mut corr)
+        slen = c_suggest(h, b"canci", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"accion", mut pred)
+        clen = c_autocorrect(h, b"accion", 1u32, mut corr)
+        slen = c_suggest(h, b"accion", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"manana", mut pred)
+        clen = c_autocorrect(h, b"manana", 1u32, mut corr)
+        slen = c_suggest(h, b"manana", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"h", mut pred)
+        clen = c_autocorrect(h, b"h", 1u32, mut corr)
+        slen = c_suggest(h, b"h", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"xqz", mut pred)
+        clen = c_autocorrect(h, b"xqz", 1u32, mut corr)
+        slen = c_suggest(h, b"xqz", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        plen = c_predict(h, b"", mut pred)
+        clen = c_autocorrect(h, b"", 1u32, mut corr)
+        slen = c_suggest(h, b"", 1u32, 1i32, mut sug)
+        assert cb_wire_matches(pred, plen, corr, clen, sug, slen, 1i32)
+        c_close(h)
+        provide { CabiHeap } { CabiHeap.release(slot_ptr) }
+    }
+}
+
+test "cabi init writes a raw handle and predict next_words autocorrect close use it" {
+    provide { std.sys.SystemFs } {
+        let abs: str = std.sys.Fs.resolve("packs/es")?
+        let dir_bytes: [u8] = abs
+        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+        provide { CabiHeap } {
+            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
+            assert rc == 0
+        }
+        let Option.Some(slot_ptr) = slot else { assert false; return }
+        assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
+        let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert h != 0u64
+        let out: [u8; 512] = [0u8; 512]
+        let hol: i64 = c_predict(h, b"hol", mut out)
+        assert hol > 4i64
+        assert cb_bytes_eq(out[0u64..5u64], "hola\n")
+        let pair: [u8; 512] = [0u8; 512]
+        let pn: i64 = c_next_words(h, b"son", b"recomendaciones", mut pair)
+        assert pn > 0i64
+        let decoded: str = match cb_decode(pair[0u64..pn.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert decoded.len() > 0u64
+        let parts: Vec<str> = decoded.split("\n")
+        assert cb_contains(parts, "muy")
+        assert cb_contains(parts, "los")
+        assert cb_contains(parts, "las")
+        let ac: [u8; 64] = [0u8; 64]
+        let an: i64 = c_autocorrect(h, b"perrro", 1u32, mut ac)
+        assert an == 5i64
+        assert cb_bytes_eq(ac[0u64..5u64], "perro")
+        let valid: i64 = c_autocorrect(h, b"hola", 1u32, mut ac)
+        assert valid == 0i64
+        let acc: i64 = c_autocorrect(h, b"accion", 1u32, mut ac)
+        assert acc == 7i64
+        assert cb_bytes_eq(ac[0u64..7u64], "acción")
+        c_close(h)
+        c_close(h)
+        c_close(0u64)
+        c_close(0xDEAD_BEEF_CAFE_0001u64)
+        assert c_predict(h, b"hol", mut out) == -1i64
+        provide { CabiHeap } { CabiHeap.release(slot_ptr) }
+    }
+}
+
+test "cabi reports -1 for bad arguments and -2 for small buffers" {
+    provide { std.sys.SystemFs } {
+        let abs: str = std.sys.Fs.resolve("packs/es")?
+        let dir_bytes: [u8] = abs
+        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+        provide { CabiHeap } {
+            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
+            assert rc == 0
+        }
+        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let sentinel: u64 = 0xDEAD_BEEF_CAFE_1234u64
+        provide { std.Unsafe } { slot_ptr.write(sentinel) }
+        let bad: Vec<u8> = Vec.with_capacity(1u64)
+        bad.push_byte(0xFFu8)
+        assert c_init(b"", Option.Some(slot_ptr)) == -1i64
+        assert c_init(b"relative/path", Option.Some(slot_ptr)) == -1i64
+        assert c_init(bad.view_of(), Option.Some(slot_ptr)) == -1i64
+        assert c_init(b"/definitely/not/a/teclado_pack", Option.Some(slot_ptr)) == -1i64
+        assert c_init(dir_bytes, Option.None) == -1i64
+        assert c_init(dir_bytes, Option.Some(std.ffi.MutPtr<u64>.null())) == -1i64
+        let unchanged: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert unchanged == sentinel
+        assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
+        let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert h != 0u64
+        let out: [u8; 512] = [0u8; 512]
+        let small: [u8; 2] = [0u8; 2]
+        assert c_predict(0u64, b"hol", mut out) == -1i64
+        assert c_predict(h, bad.view_of(), mut out) == -1i64
+        assert c_predict(h, b"hol", mut small) == -2i64
+        assert c_next_words(0u64, b"son", b"recomendaciones", mut out) == -1i64
+        assert c_next_words(h, bad.view_of(), b"recomendaciones", mut out) == -1i64
+        assert c_next_words(h, b"son", bad.view_of(), mut out) == -1i64
+        assert c_next_words(h, b"son", b"recomendaciones", mut small) == -2i64
+        assert c_autocorrect(0u64, b"perrro", 1u32, mut out) == -1i64
+        assert c_autocorrect(h, bad.view_of(), 1u32, mut out) == -1i64
+        assert c_autocorrect(h, b"perrro", 1u32, mut small) == -2i64
+        assert c_suggest(0u64, b"hol", 1u32, 1i32, mut out) == -1i64
+        assert c_suggest(h, bad.view_of(), 1u32, 1i32, mut out) == -1i64
+        assert c_suggest(h, bad.view_of(), 0u32, 0i32, mut out) == -1i64
+        assert c_suggest(h, b"hol", 1u32, 1i32, mut small) == -2i64
+        assert small[0] == 0u8 && small[1] == 0u8
+        c_close(h)
+        assert c_suggest(h, b"hol", 1u32, 1i32, mut out) == -1i64
+        provide { CabiHeap } { CabiHeap.release(slot_ptr) }
+    }
+}
+
+test "cabi init rejects a corrupt pack directory and does not trap" {
+    provide { std.sys.SystemFs } {
+        let abs: str = std.sys.Fs.resolve("packs/es")?
+        let bad_dir: str = std.path.join(abs, "..")
+        let dir_bytes: [u8] = bad_dir
+        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+        provide { CabiHeap } {
+            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
+            assert rc == 0
+        }
+        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let sentinel: u64 = 0x1122_3344_5566_7788u64
+        provide { std.Unsafe } { slot_ptr.write(sentinel) }
+        assert c_init(dir_bytes, Option.Some(slot_ptr)) == -1i64
+        let unchanged: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert unchanged == sentinel
+        provide { CabiHeap } { CabiHeap.release(slot_ptr) }
+    }
+}

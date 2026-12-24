@@ -1,0 +1,133 @@
+namespace teclado_blood_core
+
+priv fn rt_has(xs: Vec<str>, s: str) -> bool {
+    for x in xs {
+        if x == s { return true }
+    }
+    false
+}
+
+priv fn synthetic_rules_json() -> str {
+    """
+    {
+      "schema_version": 1,
+      "word_chars": "aeiouncáéíóúñ",
+      "fold": [
+        {"from": "A", "to": "a"}, {"from": "E", "to": "e"}, {"from": "I", "to": "i"},
+        {"from": "O", "to": "o"}, {"from": "U", "to": "u"}, {"from": "N", "to": "n"},
+        {"from": "C", "to": "c"},
+        {"from": "á", "to": "a"}, {"from": "é", "to": "e"}, {"from": "í", "to": "i"},
+        {"from": "ó", "to": "o"}, {"from": "ú", "to": "u"}, {"from": "ñ", "to": "n"},
+        {"from": "Á", "to": "a"}, {"from": "É", "to": "e"}, {"from": "Í", "to": "i"},
+        {"from": "Ó", "to": "o"}, {"from": "Ú", "to": "u"}, {"from": "Ñ", "to": "n"}
+      ],
+      "upper": [
+        {"from": "a", "to": "A"}, {"from": "e", "to": "E"}, {"from": "i", "to": "I"},
+        {"from": "o", "to": "O"}, {"from": "u", "to": "U"}, {"from": "n", "to": "N"},
+        {"from": "ñ", "to": "Ñ"}, {"from": "á", "to": "Á"}, {"from": "é", "to": "É"},
+        {"from": "í", "to": "Í"}, {"from": "ó", "to": "Ó"}, {"from": "ú", "to": "Ú"},
+        {"from": "c", "to": "C"}
+      ],
+      "accept_capitalized": true,
+      "accept_uppercase": true,
+      "accent_edit_cost": 1,
+      "max_suggestions": 4,
+      "max_edits_cap": 4,
+      "plural_rules": [
+        {"from": "ces", "to": "z"},
+        {"from": "es", "to": ""},
+        {"from": "s", "to": ""}
+      ]
+    }
+    """
+}
+
+test "rules parse and fold case and diacritics from data" {
+    let rules: RuleSet = RuleSet.from_json(synthetic_rules_json())?
+    assert rules.fold("Añó") == "ano"
+    assert rules.fold("CANCIÓN") == "cancion"
+    assert rules.fold("canción") == "cancion"
+    assert rules.fold("Casa") == "casa"
+    assert rules.is_lower_scalar(0x61u32) && rules.is_upper_scalar(0x41u32)
+    assert !rules.is_lower_scalar(0x41u32)
+}
+
+test "case pattern and apply_case cover lower, capitalized, upper and mixed" {
+    let rules: RuleSet = RuleSet.from_json(synthetic_rules_json())?
+    assert rules.case_pattern("casa") is CasePattern.Lower
+    assert rules.case_pattern("Casa") is CasePattern.Capitalized
+    assert rules.case_pattern("CASA") is CasePattern.Upper
+    assert rules.case_pattern("cAsa") is CasePattern.Mixed
+    assert rules.case_pattern("123") is CasePattern.Mixed
+    assert rules.apply_case("canción", CasePattern.Upper) == "CANCIÓN"
+    assert rules.apply_case("acción", CasePattern.Capitalized) == "Acción"
+    assert rules.apply_case("casa", CasePattern.Lower) == "casa"
+    assert rules.apply_case("casa", CasePattern.Mixed) == "casa"
+}
+
+test "token validation uses the pack alphabet" {
+    let rules: RuleSet = RuleSet.from_json(synthetic_rules_json())?
+    assert rules.is_valid_token("canción")
+    assert rules.is_valid_token("CANCIÓN")
+    assert !rules.is_valid_token("")
+    assert !rules.is_valid_token("casa!")
+    assert !rules.is_valid_token("perro")
+}
+
+test "plural rules propose deduplicated stems in order on folded forms" {
+    let rules: RuleSet = RuleSet.from_json(synthetic_rules_json())?
+    let luces: Vec<str> = rules.plural_stems("luces")
+    assert luces.len() >= 1u64 && luces[0] == "luz" && rt_has(luces, "luc")
+    let casas: Vec<str> = rules.plural_stems("casas")
+    assert casas.len() == 1u64 && casas[0] == "casa"
+    let papeles: Vec<str> = rules.plural_stems("papeles")
+    assert papeles.len() >= 1u64 && papeles[0] == "papel"
+    assert rules.plural_stems("casa").len() == 0u64
+}
+
+test "invalid rules are refused" {
+    let bad_schema: str = """
+    {"schema_version": 2, "word_chars": "a", "fold": [{"from": "A", "to": "a"}],
+     "upper": [{"from": "a", "to": "A"}], "accept_capitalized": true,
+     "accept_uppercase": true, "accent_edit_cost": 1, "max_suggestions": 4,
+     "max_edits_cap": 4, "plural_rules": []}
+    """
+    assert try { let _ = RuleSet.from_json(bad_schema)?; false } catch {
+        EngineError.InvalidRules => true,
+        _ => ?,
+    }
+    assert try { let _ = RuleSet.from_json("not json")?; false } catch {
+        EngineError.InvalidRules => true,
+        _ => ?,
+    }
+    let bad_fold: str = """
+    {"schema_version": 1, "word_chars": "a", "fold": [],
+     "upper": [{"from": "a", "to": "A"}], "accept_capitalized": true,
+     "accept_uppercase": true, "accent_edit_cost": 1, "max_suggestions": 4,
+     "max_edits_cap": 4, "plural_rules": []}
+    """
+    assert try { let _ = RuleSet.from_json(bad_fold)?; false } catch {
+        EngineError.InvalidRules => true,
+        _ => ?,
+    }
+    let marker_chars: str = """
+    {"schema_version": 1, "word_chars": "a=", "fold": [{"from": "A", "to": "a"}],
+     "upper": [{"from": "a", "to": "A"}], "accept_capitalized": true,
+     "accept_uppercase": true, "accent_edit_cost": 1, "max_suggestions": 4,
+     "max_edits_cap": 4, "plural_rules": []}
+    """
+    assert try { let _ = RuleSet.from_json(marker_chars)?; false } catch {
+        EngineError.InvalidRules => true,
+        _ => ?,
+    }
+    let marker_upper: str = """
+    {"schema_version": 1, "word_chars": "a", "fold": [{"from": "A", "to": "a"}],
+     "upper": [{"from": "a", "to": "="}], "accept_capitalized": true,
+     "accept_uppercase": true, "accent_edit_cost": 1, "max_suggestions": 4,
+     "max_edits_cap": 4, "plural_rules": []}
+    """
+    assert try { let _ = RuleSet.from_json(marker_upper)?; false } catch {
+        EngineError.InvalidRules => true,
+        _ => ?,
+    }
+}

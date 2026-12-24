@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "en",
+  "version": "0.1.0",
+  "layout": "qwerty_en",
+  "license": "CC-BY-2.0-FR",
+  "source": "Tatoeba eng_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
+  "attribution": "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project",
+  "files": [
+    {
+      "path": "rules.json",
+      "size": 1807,
+      "sha256": "eebc33469e22c10bf2fa2411f493b6332faaa5e9b15f4354cddea2cb2856311a"
+    },
+    {
+      "path": "lexicon.txt",
+      "size": 305464,
+      "sha256": "d70fb4862f25ff8f35481bc6dcdd43812fe5ec15b9f8b442916e4a6ff8ccf089"
+    },
+    {
+      "path": "ngrams.txt",
+      "size": 461450,
+      "sha256": "09a0e0b0fb5c699ef3bd5ad4593efff997542506d350c1237c5c5a63110d4c4a"
+    }
+  ]
+}

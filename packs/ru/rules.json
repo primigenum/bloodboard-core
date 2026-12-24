@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "word_chars": "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+  "fold": [
+    {"from": "А", "to": "а"}, {"from": "Б", "to": "б"}, {"from": "В", "to": "в"},
+    {"from": "Г", "to": "г"}, {"from": "Д", "to": "д"}, {"from": "Е", "to": "е"},
+    {"from": "Ё", "to": "ё"}, {"from": "Ж", "to": "ж"}, {"from": "З", "to": "з"},
+    {"from": "И", "to": "и"}, {"from": "Й", "to": "й"}, {"from": "К", "to": "к"},
+    {"from": "Л", "to": "л"}, {"from": "М", "to": "м"}, {"from": "Н", "to": "н"},
+    {"from": "О", "to": "о"}, {"from": "П", "to": "п"}, {"from": "Р", "to": "р"},
+    {"from": "С", "to": "с"}, {"from": "Т", "to": "т"}, {"from": "У", "to": "у"},
+    {"from": "Ф", "to": "ф"}, {"from": "Х", "to": "х"}, {"from": "Ц", "to": "ц"},
+    {"from": "Ч", "to": "ч"}, {"from": "Ш", "to": "ш"}, {"from": "Щ", "to": "щ"},
+    {"from": "Ъ", "to": "ъ"}, {"from": "Ы", "to": "ы"}, {"from": "Ь", "to": "ь"},
+    {"from": "Э", "to": "э"}, {"from": "Ю", "to": "ю"}, {"from": "Я", "to": "я"}
+  ],
+  "upper": [
+    {"from": "а", "to": "А"}, {"from": "б", "to": "Б"}, {"from": "в", "to": "В"},
+    {"from": "г", "to": "Г"}, {"from": "д", "to": "Д"}, {"from": "е", "to": "Е"},
+    {"from": "ё", "to": "Ё"}, {"from": "ж", "to": "Ж"}, {"from": "з", "to": "З"},
+    {"from": "и", "to": "И"}, {"from": "й", "to": "Й"}, {"from": "к", "to": "К"},
+    {"from": "л", "to": "Л"}, {"from": "м", "to": "М"}, {"from": "н", "to": "Н"},
+    {"from": "о", "to": "О"}, {"from": "п", "to": "П"}, {"from": "р", "to": "Р"},
+    {"from": "с", "to": "С"}, {"from": "т", "to": "Т"}, {"from": "у", "to": "У"},
+    {"from": "ф", "to": "Ф"}, {"from": "х", "to": "Х"}, {"from": "ц", "to": "Ц"},
+    {"from": "ч", "to": "Ч"}, {"from": "ш", "to": "Ш"}, {"from": "щ", "to": "Щ"},
+    {"from": "ъ", "to": "Ъ"}, {"from": "ы", "to": "Ы"}, {"from": "ь", "to": "Ь"},
+    {"from": "э", "to": "Э"}, {"from": "ю", "to": "Ю"}, {"from": "я", "to": "Я"}
+  ],
+  "accept_capitalized": true,
+  "accept_uppercase": true,
+  "accent_edit_cost": 1,
+  "max_suggestions": 10,
+  "max_edits_cap": 4,
+  "plural_rules": []
+}

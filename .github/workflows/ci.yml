@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+jobs:
+  validate-packs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+
+      - name: Validate manifests, payload hashes and catalog
+        run: bun scripts/validate_packs.ts
+
+      - name: Download published pack zips
+        id: download
+        run: |
+          mkdir -p build/packs
+          ok=1
+          for url in \
+            "https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip" \
+            "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip" \
+            "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip"; do
+            name="${url##*/}"
+            if curl -fsSL -o "build/packs/$name" "$url"; then
+              echo "downloaded $name"
+            else
+              echo "::warning::release asset $name is not published yet; skipping zip verification"
+              ok=0
+            fi
+          done
+          echo "complete=$ok" >> "$GITHUB_OUTPUT"
+
+      - name: Validate downloaded pack zips
+        if: steps.download.outputs.complete == '1'
+        run: bun scripts/validate_packs.ts --zips build/packs
+
+      # The Blood language toolchain (blood build/test/lint) is not publicly distributed, so
+      # engine compilation and Blood gates cannot run in public CI; README.md and
+      # PACK_FORMAT.md document them. This workflow validates packs, hashes, catalog and the
+      # published release zips with Bun only, and does not fail because blood is absent.
+      - name: Note on Blood toolchain
+        run: |
+          echo "Blood toolchain is not public; skipping engine build and Blood gates in CI."

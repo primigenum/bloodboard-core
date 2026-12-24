@@ -1,0 +1,259 @@
+namespace teclado_blood_core
+
+priv fn pt_contains(xs: Vec<str>, s: str) -> bool {
+    for x in xs {
+        if x == s { return true }
+    }
+    false
+}
+
+test "real spanish pack loads with a valid manifest and measured size" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        assert manifest_id(engine) == "es"
+        assert manifest_version(engine) == "0.2.1"
+        assert manifest_layout(engine) == "qwerty_es"
+        assert engine_schema_version(engine) == 1u64
+        assert engine_word_count(engine) >= 20000u64
+        assert engine_ngram_count(engine) >= 5000u64
+    }
+}
+
+test "real pack manifest lists only data files and not itself" {
+    provide { std.sys.SystemFs } {
+        let text: str = std.sys.Fs.read_text("packs/es/manifest.json")?
+        let raw: Manifest = std.json.decode<Manifest>(text)?
+        assert raw.schema_version == 1u64
+        assert raw.id == "es" && raw.version == "0.2.1"
+        assert raw.layout == "qwerty_es"
+        assert raw.license == "CC-BY-2.0-FR"
+        assert raw.files.len() == 3u64
+        for f in raw.files {
+            assert f.path != "manifest.json"
+        }
+    }
+}
+
+test "real pack predict ranks prefix completions, applies case and honors the limit" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let hol: Vec<str> = engine.predict("hol")
+        assert hol.len() >= 1u64 && hol[0] == "hola"
+        let titled: Vec<str> = engine.predict("Hol")
+        assert titled.len() >= 1u64 && titled[0] == "Hola"
+        let upper: Vec<str> = engine.predict("HOL")
+        assert upper.len() >= 1u64 && upper[0] == "HOLA"
+        let cap: Vec<str> = engine.predict("ca")
+        assert pt_contains(cap, "casa")
+        let can: Vec<str> = engine.predict("canci")
+        assert can.len() >= 1u64 && can[0] == "canción"
+        let top: Vec<str> = engine.predict("")
+        assert top.len() == 10u64
+        assert top[0] == "de"
+        let ho: Vec<str> = engine.predict("Ho")
+        assert pt_contains(ho, "Hola")
+        assert !pt_contains(ho, "hola")
+    }
+}
+
+test "real pack predict prioritizes exact words and applies the frequency floor" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let a: Vec<str> = engine.predict("a")
+        assert a.len() >= 3u64 && a[0] == "a" && a[1] == "al" && a[2] == "año"
+        let va: Vec<str> = engine.predict("va")
+        assert va.len() >= 3u64 && va[0] == "va" && va[1] == "vale" && va[2] == "vas"
+        let van: Vec<str> = engine.predict("van")
+        assert van.len() == 2u64 && van[0] == "van" && van[1] == "vano"
+        let ah: Vec<str> = engine.predict("ah")
+        assert ah.len() == 3u64 && ah[0] == "ah" && ah[1] == "ahí" && ah[2] == "ahora"
+        let rap: Vec<str> = engine.predict("rap")
+        assert rap.len() >= 3u64 && rap[0] == "rápido" && rap[1] == "rápida" && rap[2] == "rápidamente"
+        assert !pt_contains(van, "vanidad") && !pt_contains(van, "vanidoso")
+        assert !pt_contains(ah, "ahorrar")
+    }
+}
+
+test "real pack next_words uses context then backs off to the current or previous word" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let pair: Vec<str> = engine.next_words("son", "recomendaciones")
+        assert pair.len() == 5u64
+        assert pair[0] == "muy"
+        assert pt_contains(pair, "los")
+        assert pt_contains(pair, "las")
+        let back: Vec<str> = engine.next_words("zzz", "recomendaciones")
+        assert back.len() == 5u64
+        assert back[0] == "muy"
+        assert pt_contains(back, "para")
+        assert pt_contains(back, "sobre")
+        let one: Vec<str> = engine.next_words("son", "")
+        assert one.len() == 6u64
+        assert one[0] == "los"
+        let none: Vec<str> = engine.next_words("zzz", "qqq")
+        assert none.len() == 0u64
+    }
+}
+
+test "real pack autocorrect fixes typos and keeps valid words" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        match engine.autocorrect("hola", 1u64) {
+            .Some(_) => assert false,
+            .None => assert true,
+        }
+        match engine.autocorrect("perrro", 1u64) {
+            .Some(w) => assert w == "perro",
+            .None => assert false,
+        }
+        match engine.autocorrect("Perrro", 1u64) {
+            .Some(w) => assert w == "Perro",
+            .None => assert false,
+        }
+        match engine.autocorrect("PERRRO", 1u64) {
+            .Some(w) => assert w == "PERRO",
+            .None => assert false,
+        }
+        match engine.autocorrect("gobirno", 1u64) {
+            .Some(w) => assert w == "gobierno",
+            .None => assert false,
+        }
+        match engine.autocorrect("accion", 1u64) {
+            .Some(w) => assert w == "acción",
+            .None => assert false,
+        }
+        match engine.autocorrect("Accion", 1u64) {
+            .Some(w) => assert w == "Acción",
+            .None => assert false,
+        }
+        match engine.autocorrect("manana", 1u64) {
+            .Some(w) => assert w == "mañana",
+            .None => assert false,
+        }
+        match engine.autocorrect("perrrro", 2u64) {
+            .Some(w) => assert w == "perro",
+            .None => assert false,
+        }
+        match engine.autocorrect("perrrro", 1u64) {
+            .Some(_) => assert false,
+            .None => assert true,
+        }
+    }
+}
+
+test "real pack honors plural rules and segments concatenated text" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        assert engine.is_known("luces")
+        assert engine.is_known("papeles")
+        assert engine.is_known("casas")
+        assert !engine.is_known("perrros")
+        match engine.autocorrect("luces", 1u64) {
+            .Some(_) => assert false,
+            .None => assert true,
+        }
+        match engine.autocorrect("papeles", 1u64) {
+            .Some(_) => assert false,
+            .None => assert true,
+        }
+        let seg: Vec<str> = engine.segment("sonrecomendaciones")
+        assert seg.len() == 2u64 && seg[0] == "son" && seg[1] == "recomendaciones"
+        let seg2: Vec<str> = engine.segment("holaperro")
+        assert seg2.len() == 2u64 && seg2[0] == "hola" && seg2[1] == "perro"
+        let seg3: Vec<str> = engine.segment("xyzq")
+        assert seg3.len() == 0u64
+    }
+}
+
+test "real english pack loads and keeps apostrophe contractions" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/en")?
+        assert manifest_id(engine) == "en"
+        assert manifest_version(engine) == "0.1.0"
+        assert manifest_layout(engine) == "qwerty_en"
+        assert engine_schema_version(engine) == 1u64
+        assert engine_word_count(engine) >= 20000u64
+        assert engine_ngram_count(engine) >= 15000u64
+        assert engine.is_known("don't")
+        assert engine.is_known("it's")
+        assert engine.is_known("I'm")
+        assert engine.is_known("can't")
+        match engine.autocorrect("don't", 1u64) {
+            .Some(_) => assert false,
+            .None => assert true,
+        }
+        match engine.autocorrect("dont", 1u64) {
+            .Some(w) => assert w == "don't",
+            .None => assert false,
+        }
+        let hel: Vec<str> = engine.predict("hel")
+        assert pt_contains(hel, "hello")
+        let worl: Vec<str> = engine.predict("worl")
+        assert worl.len() >= 1u64 && worl[0] == "world"
+        let cap: Vec<str> = engine.predict("Don'")
+        assert cap.len() >= 1u64 && cap[0] == "Don't"
+        let thanks: Vec<str> = engine.next_words("thank", "you")
+        assert thanks.len() >= 1u64 && thanks[0] == "very"
+        let seg: Vec<str> = engine.segment("helloworld")
+        assert seg.len() == 2u64 && seg[0] == "hello" && seg[1] == "world"
+    }
+}
+
+test "real russian pack loads and keeps yo distinct from ye" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/ru")?
+        assert manifest_id(engine) == "ru"
+        assert manifest_version(engine) == "0.1.0"
+        assert manifest_layout(engine) == "jcyuken"
+        assert engine_schema_version(engine) == 1u64
+        assert engine_word_count(engine) >= 20000u64
+        assert engine_ngram_count(engine) >= 15000u64
+        assert engine.is_known("все")
+        assert engine.is_known("всё")
+        assert engine.is_known("привет")
+        assert engine.is_known("в")
+        match engine.autocorrect("всё", 1u64) {
+            .Some(_) => assert false,
+            .None => assert true,
+        }
+        match engine.autocorrect("все", 1u64) {
+            .Some(_) => assert false,
+            .None => assert true,
+        }
+        match engine.autocorrect("приветт", 1u64) {
+            .Some(w) => assert w == "привет",
+            .None => assert false,
+        }
+        let pv: Vec<str> = engine.predict("прив")
+        assert pv.len() >= 1u64 && pv[0] == "привет"
+        let vs: Vec<str> = engine.predict("вс")
+        assert pt_contains(vs, "все") && pt_contains(vs, "всё")
+        let seg: Vec<str> = engine.segment("приветмир")
+        assert seg.len() == 2u64 && seg[0] == "привет" && seg[1] == "мир"
+    }
+}
+
+test "real english and russian manifests list only data files" {
+    provide { std.sys.SystemFs } {
+        let en_text: str = std.sys.Fs.read_text("packs/en/manifest.json")?
+        let en_raw: Manifest = std.json.decode<Manifest>(en_text)?
+        assert en_raw.schema_version == 1u64
+        assert en_raw.id == "en" && en_raw.version == "0.1.0"
+        assert en_raw.layout == "qwerty_en"
+        assert en_raw.license == "CC-BY-2.0-FR"
+        assert en_raw.files.len() == 3u64
+        for f in en_raw.files {
+            assert f.path != "manifest.json"
+        }
+        let ru_text: str = std.sys.Fs.read_text("packs/ru/manifest.json")?
+        let ru_raw: Manifest = std.json.decode<Manifest>(ru_text)?
+        assert ru_raw.schema_version == 1u64
+        assert ru_raw.id == "ru" && ru_raw.version == "0.1.0"
+        assert ru_raw.layout == "jcyuken"
+        assert ru_raw.license == "CC-BY-2.0-FR"
+        assert ru_raw.files.len() == 3u64
+        for f in ru_raw.files {
+            assert f.path != "manifest.json"
+        }
+    }
+}

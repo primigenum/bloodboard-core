@@ -1,0 +1,254 @@
+namespace teclado_blood_core
+
+/// One `from` -> `to` replacement entry in `rules.json`.
+@derive(std.Json)
+pub struct RulePair {
+    from: str,
+    to: str,
+}
+
+/// Language rules as stored in the pack's `rules.json`.
+@derive(std.Json)
+pub struct RulesJson {
+    schema_version: u64,
+    word_chars: str,
+    fold: Vec<RulePair>,
+    upper: Vec<RulePair>,
+    accept_capitalized: bool,
+    accept_uppercase: bool,
+    accent_edit_cost: u64,
+    max_suggestions: u64,
+    max_edits_cap: u64,
+    plural_rules: Vec<RulePair>,
+}
+
+/// Casing shape of a typed word, derived from the pack's `upper` table.
+@derive(Copy, Eq)
+pub enum CasePattern {
+    Lower,
+    Capitalized,
+    Upper,
+    Mixed,
+}
+
+/// Why a pack directory could not be loaded.
+@derive(Copy, Eq)
+pub enum EngineError {
+    Io,
+    BadJson,
+    InvalidManifest,
+    InvalidRules,
+    BadLexicon,
+    BadNgrams,
+    MissingFile,
+    BadSize,
+    BadHash,
+}
+
+/// Validated, immutable language rules used by the generic engine.
+pub struct RuleSet {
+    word_chars: str,
+    fold_rules: Vec<RulePair>,
+    upper_rules: Vec<RulePair>,
+    accept_capitalized: bool,
+    accept_uppercase: bool,
+    accent_edit_cost: u64,
+    max_suggestions: u64,
+    max_edits_cap: u64,
+    plural_rules: Vec<RulePair>,
+}
+
+priv fn scalar_count(s: str) -> u64 {
+    let n: u64 = 0u64
+    for _c in s.chars() {
+        n += 1u64
+    }
+    n
+}
+
+priv fn replacement_for(pairs: Vec<RulePair>, cp: u32) -> Option<str> {
+    for pair in pairs {
+        let from_cp: u32 = std.text.decode_char(pair.from, 0u64).c
+        if from_cp == cp {
+            return Option.Some(pair.to.clone())
+        }
+    }
+    Option.None
+}
+
+priv fn has_scalar(s: str, target: u32) -> bool {
+    for ch in s.chars() {
+        if ch == target { return true }
+    }
+    false
+}
+
+pub fn RuleSet.from_json(text: str) -> RuleSet fails { EngineError } {
+    let raw: RulesJson = try {
+        std.json.decode<RulesJson>(text)?
+    } catch {
+        std.json.Bad { .. } => fail .InvalidRules,
+    }
+    if raw.schema_version != 1u64 { fail .InvalidRules }
+    if raw.word_chars.len() == 0u64 { fail .InvalidRules }
+    // `=` is the reserved header marker of the fused suggest wire format.
+    if has_scalar(raw.word_chars, 61u32) { fail .InvalidRules }
+    if raw.fold.len() == 0u64 { fail .InvalidRules }
+    if raw.upper.len() == 0u64 { fail .InvalidRules }
+    if raw.max_suggestions == 0u64 || raw.max_suggestions > 64u64 { fail .InvalidRules }
+    if raw.max_edits_cap == 0u64 || raw.max_edits_cap > 8u64 { fail .InvalidRules }
+    if raw.accent_edit_cost == 0u64 { fail .InvalidRules }
+    for pair in raw.fold {
+        if scalar_count(pair.from) != 1u64 || pair.to.len() == 0u64 { fail .InvalidRules }
+    }
+    for pair in raw.upper {
+        if scalar_count(pair.from) != 1u64 || scalar_count(pair.to) != 1u64 { fail .InvalidRules }
+        if std.text.decode_char(pair.to, 0u64).c == 61u32 { fail .InvalidRules }
+    }
+    for pair in raw.plural_rules {
+        if pair.from.len() == 0u64 { fail .InvalidRules }
+    }
+    RuleSet {
+        word_chars: raw.word_chars,
+        fold_rules: raw.fold,
+        upper_rules: raw.upper,
+        accept_capitalized: raw.accept_capitalized,
+        accept_uppercase: raw.accept_uppercase,
+        accent_edit_cost: raw.accent_edit_cost,
+        max_suggestions: raw.max_suggestions,
+        max_edits_cap: raw.max_edits_cap,
+        plural_rules: raw.plural_rules,
+    }
+}
+
+/// Folds every scalar through the pack's `fold` table (case and diacritics as configured).
+pub fn RuleSet.fold(rules: RuleSet, s: str) -> str {
+    let out: str = std.text.with_capacity(s.len())
+    for ch in s.chars() {
+        let cp: u32 = ch
+        match replacement_for(rules.fold_rules, cp) {
+            .Some(rep) => out.push(rep),
+            .None => out.push_scalar(cp),
+        }
+    }
+    out
+}
+
+pub fn RuleSet.upper_scalar(rules: RuleSet, cp: u32) -> u32 {
+    match replacement_for(rules.upper_rules, cp) {
+        .Some(rep) => {
+            let mapped: u32 = std.text.decode_char(rep, 0u64).c
+            mapped
+        },
+        .None => cp,
+    }
+}
+
+pub fn RuleSet.is_lower_scalar(rules: RuleSet, cp: u32) -> bool {
+    for pair in rules.upper_rules {
+        let from_cp: u32 = std.text.decode_char(pair.from, 0u64).c
+        if from_cp == cp { return true }
+    }
+    false
+}
+
+pub fn RuleSet.is_upper_scalar(rules: RuleSet, cp: u32) -> bool {
+    for pair in rules.upper_rules {
+        let to_cp: u32 = std.text.decode_char(pair.to, 0u64).c
+        if to_cp == cp { return true }
+    }
+    false
+}
+
+pub fn RuleSet.case_pattern(rules: RuleSet, s: str) -> CasePattern {
+    let seen: u64 = 0u64
+    let all_lower: bool = true
+    let all_upper: bool = true
+    let first_upper: bool = false
+    let rest_lower: bool = true
+    for ch in s.chars() {
+        let cp: u32 = ch
+        if rules.is_upper_scalar(cp) {
+            seen += 1u64
+            all_lower = false
+            if seen == 1u64 {
+                first_upper = true
+            } else {
+                rest_lower = false
+            }
+        } else if rules.is_lower_scalar(cp) {
+            seen += 1u64
+            all_upper = false
+        }
+    }
+    if seen == 0u64 { return CasePattern.Mixed }
+    if all_upper { return CasePattern.Upper }
+    if all_lower { return CasePattern.Lower }
+    if first_upper && rest_lower && seen > 1u64 { return CasePattern.Capitalized }
+    CasePattern.Mixed
+}
+
+pub fn RuleSet.apply_case(rules: RuleSet, word: str, pattern: CasePattern) -> str {
+    match pattern {
+        CasePattern.Lower => word.clone(),
+        CasePattern.Upper => {
+            let out: str = std.text.with_capacity(word.len())
+            for ch in word.chars() {
+                out.push_scalar(rules.upper_scalar(ch))
+            }
+            out
+        },
+        CasePattern.Capitalized => {
+            let out: str = std.text.with_capacity(word.len())
+            let done: bool = false
+            for ch in word.chars() {
+                let cp: u32 = ch
+                if !done && (rules.is_lower_scalar(cp) || rules.is_upper_scalar(cp)) {
+                    out.push_scalar(rules.upper_scalar(cp))
+                    done = true
+                } else {
+                    out.push_scalar(cp)
+                }
+            }
+            out
+        },
+        CasePattern.Mixed => word.clone(),
+    }
+}
+
+pub fn RuleSet.is_word_char(rules: RuleSet, cp: u32) -> bool {
+    for ch in rules.word_chars.chars() {
+        let wc: u32 = ch
+        if wc == cp { return true }
+        if rules.upper_scalar(wc) == cp { return true }
+    }
+    false
+}
+
+pub fn RuleSet.is_valid_token(rules: RuleSet, s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    for ch in s.chars() {
+        if !rules.is_word_char(ch) { return false }
+    }
+    true
+}
+
+/// Folded singular stems proposed by every matching plural rule, in `rules.json` order
+/// and deduplicated. Callers try them in order until one is present in the lexicon.
+pub fn RuleSet.plural_stems(rules: RuleSet, folded: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for pair in rules.plural_rules {
+        if folded.ends_with(pair.from) {
+            let cut: u64 = folded.len() - pair.from.len()
+            let stem: str = folded[0u64..cut].clone()
+            stem.push(pair.to)
+            if stem.len() > 0u64 {
+                let duplicate: bool = for i in 0u64..out.len() {
+                    if out[i] == stem { break true }
+                } else { false }
+                if !duplicate { out.push(stem) }
+            }
+        }
+    }
+    out
+}

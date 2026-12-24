@@ -1,0 +1,261 @@
+namespace teclado_blood_core
+
+@derive(std.Json)
+pub struct ManifestFile {
+    path: str,
+    size: u64,
+    sha256: str,
+}
+
+@derive(std.Json)
+pub struct Manifest {
+    schema_version: u64,
+    id: str,
+    version: str,
+    layout: str,
+    license: str,
+    source: str,
+    attribution: str,
+    files: Vec<ManifestFile>,
+}
+
+pub struct LexWord {
+    word: str,
+    key: str,
+    freq: u64,
+}
+
+pub struct Ngram {
+    prev: str,
+    cur: str,
+    next: str,
+    weight: u64,
+}
+
+/// Generic prediction engine loaded from one pack directory.
+pub struct Engine {
+    manifest: Manifest,
+    rules: RuleSet,
+    words: Vec<LexWord>,
+    ngrams: Vec<Ngram>,
+}
+
+pub const MAX_WORD_FREQ: u64 = 1_000_000_000_000_000u64
+
+priv fn pack_vec_has(xs: Vec<str>, s: str) -> bool {
+    for x in xs {
+        if x == s { return true }
+    }
+    false
+}
+
+pub fn manifest_id(engine: Engine) -> str {
+    engine.manifest.id.clone()
+}
+
+pub fn manifest_version(engine: Engine) -> str {
+    engine.manifest.version.clone()
+}
+
+pub fn manifest_layout(engine: Engine) -> str {
+    engine.manifest.layout.clone()
+}
+
+pub fn engine_word_count(engine: Engine) -> u64 {
+    engine.words.len()
+}
+
+pub fn engine_ngram_count(engine: Engine) -> u64 {
+    engine.ngrams.len()
+}
+
+pub fn engine_schema_version(engine: Engine) -> u64 {
+    engine.manifest.schema_version
+}
+
+priv fn is_lower_hex_64(s: str) -> bool {
+    if s.len() != 64u64 { return false }
+    let b: [u8] = s
+    for i in 0u64..b.len() {
+        let c: u8 = b[i]
+        let ok: bool = (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8)
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn valid_pack_path(p: str) -> bool {
+    if p.len() == 0u64 || p.starts_with("/") { return false }
+    if p == "." || p == ".." || p == "manifest.json" { return false }
+    let b: [u8] = p
+    for i in 0u64..b.len() {
+        let c: u8 = b[i]
+        if c == 0u8 || c == 47u8 || c == 92u8 { return false }
+    }
+    true
+}
+
+priv fn validate_manifest(m: Manifest) -> bool {
+    if m.schema_version != 1u64 { return false }
+    if m.id.len() == 0u64 || m.version.len() == 0u64 || m.layout.len() == 0u64 { return false }
+    if m.license.len() == 0u64 || m.source.len() == 0u64 || m.attribution.len() == 0u64 { return false }
+    if m.files.len() == 0u64 { return false }
+    let seen: Vec<str> = Vec.new()
+    let has_rules: bool = false
+    let has_lexicon: bool = false
+    let has_ngrams: bool = false
+    for f in m.files {
+        if !valid_pack_path(f.path) { return false }
+        if !is_lower_hex_64(f.sha256) { return false }
+        if pack_vec_has(seen, f.path) { return false }
+        seen.push(f.path.clone())
+        if f.path == "rules.json" { has_rules = true }
+        if f.path == "lexicon.txt" { has_lexicon = true }
+        if f.path == "ngrams.txt" { has_ngrams = true }
+    }
+    has_rules && has_lexicon && has_ngrams
+}
+
+priv fn parse_lexicon(text: str, rules: RuleSet) -> Vec<LexWord> fails { EngineError } {
+    let words: Vec<LexWord> = Vec.new()
+    for line in text.lines() {
+        let trimmed: str = line.trim()
+        if trimmed.len() == 0u64 || trimmed.starts_with("#") { continue }
+        let parts: Vec<str> = trimmed.split("\t")
+        if parts.len() != 2u64 { fail .BadLexicon }
+        let word: str = parts[0].trim()
+        let freq_text: str = parts[1].trim()
+        if !rules.is_valid_token(word) { fail .BadLexicon }
+        let freq: u64 = try {
+            std.num.parse_u64(freq_text)?
+        } catch {
+            std.Malformed { .. } | std.Overflow { .. } => fail .BadLexicon,
+        }
+        if freq > MAX_WORD_FREQ { fail .BadLexicon }
+        words.push(LexWord { word: word.clone(), key: rules.fold(word), freq })
+    }
+    if words.len() == 0u64 { fail .BadLexicon }
+    words.sort_by(|a: LexWord, b: LexWord| -> Ordering {
+        match std.text.cmp(a.key, b.key) {
+            Ordering.Less => Ordering.Less,
+            Ordering.Greater => Ordering.Greater,
+            Ordering.Equal => std.text.cmp(a.word, b.word),
+        }
+    })
+    let out: Vec<LexWord> = Vec.with_capacity(words.len())
+    for w in words {
+        if out.len() > 0u64 {
+            let last: u64 = out.len() - 1u64
+            if out[last].key == w.key && out[last].word == w.word {
+                if w.freq > out[last].freq { out[last].freq = w.freq }
+                continue
+            }
+        }
+        out.push(LexWord { word: w.word.clone(), key: w.key.clone(), freq: w.freq })
+    }
+    out
+}
+
+priv fn parse_ngrams(text: str, rules: RuleSet) -> Vec<Ngram> fails { EngineError } {
+    let out: Vec<Ngram> = Vec.new()
+    for line in text.lines() {
+        let trimmed: str = line.trim()
+        if trimmed.len() == 0u64 || trimmed.starts_with("#") { continue }
+        let parts: Vec<str> = trimmed.split("\t")
+        if parts.len() != 3u64 { fail .BadNgrams }
+        let context: str = parts[0].trim()
+        let next_word: str = parts[1].trim()
+        let weight_text: str = parts[2].trim()
+        if !rules.is_valid_token(next_word) { fail .BadNgrams }
+        let tokens: Vec<str> = context.split(" ")
+        if tokens.len() != 1u64 && tokens.len() != 2u64 { fail .BadNgrams }
+        for token in tokens {
+            if !rules.is_valid_token(token) { fail .BadNgrams }
+        }
+        let weight: u64 = try {
+            std.num.parse_u64(weight_text)?
+        } catch {
+            std.Malformed { .. } | std.Overflow { .. } => fail .BadNgrams,
+        }
+        if weight > MAX_WORD_FREQ { fail .BadNgrams }
+        if tokens.len() == 1u64 {
+            out.push(Ngram {
+                prev: "",
+                cur: rules.fold(tokens[0]),
+                next: next_word.clone(),
+                weight,
+            })
+        } else {
+            out.push(Ngram {
+                prev: rules.fold(tokens[0]),
+                cur: rules.fold(tokens[1]),
+                next: next_word.clone(),
+                weight,
+            })
+        }
+    }
+    out
+}
+
+pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError } {
+    let manifest_path: str = std.path.join(dir, "manifest.json")
+    let manifest_text: str = try {
+        std.sys.Fs.read_text(manifest_path)?
+    } catch {
+        std.sys.IoError { .. } => fail .Io,
+        std.Malformed { .. } => fail .BadJson,
+    }
+    let manifest: Manifest = try {
+        std.json.decode<Manifest>(manifest_text)?
+    } catch {
+        std.json.Bad { .. } => fail .BadJson,
+    }
+    if !validate_manifest(manifest) { fail .InvalidManifest }
+    let got_rules: bool = false
+    let got_lexicon: bool = false
+    let got_ngrams: bool = false
+    let rb: Vec<u8> = Vec.new()
+    let lb: Vec<u8> = Vec.new()
+    let nb: Vec<u8> = Vec.new()
+    for f in manifest.files {
+        let path: str = std.path.join(dir, f.path)
+        let bytes: Vec<u8> = try {
+            std.sys.Fs.read(path)?
+        } catch {
+            std.sys.IoError { .. } => fail .MissingFile,
+        }
+        if bytes.len() != f.size { fail .BadSize }
+        let digest: str = std.enc.hex_32(std.crypto.sha256(bytes.view_of()))
+        if digest != f.sha256 { fail .BadHash }
+        if f.path == "rules.json" {
+            rb = bytes
+            got_rules = true
+        } else if f.path == "lexicon.txt" {
+            lb = bytes
+            got_lexicon = true
+        } else if f.path == "ngrams.txt" {
+            nb = bytes
+            got_ngrams = true
+        }
+    }
+    if !(got_rules && got_lexicon && got_ngrams) { fail .InvalidManifest }
+    let rules_text: str = try {
+        std.text.from_utf8_slice(rb.view_of())?
+    } catch {
+        std.Malformed { .. } => fail .InvalidRules,
+    }
+    let rules: RuleSet = RuleSet.from_json(rules_text)?
+    let lexicon_text: str = try {
+        std.text.from_utf8_slice(lb.view_of())?
+    } catch {
+        std.Malformed { .. } => fail .BadLexicon,
+    }
+    let ngrams_text: str = try {
+        std.text.from_utf8_slice(nb.view_of())?
+    } catch {
+        std.Malformed { .. } => fail .BadNgrams,
+    }
+    let words: Vec<LexWord> = parse_lexicon(lexicon_text, rules)?
+    let ngrams: Vec<Ngram> = parse_ngrams(ngrams_text, rules)?
+    Engine { manifest, rules, words, ngrams }
+}

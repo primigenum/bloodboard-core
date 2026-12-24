@@ -1,0 +1,474 @@
+namespace teclado_blood_core
+
+priv struct PredCand {
+    text: str,
+    freq: u64,
+    bytes: u64,
+    extra: u64,
+    exact: bool,
+}
+
+priv struct NextCand {
+    text: str,
+    weight: u64,
+}
+
+priv fn lower_bound_words(words: Vec<LexWord>, key: str) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = words.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        let o: Ordering = std.text.cmp(words[mid].key, key)
+        if o is Ordering.Less {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+priv fn lex_has_key(engine: Engine, key: str) -> bool {
+    let pos: u64 = lower_bound_words(engine.words, key)
+    pos < engine.words.len() && engine.words[pos].key == key
+}
+
+priv fn lex_has_exact(engine: Engine, word: str, key: str) -> bool {
+    let pos: u64 = lower_bound_words(engine.words, key)
+    let i: u64 = pos
+    while i < engine.words.len() && engine.words[i].key == key {
+        if engine.words[i].word == word { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn lex_has_applied_case(
+    engine: Engine,
+    word: str,
+    key: str,
+    pattern: CasePattern
+) -> bool {
+    let pos: u64 = lower_bound_words(engine.words, key)
+    let i: u64 = pos
+    while i < engine.words.len() && engine.words[i].key == key {
+        let cased: str = engine.rules.apply_case(engine.words[i].word, pattern)
+        if cased == word { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn lex_max_freq(engine: Engine, key: str) -> u64 {
+    let pos: u64 = lower_bound_words(engine.words, key)
+    let best: u64 = 0u64
+    let i: u64 = pos
+    while i < engine.words.len() && engine.words[i].key == key {
+        if engine.words[i].freq > best { best = engine.words[i].freq }
+        i += 1u64
+    }
+    best
+}
+
+/// True when `word` is a lexicon word (optionally capitalized or uppercase), a plural
+/// formed through a pack plural rule, or an exact folded match to one of those.
+pub fn Engine.is_known(engine: Engine, word: str) -> bool {
+    if word.len() == 0u64 { return false }
+    let key: str = engine.rules.fold(word)
+    engine.is_known_folded(word, key)
+}
+
+priv fn Engine.is_known_folded(engine: Engine, word: str, key: str) -> bool {
+    if word.len() == 0u64 { return false }
+    if lex_has_exact(engine, word, key) { return true }
+    let pattern: CasePattern = engine.rules.case_pattern(word)
+    if pattern is CasePattern.Capitalized && engine.rules.accept_capitalized {
+        if lex_has_applied_case(engine, word, key, CasePattern.Capitalized) { return true }
+    }
+    if pattern is CasePattern.Upper && engine.rules.accept_uppercase {
+        if lex_has_applied_case(engine, word, key, CasePattern.Upper) { return true }
+    }
+    let stems: Vec<str> = engine.rules.plural_stems(key)
+    for stem in stems {
+        if lex_has_key(engine, stem) { return true }
+    }
+    false
+}
+
+/// Prefix completions ranked by frequency, then shorter text, then lexicographic order.
+/// When the prefix itself is a frequent lexicon word (`freq >= 500`) it gets priority
+/// and candidates below the frequency floor `cand.freq * 20 >= exact.freq` are dropped;
+/// for short prefixes (at most two scalars) candidates with at most two extra scalars
+/// are ranked before the rest, both groups by frequency. Longer prefixes keep the
+/// frequency ranking after the exact word.
+pub fn Engine.predict(engine: Engine, prefix: str) -> Vec<str> {
+    let pkey: str = engine.rules.fold(prefix)
+    engine.predict_folded(prefix, pkey)
+}
+
+priv fn pred_scalar_count(s: str) -> u64 {
+    let n: u64 = 0u64
+    for _c in s.chars() {
+        n += 1u64
+    }
+    n
+}
+
+priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str> {
+    let limit: u64 = engine.rules.max_suggestions
+    let pattern: CasePattern = engine.rules.case_pattern(prefix)
+    let exact_freq: u64 = lex_max_freq(engine, pkey)
+    let exact_priority: bool = exact_freq >= 500u64
+    let pkey_len: u64 = pred_scalar_count(pkey)
+    let short_prefix: bool = pkey_len <= 2u64
+    let cands: Vec<PredCand> = Vec.new()
+    for w in engine.words {
+        if w.key.starts_with(pkey) {
+            let is_exact: bool = w.key == pkey
+            if exact_priority && !is_exact && w.freq * 20u64 < exact_freq {
+                continue
+            }
+            let text: str = match pattern {
+                CasePattern.Lower => w.word.clone(),
+                CasePattern.Capitalized => engine.rules.apply_case(w.word, CasePattern.Capitalized),
+                CasePattern.Upper => engine.rules.apply_case(w.word, CasePattern.Upper),
+                CasePattern.Mixed => w.word.clone(),
+            }
+            let key_len: u64 = pred_scalar_count(w.key)
+            let extra: u64 = if key_len > pkey_len { key_len - pkey_len } else { 0u64 }
+            cands.push(PredCand {
+                text,
+                freq: w.freq,
+                bytes: w.word.len(),
+                extra,
+                exact: is_exact,
+            })
+        }
+    }
+    cands.sort_by(|a: PredCand, b: PredCand| -> Ordering {
+        if exact_priority && a.exact != b.exact {
+            if a.exact { Ordering.Less } else { Ordering.Greater }
+        } else if exact_priority && short_prefix && !a.exact {
+            let ga: bool = a.extra <= 2u64
+            let gb: bool = b.extra <= 2u64
+            if ga != gb {
+                if ga { Ordering.Less } else { Ordering.Greater }
+            } else if a.freq != b.freq {
+                if a.freq > b.freq { Ordering.Less } else { Ordering.Greater }
+            } else if a.bytes != b.bytes {
+                if a.bytes < b.bytes { Ordering.Less } else { Ordering.Greater }
+            } else {
+                std.text.cmp(a.text, b.text)
+            }
+        } else if a.freq != b.freq {
+            if a.freq > b.freq { Ordering.Less } else { Ordering.Greater }
+        } else if a.bytes != b.bytes {
+            if a.bytes < b.bytes { Ordering.Less } else { Ordering.Greater }
+        } else {
+            std.text.cmp(a.text, b.text)
+        }
+    })
+    let out: Vec<str> = Vec.with_capacity(limit)
+    for c in cands {
+        if out.len() >= limit { break }
+        let duplicate: bool = vec_contains_text(out, c.text)
+        if !duplicate { out.push(c.text.clone()) }
+    }
+    out
+}
+
+priv fn vec_contains_text(xs: Vec<str>, s: str) -> bool {
+    for x in xs {
+        if x == s { return true }
+    }
+    false
+}
+
+priv fn collect_next(engine: Engine, prev_key: str, cur_key: str) -> Vec<NextCand> {
+    let out: Vec<NextCand> = Vec.new()
+    for i in 0u64..engine.ngrams.len() {
+        if engine.ngrams[i].prev == prev_key && engine.ngrams[i].cur == cur_key {
+            let text: str = engine.ngrams[i].next.clone()
+            let weight: u64 = engine.ngrams[i].weight
+            let found: bool = for j in 0u64..out.len() {
+                if out[j].text == text {
+                    if weight > out[j].weight { out[j].weight = weight }
+                    break true
+                }
+            } else { false }
+            if !found { out.push(NextCand { text, weight }) }
+        }
+    }
+    out
+}
+
+priv fn rank_next(mut cands: Vec<NextCand>, limit: u64) -> Vec<str> {
+    cands.sort_by(|a: NextCand, b: NextCand| -> Ordering {
+        if a.weight != b.weight {
+            if a.weight > b.weight { Ordering.Less } else { Ordering.Greater }
+        } else {
+            std.text.cmp(a.text, b.text)
+        }
+    })
+    let out: Vec<str> = Vec.with_capacity(limit)
+    for c in cands {
+        if out.len() >= limit { break }
+        out.push(c.text.clone())
+    }
+    out
+}
+
+/// Next-word candidates: two-word context first, then one-word context (backoff).
+pub fn Engine.next_words(engine: Engine, prev: str, current: str) -> Vec<str> {
+    let prev_key: str = engine.rules.fold(prev)
+    let cur_key: str = engine.rules.fold(current)
+    let limit: u64 = engine.rules.max_suggestions
+    if cur_key.len() > 0u64 {
+        let tri: Vec<NextCand> = collect_next(engine, prev_key, cur_key)
+        if tri.len() > 0u64 { return rank_next(mut tri, limit) }
+        let big: Vec<NextCand> = collect_next(engine, "", cur_key)
+        if big.len() > 0u64 { return rank_next(mut big, limit) }
+        return Vec.new()
+    }
+    if prev_key.len() > 0u64 {
+        let big2: Vec<NextCand> = collect_next(engine, "", prev_key)
+        return rank_next(mut big2, limit)
+    }
+    Vec.new()
+}
+
+priv fn decode_scalars_into(s: str, mut out: Vec<u32>) {
+    out.clear()
+    for ch in s.chars() {
+        let cp: u32 = ch
+        out.push(cp)
+    }
+}
+
+priv fn decode_scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(s.len())
+    decode_scalars_into(s, mut out)
+    out
+}
+
+/// Bounded Damerau-Levenshtein (optimal string alignment) over Unicode scalars, or `None`
+/// when the distance exceeds `cap`. `scratch` holds the three DP rows (`3 * (m + 1)`
+/// entries) and is reused across candidates.
+priv fn scalar_distance(
+    a: [u32],
+    b: [u32],
+    cap: u64,
+    mut scratch: Vec<u64>
+) -> Option<u64> {
+    let n: u64 = a.len
+    let m: u64 = b.len
+    if n == 0u64 { return if m <= cap { Option<u64>.Some(m) } else { Option<u64>.None } }
+    if m == 0u64 { return if n <= cap { Option<u64>.Some(n) } else { Option<u64>.None } }
+    let length_diff: u64 = if n > m { n - m } else { m - n }
+    if length_diff > cap { return Option<u64>.None }
+    if n == m {
+        let same: bool = for i in 0u64..n {
+            if a[i] != b[i] { break false }
+        } else { true }
+        if same { return Option<u64>.Some(0u64) }
+    }
+    if cap == 0u64 { return Option<u64>.None }
+    let width: u64 = m + 1u64
+    let j: u64 = 0u64
+    while j < width {
+        scratch[j] = j
+        j += 1u64
+    }
+    let i: u64 = 1u64
+    while i <= n {
+        let cur_base: u64 = (i % 3u64) * width
+        let prev_base: u64 = ((i + 2u64) % 3u64) * width
+        let prev2_base: u64 = ((i + 1u64) % 3u64) * width
+        scratch[cur_base] = i
+        let row_min: u64 = i
+        let c: u64 = 1u64
+        while c <= m {
+            let cost: u64 = if a[i - 1u64] == b[c - 1u64] { 0u64 } else { 1u64 }
+            let d: u64 = scratch[prev_base + c - 1u64] + cost
+            if scratch[prev_base + c] + 1u64 < d { d = scratch[prev_base + c] + 1u64 }
+            if scratch[cur_base + c - 1u64] + 1u64 < d {
+                d = scratch[cur_base + c - 1u64] + 1u64
+            }
+            if i > 1u64 && c > 1u64 && a[i - 1u64] == b[c - 2u64] && a[i - 2u64] == b[c - 1u64] {
+                if scratch[prev2_base + c - 2u64] + 1u64 < d {
+                    d = scratch[prev2_base + c - 2u64] + 1u64
+                }
+            }
+            scratch[cur_base + c] = d
+            if d < row_min { row_min = d }
+            c += 1u64
+        }
+        if row_min > cap { return Option<u64>.None }
+        i += 1u64
+    }
+    let final_base: u64 = (n % 3u64) * width
+    if scratch[final_base + m] <= cap {
+        Option<u64>.Some(scratch[final_base + m])
+    } else {
+        Option<u64>.None
+    }
+}
+
+/// Best correction within `max_edits` (capped by the pack's `max_edits_cap`) on folded
+/// forms, ranked by cost, then frequency, then lexicographic word. Returns `None` for a
+/// valid word or when no candidate fits.
+pub fn Engine.autocorrect(engine: Engine, word: str, max_edits: u64) -> Option<str> {
+    if word.len() == 0u64 { return Option.None }
+    let key: str = engine.rules.fold(word)
+    engine.autocorrect_folded(word, key, max_edits)
+}
+
+priv fn Engine.autocorrect_folded(
+    engine: Engine,
+    word: str,
+    key: str,
+    max_edits: u64
+) -> Option<str> {
+    if word.len() == 0u64 { return Option.None }
+    if engine.is_known_folded(word, key) { return Option.None }
+    let pattern: CasePattern = engine.rules.case_pattern(word)
+    let cap: u64 = if max_edits < engine.rules.max_edits_cap {
+        max_edits
+    } else {
+        engine.rules.max_edits_cap
+    }
+    if cap == 0u64 { return Option.None }
+    let key_scalars: Vec<u32> = decode_scalars(key)
+    let key_count: u64 = key_scalars.len()
+    let max_width: u64 = key_count + cap + 1u64
+    let scratch: Vec<u64> = Vec.filled(max_width * 3u64, 0u64)
+    let w_scalars: Vec<u32> = Vec.with_capacity(max_width)
+    let found: bool = false
+    let best_cost: u64 = 0u64
+    let best_freq: u64 = 0u64
+    let best_word: str = ""
+    for w in engine.words {
+        let w_count: u64 = w.key.char_count()
+        let diff: u64 = if w_count > key_count {
+            w_count - key_count
+        } else {
+            key_count - w_count
+        }
+        if diff > cap { continue }
+        decode_scalars_into(w.key, mut w_scalars)
+        let dist: u64 = match scalar_distance(
+            key_scalars.view_of(),
+            w_scalars.view_of(),
+            cap,
+            mut scratch,
+        ) {
+            .Some(d) => d,
+            .None => continue,
+        }
+        let cost: u64 = if dist == 0u64 { engine.rules.accent_edit_cost } else { dist }
+        if cost > max_edits { continue }
+        let better: bool = !found || cost < best_cost
+            || (cost == best_cost && (w.freq > best_freq
+                || (w.freq == best_freq && w.word < best_word)))
+        if better {
+            found = true
+            best_cost = cost
+            best_freq = w.freq
+            best_word = w.word.clone()
+        }
+    }
+    if !found { return Option.None }
+    let fixed: str = match pattern {
+        CasePattern.Lower => best_word.clone(),
+        CasePattern.Capitalized => engine.rules.apply_case(best_word, CasePattern.Capitalized),
+        CasePattern.Upper => engine.rules.apply_case(best_word, CasePattern.Upper),
+        CasePattern.Mixed => best_word.clone(),
+    }
+    if fixed == word { Option.None } else { Option.Some(fixed) }
+}
+
+/// Fused result of `Engine.suggest`: optional correction plus prefix candidates.
+pub struct SuggestResult {
+    pub correction: Option<str>,
+    pub candidates: Vec<str>,
+}
+
+/// Prefix candidates plus, when `want_autocorrect` is true, the autocorrection for
+/// `text`. `text` is folded once and the same folded key feeds both paths.
+pub fn Engine.suggest(
+    engine: Engine,
+    text: str,
+    max_edits: u64,
+    want_autocorrect: bool
+) -> SuggestResult {
+    let key: str = engine.rules.fold(text)
+    let candidates: Vec<str> = engine.predict_folded(text, key)
+    let correction: Option<str> = if want_autocorrect {
+        engine.autocorrect_folded(text, key, max_edits)
+    } else {
+        Option.None
+    }
+    SuggestResult { correction, candidates }
+}
+
+priv fn segment_freq(engine: Engine, piece: str) -> u64 {
+    let key: str = engine.rules.fold(piece)
+    let direct: u64 = lex_max_freq(engine, key)
+    if direct > 0u64 { return direct }
+    let stems: Vec<str> = engine.rules.plural_stems(key)
+    for stem in stems {
+        let freq: u64 = lex_max_freq(engine, stem)
+        if freq > 0u64 { return freq }
+    }
+    0u64
+}
+
+/// DP segmentation into known words, preferring fewer segments and then higher frequency.
+/// Returns an empty vector when the text cannot be segmented.
+pub fn Engine.segment(engine: Engine, text: str) -> Vec<str> {
+    let nbytes: u64 = text.len()
+    if nbytes == 0u64 { return Vec.new() }
+    let offsets: Vec<u64> = Vec.with_capacity(nbytes + 1u64)
+    offsets.push(0u64)
+    let at: u64 = 0u64
+    while at < nbytes {
+        let dec: std.text.Decoded = std.text.decode_char(text, at)
+        at += dec.len
+        offsets.push(at)
+    }
+    let n: u64 = offsets.len() - 1u64
+    let inf: u64 = std.u64.MAX / 4u64
+    let dp: Vec<u64> = Vec.filled(n + 1u64, inf)
+    let back: Vec<u64> = Vec.filled(n + 1u64, 0u64)
+    dp[0] = 0u64
+    for i in 0u64..n {
+        if dp[i] == inf { continue }
+        for j in i + 1u64..=n {
+            let piece: view str = text[offsets[i]..offsets[j]]
+            if engine.is_known(piece) {
+                let freq: u64 = segment_freq(engine, piece)
+                let cost: u64 = 1000u64 + 1_000_000u64 / (freq + 1u64)
+                let cand: u64 = dp[i] + cost
+                if cand < dp[j] {
+                    dp[j] = cand
+                    back[j] = i
+                }
+            }
+        }
+    }
+    if dp[n] == inf { return Vec.new() }
+    let rev: Vec<str> = Vec.new()
+    let j: u64 = n
+    while j > 0u64 {
+        let i: u64 = back[j]
+        rev.push(text[offsets[i]..offsets[j]].clone())
+        j = i
+    }
+    let out: Vec<str> = Vec.with_capacity(rev.len())
+    let k: u64 = rev.len()
+    while k > 0u64 {
+        k -= 1u64
+        out.push(rev[k].clone())
+    }
+    out
+}

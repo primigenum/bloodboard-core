@@ -1,0 +1,9 @@
+Package {
+    name: "teclado_blood_core"
+    version: "0.1.0"
+    src: "."
+    entry: "teclado_blood_core_eval.main"
+    caps: [.Fs, .Stdio]
+    test_caps: [.Fs, .Stdio]
+    ffi: Ffi { symbols: ["teclado_blood_*", "posix_memalign", "free"] }
+}

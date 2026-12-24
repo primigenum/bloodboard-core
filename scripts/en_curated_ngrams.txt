@@ -1,0 +1,50 @@
+# context<TAB>next<TAB>weight ; context is one or two folded words separated by a space.
+hello	world	520
+hello	there	300
+hello	how	200
+hello	my	150
+how are	you	500
+how	are	600
+how	do	400
+how is	it	350
+how	is	380
+thank you	very	400
+thank you	for	300
+thank	you	700
+good morning	everyone	300
+good	morning	450
+good	night	300
+good	luck	250
+please	help	300
+please	let	200
+let me	know	400
+let	me	300
+i am	fine	350
+i am	here	150
+i	am	400
+i'm	fine	400
+i'm	sorry	250
+what is	your	400
+what	is	500
+my name	is	450
+my	name	350
+the keyboard	works	300
+keyboard	works	250
+this is	a	400
+this	is	350
+write a	message	300
+write a	letter	150
+don't	worry	350
+don't	forget	250
+see you	soon	400
+see	you	350
+nice to	meet	400
+nice	to	300
+good	evening	200
+good	afternoon	180
+i	love	150
+i	like	200
+i	don't	180
+you	are	400
+you	can	300
+can	you	350

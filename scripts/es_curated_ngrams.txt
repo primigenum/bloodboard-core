@@ -1,0 +1,76 @@
+# context<TAB>next<TAB>weight ; context is one or two folded words separated by a space.
+son recomendaciones	muy	520
+son recomendaciones	los	340
+son recomendaciones	las	290
+son recomendaciones	útiles	210
+son recomendaciones	para	160
+recomendaciones	muy	400
+recomendaciones	los	220
+recomendaciones	las	190
+recomendaciones	para	150
+recomendaciones	sobre	110
+son	los	720
+son	las	640
+son	muy	560
+son	recomendaciones	430
+son	importantes	310
+son	un	260
+el perro	es	310
+el perro	se	250
+el perro	que	180
+el perro	de	150
+perro	es	260
+perro	que	170
+perro	de	140
+perro	no	120
+la casa	es	340
+la casa	de	300
+la casa	está	180
+casa	de	330
+casa	es	220
+casa	en	150
+muy bueno	para	210
+muy bueno	gracias	110
+bueno	para	190
+bueno	que	120
+buenos días	a	240
+buenos días	gracias	140
+días	a	170
+muchas gracias	por	260
+muchas gracias	a	120
+gracias	por	280
+gracias	a	140
+por favor	gracias	240
+por favor	que	120
+favor	gracias	180
+me gusta	mucho	260
+me gusta	la	140
+gusta	mucho	250
+gusta	el	130
+no hay	problema	230
+no hay	forma	120
+hay	problema	180
+hay	que	140
+es muy	bueno	220
+es muy	importante	170
+muy importante	para	160
+importante	para	190
+para el	teclado	120
+el teclado	es	150
+teclado	de	110
+en el	teclado	130
+un perro	que	140
+tengo	un	160
+tengo	que	220
+quiero	ir	150
+quiero	que	180
+puede	ser	170
+puede	que	120
+hacer	una	140
+hacer	el	110
+todo	el	170
+todo	lo	150
+los	perros	120
+las	casas	110
+los	libros	100
+las	palabras	100

@@ -1,0 +1,364 @@
+namespace teclado_blood_core_eval
+
+/// Reproducible baseline over the curated `packs/es`, `packs/en` and `packs/ru` data
+/// sets. Cases are authored here for this project (no external evaluation suite); each
+/// expectation checks one documented behaviour of the generic engine driven by pack rules.
+@derive(Copy)
+priv struct Score {
+    passed: u64,
+    total: u64,
+}
+
+priv fn mark(mut s: Score, ok: bool, label: str, mut bad: str) {
+    s.total += 1u64
+    if ok {
+        s.passed += 1u64
+    } else {
+        bad.push("  FAIL: ")
+        bad.push(label)
+        bad.push("\n")
+    }
+}
+
+priv fn first_is(xs: Vec<str>, want: str) -> bool {
+    xs.len() >= 1u64 && xs[0] == want
+}
+
+priv fn has(xs: Vec<str>, want: str) -> bool {
+    for x in xs {
+        if x == want { return true }
+    }
+    false
+}
+
+priv fn pred(engine: teclado_blood_core.Engine, prefix: str) -> Vec<str> {
+    teclado_blood_core.Engine.predict(engine, prefix)
+}
+
+priv fn nextw(engine: teclado_blood_core.Engine, prev: str, cur: str) -> Vec<str> {
+    teclado_blood_core.Engine.next_words(engine, prev, cur)
+}
+
+priv fn segment(engine: teclado_blood_core.Engine, text: str) -> Vec<str> {
+    teclado_blood_core.Engine.segment(engine, text)
+}
+
+priv fn fixed(engine: teclado_blood_core.Engine, word: str, edits: u64, want: str) -> bool {
+    match teclado_blood_core.Engine.autocorrect(engine, word, edits) {
+        .Some(got) => got == want,
+        .None => false,
+    }
+}
+
+priv fn accepted(engine: teclado_blood_core.Engine, word: str, edits: u64) -> bool {
+    match teclado_blood_core.Engine.autocorrect(engine, word, edits) {
+        .Some(_) => false,
+        .None => true,
+    }
+}
+
+priv fn line(mut out: str, label: str, passed: u64, total: u64) {
+    out.push(label)
+    out.push(": ")
+    out.push_u64(passed)
+    out.push("/")
+    out.push_u64(total)
+    out.push("\n")
+}
+
+priv fn pack_line(mut out: str, engine: teclado_blood_core.Engine) {
+    out.push("pack: ")
+    out.push(teclado_blood_core.manifest_id(engine))
+    out.push(" ")
+    out.push(teclado_blood_core.manifest_version(engine))
+    out.push(" layout=")
+    out.push(teclado_blood_core.manifest_layout(engine))
+    out.push(" words=")
+    out.push_u64(teclado_blood_core.engine_word_count(engine))
+    out.push(" ngrams=")
+    out.push_u64(teclado_blood_core.engine_ngram_count(engine))
+    out.push("\n")
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, teclado_blood_core.EngineError } {
+    let engine: teclado_blood_core.Engine = teclado_blood_core.Engine.load("packs/es")?
+    let en_engine: teclado_blood_core.Engine = teclado_blood_core.Engine.load("packs/en")?
+    let ru_engine: teclado_blood_core.Engine = teclado_blood_core.Engine.load("packs/ru")?
+    let bad: str = std.text.with_capacity(2048u64)
+    let prefix: Score = Score { passed: 0u64, total: 0u64 }
+    let nextw_score: Score = Score { passed: 0u64, total: 0u64 }
+    let autoc: Score = Score { passed: 0u64, total: 0u64 }
+    let seg: Score = Score { passed: 0u64, total: 0u64 }
+    let en_prefix: Score = Score { passed: 0u64, total: 0u64 }
+    let en_next: Score = Score { passed: 0u64, total: 0u64 }
+    let en_autoc: Score = Score { passed: 0u64, total: 0u64 }
+    let en_seg: Score = Score { passed: 0u64, total: 0u64 }
+    let ru_prefix: Score = Score { passed: 0u64, total: 0u64 }
+    let ru_next: Score = Score { passed: 0u64, total: 0u64 }
+    let ru_autoc: Score = Score { passed: 0u64, total: 0u64 }
+    let ru_seg: Score = Score { passed: 0u64, total: 0u64 }
+
+    // ES 0.2.1 baseline (kept unchanged from K5d).
+    mark(mut prefix, first_is(pred(engine, "hol"), "hola"), "predict hol top1 hola", mut bad)
+    mark(mut prefix, first_is(pred(engine, "Hol"), "Hola"), "predict Hol preserves capitalization", mut bad)
+    mark(mut prefix, first_is(pred(engine, "HOL"), "HOLA"), "predict HOL preserves uppercase", mut bad)
+    mark(mut prefix, first_is(pred(engine, "perr"), "perro"), "predict perr top1 perro", mut bad)
+    mark(mut prefix, first_is(pred(engine, "Gobier"), "Gobierno"), "predict Gobier top1 Gobierno", mut bad)
+    mark(mut prefix, first_is(pred(engine, "manan"), "mañana"), "predict manan reaches mañana through fold", mut bad)
+    let p_can: Vec<str> = pred(engine, "canci")
+    mark(mut prefix, first_is(p_can, "canción") && has(p_can, "canciones"), "predict canci ranks canción before canciones", mut bad)
+    let p_all: Vec<str> = pred(engine, "")
+    mark(mut prefix, p_all.len() == 10u64 && first_is(p_all, "de"), "predict empty returns ten by frequency", mut bad)
+    mark(mut prefix, pred(engine, "zzzq").len() == 0u64, "predict unknown prefix returns empty", mut bad)
+    mark(mut prefix, has(pred(engine, "ca"), "casa"), "predict ca contains casa", mut bad)
+    let p_salg: Vec<str> = pred(engine, "salg")
+    mark(mut prefix, first_is(p_salg, "salgo"), "predict salg top1 salgo", mut bad)
+    mark(mut prefix, has(p_salg, "salga") && has(p_salg, "salgas"), "predict salg contains salga and salgas", mut bad)
+    let p_trans: Vec<str> = pred(engine, "transcripc")
+    mark(mut prefix, first_is(p_trans, "transcripciones") && has(p_trans, "transcripción"),
+        "predict transcripc ranks transcripciones before transcripción", mut bad)
+    let p_a: Vec<str> = pred(engine, "a")
+    mark(mut prefix, p_a.len() >= 3u64 && p_a[0] == "a" && p_a[1] == "al" && p_a[2] == "año",
+        "predict a prioritizes exact a, al and año", mut bad)
+    let p_va: Vec<str> = pred(engine, "va")
+    mark(mut prefix, p_va.len() >= 3u64 && p_va[0] == "va" && p_va[1] == "vale" && p_va[2] == "vas",
+        "predict va prioritizes exact va, vale and vas", mut bad)
+    let p_van: Vec<str> = pred(engine, "van")
+    mark(mut prefix, p_van.len() == 2u64 && p_van[0] == "van" && p_van[1] == "vano",
+        "predict van prioritizes exact van and vano", mut bad)
+    mark(mut prefix, !has(p_van, "vanidad") && !has(p_van, "vanidoso"),
+        "predict van drops low-frequency vanidad and vanidoso", mut bad)
+    let p_ah: Vec<str> = pred(engine, "ah")
+    mark(mut prefix, p_ah.len() >= 3u64 && p_ah[0] == "ah" && p_ah[1] == "ahí" && p_ah[2] == "ahora",
+        "predict ah prioritizes exact ah, ahí and ahora", mut bad)
+    mark(mut prefix, !has(p_ah, "ahorrar"), "predict ah drops ahorrar below the frequency floor", mut bad)
+    let p_rap: Vec<str> = pred(engine, "rap")
+    mark(mut prefix, p_rap.len() >= 3u64 && p_rap[0] == "rápido" && p_rap[1] == "rápida" && p_rap[2] == "rápidamente",
+        "predict rap keeps frequency ranking rápido, rápida and rápidamente", mut bad)
+
+    let p_pair: Vec<str> = nextw(engine, "son", "recomendaciones")
+    mark(mut nextw_score, first_is(p_pair, "muy"), "next_words(son, recomendaciones) top1 muy", mut bad)
+    mark(mut nextw_score, has(p_pair, "los"), "next_words(son, recomendaciones) contains los", mut bad)
+    mark(mut nextw_score, has(p_pair, "las"), "next_words(son, recomendaciones) contains las", mut bad)
+    mark(mut nextw_score, has(p_pair, "útiles"), "next_words(son, recomendaciones) uses trigram context", mut bad)
+    let p_back: Vec<str> = nextw(engine, "zzz", "recomendaciones")
+    mark(mut nextw_score, first_is(p_back, "muy") && has(p_back, "sobre"), "next_words backoff to current word", mut bad)
+    mark(mut nextw_score, !has(p_back, "útiles"), "next_words backoff drops trigram-only candidate", mut bad)
+    mark(mut nextw_score, first_is(nextw(engine, "son", ""), "los"), "next_words with empty current uses previous word", mut bad)
+    mark(mut nextw_score, nextw(engine, "zzz", "qqq").len() == 0u64, "next_words unknown context returns empty", mut bad)
+    mark(mut nextw_score, first_is(nextw(engine, "el", "perro"), "es"), "next_words(el, perro) top1 es", mut bad)
+    mark(mut nextw_score, first_is(nextw(engine, "no", "hay"), "problema"), "next_words(no, hay) top1 problema", mut bad)
+    mark(mut nextw_score, first_is(nextw(engine, "quiero", "ir"), "a"), "next_words(quiero, ir) top1 a from corpus", mut bad)
+    mark(mut nextw_score, first_is(nextw(engine, "la", "gente"), "que"), "next_words(la, gente) top1 que from corpus", mut bad)
+    let p_van_next: Vec<str> = nextw(engine, "", "van")
+    mark(mut nextw_score, first_is(p_van_next, "a"), "next_words('', van) top1 a from corpus", mut bad)
+    mark(mut nextw_score, has(p_van_next, "al"), "next_words('', van) contains al from corpus", mut bad)
+    mark(mut nextw_score, first_is(nextw(engine, "", "va"), "a"), "next_words('', va) top1 a from corpus", mut bad)
+    let p_se_va: Vec<str> = nextw(engine, "se", "va")
+    mark(mut nextw_score, first_is(p_se_va, "a") && has(p_se_va, "de"),
+        "next_words(se, va) top1 a and contains de from corpus", mut bad)
+
+    mark(mut autoc, accepted(engine, "hola", 1u64), "autocorrect valid hola", mut bad)
+    mark(mut autoc, accepted(engine, "perro", 1u64), "autocorrect valid perro", mut bad)
+    mark(mut autoc, accepted(engine, "gobierno", 1u64), "autocorrect valid gobierno", mut bad)
+    mark(mut autoc, accepted(engine, "mañana", 1u64), "autocorrect valid mañana", mut bad)
+    mark(mut autoc, accepted(engine, "acción", 1u64), "autocorrect valid acción", mut bad)
+    mark(mut autoc, accepted(engine, "luces", 1u64), "autocorrect plural luces valid", mut bad)
+    mark(mut autoc, accepted(engine, "papeles", 1u64), "autocorrect plural papeles valid", mut bad)
+    mark(mut autoc, fixed(engine, "perrro", 1u64, "perro"), "autocorrect perrro -> perro", mut bad)
+    mark(mut autoc, fixed(engine, "Perrro", 1u64, "Perro"), "autocorrect Perrro -> Perro", mut bad)
+    mark(mut autoc, fixed(engine, "PERRRO", 1u64, "PERRO"), "autocorrect PERRRO -> PERRO", mut bad)
+    mark(mut autoc, fixed(engine, "gobirno", 1u64, "gobierno"), "autocorrect gobirno -> gobierno", mut bad)
+    mark(mut autoc, fixed(engine, "GOBIRNO", 1u64, "GOBIERNO"), "autocorrect GOBIRNO -> GOBIERNO", mut bad)
+    mark(mut autoc, fixed(engine, "accion", 1u64, "acción"), "autocorrect accion -> acción", mut bad)
+    mark(mut autoc, fixed(engine, "Accion", 1u64, "Acción"), "autocorrect Accion -> Acción", mut bad)
+    mark(mut autoc, fixed(engine, "manana", 1u64, "mañana"), "autocorrect manana -> mañana", mut bad)
+    mark(mut autoc, fixed(engine, "cancion", 1u64, "canción"), "autocorrect cancion -> canción", mut bad)
+    mark(mut autoc, fixed(engine, "casaa", 1u64, "casa"), "autocorrect casaa -> casa", mut bad)
+    mark(mut autoc, fixed(engine, "perrrro", 2u64, "perro"), "autocorrect perrrro with 2 edits -> perro", mut bad)
+    mark(mut autoc, accepted(engine, "perrrro", 1u64), "autocorrect perrrro with 1 edit stays uncorrected", mut bad)
+    mark(mut autoc, accepted(engine, "perrro", 0u64), "autocorrect perrro with 0 edits stays uncorrected", mut bad)
+    mark(mut autoc, accepted(engine, "qqqqqqq", 1u64), "autocorrect unknown word stays uncorrected", mut bad)
+    mark(mut autoc, fixed(engine, "transcripcione", 1u64, "transcripciones"),
+        "autocorrect transcripcione -> transcripciones", mut bad)
+    mark(mut autoc, fixed(engine, "gobiernnoo", 2u64, "gobierno"),
+        "autocorrect gobiernnoo with 2 edits -> gobierno", mut bad)
+    mark(mut autoc, accepted(engine, "gobiernnoo", 1u64),
+        "autocorrect gobiernnoo with 1 edit stays uncorrected", mut bad)
+
+    let s_one: Vec<str> = segment(engine, "sonrecomendaciones")
+    mark(mut seg, s_one.len() == 2u64 && s_one[0] == "son" && s_one[1] == "recomendaciones",
+        "segment sonrecomendaciones", mut bad)
+    let s_two: Vec<str> = segment(engine, "holaperro")
+    mark(mut seg, s_two.len() == 2u64 && s_two[0] == "hola" && s_two[1] == "perro",
+        "segment holaperro", mut bad)
+    let s_three: Vec<str> = segment(engine, "luces")
+    mark(mut seg, s_three.len() == 1u64 && s_three[0] == "luces", "segment plural luces", mut bad)
+    let s_four: Vec<str> = segment(engine, "casas")
+    mark(mut seg, s_four.len() == 1u64 && s_four[0] == "casas", "segment plural casas", mut bad)
+    mark(mut seg, segment(engine, "xyzq").len() == 0u64, "segment unknown text returns empty", mut bad)
+
+    // EN 0.1.0: qwerty_en rules, apostrophe word char, curated + Tatoeba data.
+    mark(mut en_prefix, first_is(pred(en_engine, "hello"), "hello"), "en predict hello top1 hello", mut bad)
+    let en_hel: Vec<str> = pred(en_engine, "hel")
+    mark(mut en_prefix, first_is(en_hel, "help") && has(en_hel, "hello"), "en predict hel ranks help and contains hello", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "worl"), "world"), "en predict worl top1 world", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "don'"), "don't"), "en predict don' top1 don't", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "Don'"), "Don't"), "en predict Don' preserves capitalization", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "World"), "World"), "en predict World preserves capitalization", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "WORLD"), "WORLD"), "en predict WORLD preserves uppercase", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "HELLO"), "HELLO"), "en predict HELLO preserves uppercase", mut bad)
+    let en_all: Vec<str> = pred(en_engine, "")
+    mark(mut en_prefix, en_all.len() == 10u64 && first_is(en_all, "the"), "en predict empty returns ten by frequency", mut bad)
+    mark(mut en_prefix, pred(en_engine, "zzzz").len() == 0u64, "en predict unknown prefix returns empty", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "i'"), "i'm"), "en predict i' top1 i'm", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "i"), "i"), "en predict i top1 exact i", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "i'm"), "i'm"), "en predict i'm top1 i'm", mut bad)
+    mark(mut en_prefix, first_is(pred(en_engine, "I'm"), "I'm"), "en predict I'm preserves capitalization", mut bad)
+
+    let en_hello: Vec<str> = nextw(en_engine, "", "hello")
+    mark(mut en_next, first_is(en_hello, "world"), "en next_words('', hello) top1 world", mut bad)
+    mark(mut en_next, has(en_hello, "there") && has(en_hello, "how"), "en next_words('', hello) contains there and how", mut bad)
+    let en_back: Vec<str> = nextw(en_engine, "zzz", "hello")
+    mark(mut en_next, first_is(en_back, "world") && has(en_back, "how"), "en next_words backoff to current word", mut bad)
+    mark(mut en_next, first_is(nextw(en_engine, "how", "are"), "you"), "en next_words(how, are) top1 you", mut bad)
+    let en_thank: Vec<str> = nextw(en_engine, "thank", "you")
+    mark(mut en_next, first_is(en_thank, "very") && has(en_thank, "for"), "en next_words(thank, you) top1 very with for", mut bad)
+    mark(mut en_next, first_is(nextw(en_engine, "good", "morning"), "everyone"), "en next_words(good, morning) top1 everyone", mut bad)
+    mark(mut en_next, first_is(nextw(en_engine, "hello", ""), "world"), "en next_words(hello, '') top1 world", mut bad)
+    let en_dont: Vec<str> = nextw(en_engine, "", "don't")
+    mark(mut en_next, first_is(en_dont, "worry") && has(en_dont, "forget"), "en next_words('', don't) top1 worry with forget", mut bad)
+    let en_iam: Vec<str> = nextw(en_engine, "i", "am")
+    mark(mut en_next, first_is(en_iam, "fine") && has(en_iam, "here"), "en next_words(i, am) top1 fine with here", mut bad)
+    let en_im: Vec<str> = nextw(en_engine, "", "i'm")
+    mark(mut en_next, first_is(en_im, "fine") && has(en_im, "sorry"), "en next_words('', i'm) top1 fine with sorry", mut bad)
+    mark(mut en_next, nextw(en_engine, "zzz", "qqq").len() == 0u64, "en next_words unknown context returns empty", mut bad)
+
+    mark(mut en_autoc, accepted(en_engine, "the", 1u64), "en autocorrect valid the", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "hello", 1u64), "en autocorrect valid hello", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "world", 1u64), "en autocorrect valid world", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "don't", 1u64), "en autocorrect valid don't", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "it's", 1u64), "en autocorrect valid it's", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "i'm", 1u64), "en autocorrect valid i'm", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "can't", 1u64), "en autocorrect valid can't", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "won't", 1u64), "en autocorrect valid won't", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "you're", 1u64), "en autocorrect valid you're", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "I'm", 1u64), "en autocorrect valid I'm", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "Don't", 1u64), "en autocorrect valid Don't", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "IT'S", 1u64), "en autocorrect valid IT'S", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "DON'T", 1u64), "en autocorrect valid DON'T", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "dont", 1u64, "don't"), "en autocorrect dont -> don't", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "doesnt", 1u64, "doesn't"), "en autocorrect doesnt -> doesn't", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "helllo", 1u64, "hello"), "en autocorrect helllo -> hello", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "Helllo", 1u64, "Hello"), "en autocorrect Helllo -> Hello", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "HELLLO", 1u64, "HELLO"), "en autocorrect HELLLO -> HELLO", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "hellllo", 2u64, "hello"), "en autocorrect hellllo with 2 edits -> hello", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "hellllo", 1u64), "en autocorrect hellllo with 1 edit stays uncorrected", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "wrold", 1u64, "world"), "en autocorrect wrold -> world", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "Wrold", 1u64, "World"), "en autocorrect Wrold -> World", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "WROLD", 1u64, "WORLD"), "en autocorrect WROLD -> WORLD", mut bad)
+    mark(mut en_autoc, fixed(en_engine, "wroldd", 2u64, "world"), "en autocorrect wroldd with 2 edits -> world", mut bad)
+    mark(mut en_autoc, accepted(en_engine, "wroldd", 1u64), "en autocorrect wroldd with 1 edit stays uncorrected", mut bad)
+
+    let s_en: Vec<str> = segment(en_engine, "helloworld")
+    mark(mut en_seg, s_en.len() == 2u64 && s_en[0] == "hello" && s_en[1] == "world", "en segment helloworld", mut bad)
+    mark(mut en_seg, segment(en_engine, "qqqq").len() == 0u64, "en segment unknown text returns empty", mut bad)
+
+    // RU 0.1.0: jcyuken rules, Cyrillic with ё kept distinct from е, curated + Tatoeba data.
+    mark(mut ru_prefix, first_is(pred(ru_engine, "прив"), "привет"), "ru predict прив top1 привет", mut bad)
+    mark(mut ru_prefix, first_is(pred(ru_engine, "Прив"), "Привет"), "ru predict Прив preserves capitalization", mut bad)
+    mark(mut ru_prefix, first_is(pred(ru_engine, "ПРИВ"), "ПРИВЕТ"), "ru predict ПРИВ preserves uppercase", mut bad)
+    mark(mut ru_prefix, first_is(pred(ru_engine, "пожа"), "пожалуйста"), "ru predict пожа top1 пожалуйста", mut bad)
+    let ru_vs: Vec<str> = pred(ru_engine, "вс")
+    mark(mut ru_prefix, has(ru_vs, "все") && has(ru_vs, "всё"), "ru predict вс contains все and всё", mut bad)
+    mark(mut ru_prefix, first_is(pred(ru_engine, "Всё"), "Всё"), "ru predict Всё preserves capitalization", mut bad)
+    mark(mut ru_prefix, first_is(pred(ru_engine, "ВСЁ"), "ВСЁ"), "ru predict ВСЁ preserves uppercase", mut bad)
+    mark(mut ru_prefix, first_is(pred(ru_engine, "всё"), "всё"), "ru predict всё top1 всё", mut bad)
+    let ru_all: Vec<str> = pred(ru_engine, "")
+    mark(mut ru_prefix, ru_all.len() == 10u64 && first_is(ru_all, "и"), "ru predict empty returns ten by frequency", mut bad)
+    mark(mut ru_prefix, pred(ru_engine, "ъъъ").len() == 0u64, "ru predict unknown prefix returns empty", mut bad)
+
+    let ru_hi: Vec<str> = nextw(ru_engine, "", "привет")
+    mark(mut ru_next, first_is(ru_hi, "как") && has(ru_hi, "мир"), "ru next_words('', привет) top1 как with мир", mut bad)
+    mark(mut ru_next, first_is(nextw(ru_engine, "как", "дела"), "у"), "ru next_words(как, дела) top1 у", mut bad)
+    let ru_back: Vec<str> = nextw(ru_engine, "zzz", "привет")
+    mark(mut ru_next, first_is(ru_back, "как"), "ru next_words backoff to current word", mut bad)
+    mark(mut ru_next, first_is(nextw(ru_engine, "привет", ""), "как"), "ru next_words(привет, '') top1 как", mut bad)
+    let ru_sp: Vec<str> = nextw(ru_engine, "", "спасибо")
+    mark(mut ru_next, first_is(ru_sp, "большое") && has(ru_sp, "за"), "ru next_words('', спасибо) top1 большое with за", mut bad)
+    mark(mut ru_next, first_is(nextw(ru_engine, "большое", "спасибо"), "за"), "ru next_words(большое, спасибо) top1 за", mut bad)
+    mark(mut ru_next, first_is(nextw(ru_engine, "что", "это"), "такое"), "ru next_words(что, это) top1 такое", mut bad)
+    mark(mut ru_next, first_is(nextw(ru_engine, "я", "тебя"), "люблю"), "ru next_words(я, тебя) top1 люблю", mut bad)
+    mark(mut ru_next, first_is(nextw(ru_engine, "у", "меня"), "есть"), "ru next_words(у, меня) top1 есть", mut bad)
+    let ru_vse: Vec<str> = nextw(ru_engine, "", "всё")
+    mark(mut ru_next, first_is(ru_vse, "хорошо") && has(ru_vse, "будет"), "ru next_words('', всё) top1 хорошо with будет", mut bad)
+    mark(mut ru_next, first_is(nextw(ru_engine, "доброе", "утро"), "всем"), "ru next_words(доброе, утро) top1 всем", mut bad)
+    mark(mut ru_next, nextw(ru_engine, "щщщ", "ъъъ").len() == 0u64, "ru next_words unknown context returns empty", mut bad)
+
+    mark(mut ru_autoc, accepted(ru_engine, "привет", 1u64), "ru autocorrect valid привет", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "пожалуйста", 1u64), "ru autocorrect valid пожалуйста", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "спасибо", 1u64), "ru autocorrect valid спасибо", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "хорошо", 1u64), "ru autocorrect valid хорошо", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "все", 1u64), "ru autocorrect valid все", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "всё", 1u64), "ru autocorrect valid всё without e fold", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "Всё", 1u64), "ru autocorrect valid Всё", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "ВСЁ", 1u64), "ru autocorrect valid ВСЁ", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "в", 1u64), "ru autocorrect valid single letter в", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "и", 1u64), "ru autocorrect valid single letter и", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "я", 1u64), "ru autocorrect valid single letter я", mut bad)
+    mark(mut ru_autoc, fixed(ru_engine, "приветт", 1u64, "привет"), "ru autocorrect приветт -> привет", mut bad)
+    mark(mut ru_autoc, fixed(ru_engine, "Приветт", 1u64, "Привет"), "ru autocorrect Приветт -> Привет", mut bad)
+    mark(mut ru_autoc, fixed(ru_engine, "ПРИВЕТТ", 1u64, "ПРИВЕТ"), "ru autocorrect ПРИВЕТТ -> ПРИВЕТ", mut bad)
+    mark(mut ru_autoc, fixed(ru_engine, "пажалуйста", 1u64, "пожалуйста"), "ru autocorrect пажалуйста -> пожалуйста", mut bad)
+    mark(mut ru_autoc, fixed(ru_engine, "приветтт", 2u64, "привет"), "ru autocorrect приветтт with 2 edits -> привет", mut bad)
+    mark(mut ru_autoc, accepted(ru_engine, "приветтт", 1u64), "ru autocorrect приветтт with 1 edit stays uncorrected", mut bad)
+    mark(mut ru_autoc, fixed(ru_engine, "всее", 1u64, "все"), "ru autocorrect всее -> все not всё", mut bad)
+    mark(mut ru_autoc, fixed(ru_engine, "всёе", 1u64, "всё"), "ru autocorrect всёе -> всё keeps ё", mut bad)
+
+    let s_ru1: Vec<str> = segment(ru_engine, "приветмир")
+    mark(mut ru_seg, s_ru1.len() == 2u64 && s_ru1[0] == "привет" && s_ru1[1] == "мир",
+        "ru segment приветмир", mut bad)
+    let s_ru2: Vec<str> = segment(ru_engine, "хорошоспасибо")
+    mark(mut ru_seg, s_ru2.len() == 2u64 && s_ru2[0] == "хорошо" && s_ru2[1] == "спасибо",
+        "ru segment хорошоспасибо", mut bad)
+    let s_ru3: Vec<str> = segment(ru_engine, "всё")
+    mark(mut ru_seg, s_ru3.len() == 1u64 && s_ru3[0] == "всё", "ru segment всё", mut bad)
+    mark(mut ru_seg, segment(ru_engine, "щщщ").len() == 0u64, "ru segment unknown text returns empty", mut bad)
+
+    let report: str = std.text.with_capacity(4096u64)
+    report.push("teclado_blood_core eval baseline\n")
+    pack_line(mut report, engine)
+    line(mut report, "prefix", prefix.passed, prefix.total)
+    line(mut report, "next_words", nextw_score.passed, nextw_score.total)
+    line(mut report, "autocorrect", autoc.passed, autoc.total)
+    line(mut report, "segment", seg.passed, seg.total)
+    let total_passed: u64 = prefix.passed + nextw_score.passed + autoc.passed + seg.passed
+    let total_cases: u64 = prefix.total + nextw_score.total + autoc.total + seg.total
+    line(mut report, "total", total_passed, total_cases)
+    pack_line(mut report, en_engine)
+    line(mut report, "prefix", en_prefix.passed, en_prefix.total)
+    line(mut report, "next_words", en_next.passed, en_next.total)
+    line(mut report, "autocorrect", en_autoc.passed, en_autoc.total)
+    line(mut report, "segment", en_seg.passed, en_seg.total)
+    let en_passed: u64 = en_prefix.passed + en_next.passed + en_autoc.passed + en_seg.passed
+    let en_cases: u64 = en_prefix.total + en_next.total + en_autoc.total + en_seg.total
+    line(mut report, "total", en_passed, en_cases)
+    pack_line(mut report, ru_engine)
+    line(mut report, "prefix", ru_prefix.passed, ru_prefix.total)
+    line(mut report, "next_words", ru_next.passed, ru_next.total)
+    line(mut report, "autocorrect", ru_autoc.passed, ru_autoc.total)
+    line(mut report, "segment", ru_seg.passed, ru_seg.total)
+    let ru_passed: u64 = ru_prefix.passed + ru_next.passed + ru_autoc.passed + ru_seg.passed
+    let ru_cases: u64 = ru_prefix.total + ru_next.total + ru_autoc.total + ru_seg.total
+    line(mut report, "total", ru_passed, ru_cases)
+    let grand_passed: u64 = total_passed + en_passed + ru_passed
+    let grand_cases: u64 = total_cases + en_cases + ru_cases
+    if grand_passed == grand_cases {
+        report.push("status: PASS\n")
+    } else {
+        report.push("status: FAIL\n")
+        report.push(bad)
+    }
+    std.sys.Stdio.write_out(report)?
+    if grand_passed == grand_cases { 0u8 } else { 1u8 }
+}
