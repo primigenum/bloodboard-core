@@ -420,7 +420,9 @@ recomputing `manifest.json` hashes and both artifact fields.
   archive. Real and declared sizes must match, `manifest.json` must agree with the catalog entry
   (`id`, `version`, `layout`) and every payload file's size and SHA-256. Installation is staged and
   renamed atomically with backup/rollback.
-- Publish only after explicit approval and the release URL exists (not executed here):
+- The release zips above are published in the `primigenum/bloodboard` GitHub
+  releases (`v0.2.1` for ES; `v0.1.0` for EN and RU). For a future version, upload
+  only after explicit approval and once the release URL exists:
 
 ```sh
 gh release upload v0.2.1 build/packs/es-0.2.1.zip --repo primigenum/bloodboard

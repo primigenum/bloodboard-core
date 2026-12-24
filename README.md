@@ -86,6 +86,7 @@ is not published yet the download step prints a warning and skips only that mode
 
 Measured 2026-12-24 with the Blood 0.0.21 toolchain:
 
+- Blood gates: `load`, `check`, tests **32/32** and `lint` 0.
 - Eval: **162/162** cases (ES 65/65, EN 52/52, RU 45/45), exit code 0.
 - Host latency (x86_64, not an Android device): worst p95 **~1.35 ms** in RU
   (`suggest want=1 приветт m2`, 1349.05 us). Not measured on an arm64 phone.
@@ -113,19 +114,19 @@ ships the prebuilt `libteclado_blood.so` (arm64-v8a) used by the APK.
 
 Reference artifacts measured 2026-12-24:
 
-- Host `libteclado_blood.so` (x86_64, used for the latency benchmark): 306232
-  bytes.
-- Android arm64 `libteclado_blood.so` (Blood 0.0.19, `#5e13f0cd`): 306232 bytes,
-  SHA-256 `8f87594869e4009691a1bf51cce8e5582b414ee80bafe24a5d9c27b5809c8004`.
-- Generated header `teclado_blood.h`: 2353 bytes (also vendored in the app at
-  `jni/teclado_blood.h`).
+- Android arm64 `build/libteclado_blood.so` (Blood 0.0.19, `#5e13f0cd`): 306232
+  bytes, SHA-256 `8f87594869e4009691a1bf51cce8e5582b414ee80bafe24a5d9c27b5809c8004`.
+- Generated header `build/teclado_blood.h`: 2353 bytes, SHA-256
+  `51b394961aef3105456a5b7449eece17e70a2bec43b65e6e13c692477ebe34e9` (also
+  vendored in the app at `jni/teclado_blood.h`).
 
 With the toolchain installed:
 
 ```sh
 blood --db <tmp-db> load .
 blood --db <tmp-db> check
-blood --db <tmp-db> test .
+blood --db <tmp-db> test teclado_blood_core --frozen
+blood --db <tmp-db> lint teclado_blood_core
 ```
 
 ## Regenerating pack data
@@ -148,8 +149,8 @@ them from `https://downloads.tatoeba.org/exports/per_language/<lang>/` (see
 committed `packs/` contents remain the reference; do not edit payload files by
 hand. The zip-building step used the same `manifest.json` inventory (exact
 size/SHA-256 per payload) and produced the release zips listed above; rebuilding
-the zips requires only the four pack files (for example with `zip -X -9` from
-inside `packs/<id>/`, preserving the four root entries).
+the zips requires only the four pack files (with `zip -X` from inside
+`packs/<id>/`, preserving the four root entries).
 
 ## Licenses and provenance
 

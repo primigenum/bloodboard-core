@@ -40,7 +40,8 @@ compilation, tests and evals; CI only runs the Bun validation above:
 ```sh
 blood --db <tmp-db> load .
 blood --db <tmp-db> check
-blood --db <tmp-db> test .
+blood --db <tmp-db> test teclado_blood_core --frozen
+blood --db <tmp-db> lint teclado_blood_core
 blood --db <tmp-db> run teclado_blood_core_eval.main
 ```
 
