@@ -106,6 +106,48 @@ pub fn Engine.predict(engine: Engine, prefix: str) -> Vec<str> {
     engine.predict_folded(prefix, pkey)
 }
 
+priv fn lower_bound_prefix_key(engine: Engine, key: str) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = engine.prefix_order.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        let idx: u64 = engine.prefix_order[mid]
+        let o: Ordering = std.text.cmp(engine.words[idx].prefix_key, key)
+        if o is Ordering.Less {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+priv fn push_pred_at(
+    engine: Engine,
+    mut cands: Vec<PredCand>,
+    i: u64,
+    pkey: str,
+    pattern: CasePattern,
+    exact_priority: bool,
+    exact_freq: u64,
+    pkey_len: u64
+) {
+    let is_exact: bool = engine.words[i].key == pkey
+    if exact_priority && !is_exact && engine.words[i].freq * 20u64 < exact_freq {
+        return
+    }
+    let text: str = apply_input_case(engine, engine.words[i].word.clone(), pattern)
+    let key_len: u64 = engine.words[i].key.char_count()
+    let extra: u64 = if key_len > pkey_len { key_len - pkey_len } else { 0u64 }
+    cands.push(PredCand {
+        text,
+        freq: engine.words[i].freq,
+        bytes: engine.words[i].word.len(),
+        extra,
+        exact: is_exact,
+    })
+}
+
 priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str> {
     let limit: u64 = engine.rules.max_suggestions
     let pattern: CasePattern = engine.rules.case_pattern(prefix)
@@ -114,23 +156,32 @@ priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str
     let pkey_len: u64 = pkey.char_count()
     let short_prefix: bool = pkey_len <= 2u64
     let cands: Vec<PredCand> = Vec.new()
-    for w in engine.words {
-        if w.key.starts_with(pkey) || w.prefix_key.starts_with(pkey) {
-            let is_exact: bool = w.key == pkey
-            if exact_priority && !is_exact && w.freq * 20u64 < exact_freq {
-                continue
-            }
-            let text: str = apply_input_case(engine, w.word, pattern)
-            let key_len: u64 = w.key.char_count()
-            let extra: u64 = if key_len > pkey_len { key_len - pkey_len } else { 0u64 }
-            cands.push(PredCand {
-                text,
-                freq: w.freq,
-                bytes: w.word.len(),
-                extra,
-                exact: is_exact,
-            })
+    // Lexicon is sorted by `key`: matching keys form a contiguous range.
+    let ki: u64 = lower_bound_words(engine.words, pkey)
+    while ki < engine.words.len() && engine.words[ki].key.starts_with(pkey) {
+        push_pred_at(engine, mut cands, ki, pkey, pattern, exact_priority, exact_freq, pkey_len)
+        ki += 1u64
+    }
+    // `prefix_key` order differs from `key` order (prefix_fold), so scan its index range;
+    // skip words already emitted from the key range. An empty prefix is already fully
+    // covered by the key range.
+    let pi: u64 = if pkey.len() > 0u64 { lower_bound_prefix_key(engine, pkey) } else { engine.prefix_order.len() }
+    while pi < engine.prefix_order.len() {
+        let idx: u64 = engine.prefix_order[pi]
+        if !engine.words[idx].prefix_key.starts_with(pkey) { break }
+        if !engine.words[idx].key.starts_with(pkey) {
+            push_pred_at(
+                engine,
+                mut cands,
+                idx,
+                pkey,
+                pattern,
+                exact_priority,
+                exact_freq,
+                pkey_len,
+            )
         }
+        pi += 1u64
     }
     cands.sort_by(|a: PredCand, b: PredCand| -> Ordering {
         if exact_priority && a.exact != b.exact {
