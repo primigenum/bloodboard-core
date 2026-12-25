@@ -265,8 +265,6 @@ test "next_words uses context then backs off to the current word" {
         let pair: Vec<str> = engine.next_words("son", "recomendaciones")
         assert pair.len() == 2u64
         assert pair[0] == "muy" && pair[1] == "los"
-        let one: Vec<str> = engine.next_words("son", "recomendaciones")
-        assert one[0] == "muy"
         let none: Vec<str> = engine.next_words("zzz", "qqq")
         assert none.len() == 0u64
     }

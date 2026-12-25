@@ -436,12 +436,15 @@ test "cabi suggest_ex emits ordered wire lines with caps and context disambiguat
         assert cb_ex_count_kind(empty_text, "S") == 0u64
 
         let valid_word: i64 = c_suggest_ex(h, b"hola", b"", 1u32, 1i32, mut buf)
-        assert valid_word >= 0i64
+        assert valid_word > 0i64
         let vw_text: str = match cb_decode(buf[0u64..valid_word.to_u64()]) {
             .Some(v) => v,
             .None => "",
         }
+        assert vw_text.len() > 0u64
         assert cb_ex_valid(vw_text, true)
+        assert cb_ex_count_kind(vw_text, "P") >= 1u64
+        assert cb_ex_has_kind_text(vw_text, "P", "hola")
         assert cb_ex_count_kind(vw_text, "C") == 0u64
         assert cb_ex_count_kind(vw_text, "S") == 0u64
 
