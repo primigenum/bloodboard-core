@@ -397,7 +397,7 @@ priv fn Engine.autocorrect_folded(
     let best_freq: u64 = 0u64
     let best_word: str = ""
     for w in engine.words {
-        let w_count: u64 = w.key.char_count()
+        let w_count: u64 = w.scalar_count
         let diff: u64 = if w_count > key_count {
             w_count - key_count
         } else {
@@ -744,7 +744,7 @@ priv fn collect_corrections(
     let scratch: Vec<u64> = Vec.filled(max_width * 3u64, 0u64)
     let w_scalars: Vec<u32> = Vec.with_capacity(max_width)
     for w in engine.words {
-        let w_count: u64 = w.key.char_count()
+        let w_count: u64 = w.scalar_count
         let diff: u64 = if w_count > key_count { w_count - key_count } else { key_count - w_count }
         if diff > cap { continue }
         decode_scalars_into(w.key, mut w_scalars)
