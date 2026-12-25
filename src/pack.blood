@@ -24,6 +24,8 @@ pub struct LexWord {
     key: str,
     prefix_key: str,
     freq: u64,
+    /// Unicode scalar count of `key`, precomputed to skip per-call `char_count()` scans.
+    scalar_count: u64,
 }
 
 pub struct Ngram {
@@ -143,7 +145,8 @@ priv fn parse_lexicon(text: str, rules: RuleSet) -> Vec<LexWord> fails { EngineE
         if freq > MAX_WORD_FREQ { fail .BadLexicon }
         let key: str = rules.fold(word)
         let prefix_key: str = rules.prefix_fold(key)
-        words.push(LexWord { word: word.clone(), key, prefix_key, freq })
+        let scalar_count: u64 = key.char_count()
+        words.push(LexWord { word: word.clone(), key, prefix_key, freq, scalar_count })
     }
     if words.len() == 0u64 { fail .BadLexicon }
     words.sort_by(|a: LexWord, b: LexWord| -> Ordering {
@@ -167,6 +170,7 @@ priv fn parse_lexicon(text: str, rules: RuleSet) -> Vec<LexWord> fails { EngineE
             key: w.key.clone(),
             prefix_key: w.prefix_key.clone(),
             freq: w.freq,
+            scalar_count: w.scalar_count,
         })
     }
     out
