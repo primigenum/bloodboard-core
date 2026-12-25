@@ -49,6 +49,8 @@ pub struct Engine {
     pub total_freq: f64,
     pub freq3000: u64,
     bigrams: Vec<Bigram>,
+    /// Lexicon indices sorted by `prefix_key`, then `key`, for prefix-range lookups.
+    prefix_order: Vec<u64>,
 }
 
 pub const MAX_WORD_FREQ: u64 = 1_000_000_000_000_000u64
@@ -286,7 +288,35 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
         freqs[freqs.len() - 1u64]
     }
     let bigrams: Vec<Bigram> = build_bigrams(ngrams, rules)
-    Engine { manifest, rules, words, ngrams, total_freq, freq3000, bigrams }
+    let prefix_order: Vec<u64> = build_prefix_order(words)
+    Engine {
+        manifest,
+        rules,
+        words,
+        ngrams,
+        total_freq,
+        freq3000,
+        bigrams,
+        prefix_order,
+    }
+}
+
+/// Indices of `words` sorted by `prefix_key`, then `key`. `prefix_key` is not monotonic
+/// in `key` order (e.g. ES `ñ -> n`), so prefix candidates need their own index.
+priv fn build_prefix_order(words: Vec<LexWord>) -> Vec<u64> {
+    let order: Vec<u64> = Vec.with_capacity(words.len())
+    let i: u64 = 0u64
+    while i < words.len() {
+        order.push(i)
+        i += 1u64
+    }
+    order.sort_by(|a: u64, b: u64| -> Ordering {
+        match std.text.cmp(words[a].prefix_key, words[b].prefix_key) {
+            Ordering.Equal => std.text.cmp(words[a].key, words[b].key),
+            other => other,
+        }
+    })
+    order
 }
 
 priv fn build_bigrams(ngrams: Vec<Ngram>, rules: RuleSet) -> Vec<Bigram> {
