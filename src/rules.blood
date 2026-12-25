@@ -13,6 +13,7 @@ pub struct RulesJson {
     schema_version: u64,
     word_chars: str,
     fold: Vec<RulePair>,
+    @std.Json(default: true) prefix_fold: Vec<RulePair>,
     upper: Vec<RulePair>,
     accept_capitalized: bool,
     accept_uppercase: bool,
@@ -49,6 +50,7 @@ pub enum EngineError {
 pub struct RuleSet {
     word_chars: str,
     fold_rules: Vec<RulePair>,
+    prefix_fold_rules: Vec<RulePair>,
     upper_rules: Vec<RulePair>,
     accept_capitalized: bool,
     accept_uppercase: bool,
@@ -101,6 +103,9 @@ pub fn RuleSet.from_json(text: str) -> RuleSet fails { EngineError } {
     for pair in raw.fold {
         if scalar_count(pair.from) != 1u64 || pair.to.len() == 0u64 { fail .InvalidRules }
     }
+    for pair in raw.prefix_fold {
+        if scalar_count(pair.from) != 1u64 || pair.to.len() == 0u64 { fail .InvalidRules }
+    }
     for pair in raw.upper {
         if scalar_count(pair.from) != 1u64 || scalar_count(pair.to) != 1u64 { fail .InvalidRules }
         if std.text.decode_char(pair.to, 0u64).c == 61u32 { fail .InvalidRules }
@@ -111,6 +116,7 @@ pub fn RuleSet.from_json(text: str) -> RuleSet fails { EngineError } {
     RuleSet {
         word_chars: raw.word_chars,
         fold_rules: raw.fold,
+        prefix_fold_rules: raw.prefix_fold,
         upper_rules: raw.upper,
         accept_capitalized: raw.accept_capitalized,
         accept_uppercase: raw.accept_uppercase,
@@ -127,6 +133,22 @@ pub fn RuleSet.fold(rules: RuleSet, s: str) -> str {
     for ch in s.chars() {
         let cp: u32 = ch
         match replacement_for(rules.fold_rules, cp) {
+            .Some(rep) => out.push(rep),
+            .None => out.push_scalar(cp),
+        }
+    }
+    out
+}
+
+/// Secondary fold applied only to lexicon keys during prefix matching. It lets a
+/// spellings such as `n` still reach keys with a distinct letter (`ñ`) without
+/// collapsing those letters for edit distance or surface restoration.
+pub fn RuleSet.prefix_fold(rules: RuleSet, folded: str) -> str {
+    if rules.prefix_fold_rules.len() == 0u64 { return folded.clone() }
+    let out: str = std.text.with_capacity(folded.len())
+    for ch in folded.chars() {
+        let cp: u32 = ch
+        match replacement_for(rules.prefix_fold_rules, cp) {
             .Some(rep) => out.push(rep),
             .None => out.push_scalar(cp),
         }

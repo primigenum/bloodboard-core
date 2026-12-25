@@ -31,11 +31,12 @@ Pack archives and checksums are published as assets of `primigenum/bloodboard`
 releases, because the catalog URLs embedded in the APK point to those tags:
 
 - `v0.1.0`: APK, `en-0.1.0.zip`, `ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS`
-- `v0.2.1`: `es-0.2.1.zip`, `catalog.json`, `SHA256SUMS`
+- `v0.2.1`: historical `es-0.2.1.zip`, `catalog.json`, `SHA256SUMS`
+- `v0.2.2`: `es-0.2.2.zip`, `catalog.json`, `SHA256SUMS` (asset upload pending approval)
 
 | Pack | Version | Bytes | SHA-256 | URL |
 |---|---|---|---|---|
-| `es` | 0.2.1 | 252922 | `2af24ba4ce62ae0274edc86e7dfb4589617a7202f399bf0597a23591c907c849` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip` |
+| `es` | 0.2.2 | 253027 | `54d4d16c769fd51f9895afe5a84631fa275f7042002494622bf887f271b820ee` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip` |
 | `en` | 0.1.0 | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru` | 0.1.0 | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
 
@@ -53,7 +54,7 @@ other tools) and no Blood toolchain:
 
 ```sh
 bun scripts/validate_packs.ts
-# ok es 0.2.1: 3 payload files, manifest and catalog match
+# ok es 0.2.2: 3 payload files, manifest and catalog match
 # ok en 0.1.0: 3 payload files, manifest and catalog match
 # ok ru 0.1.0: 3 payload files, manifest and catalog match
 # validate_packs: 3 packs ok
@@ -69,11 +70,11 @@ pass it with `--zips`:
 
 ```sh
 mkdir -p build/packs
-curl -fL -o build/packs/es-0.2.1.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip
+curl -fL -o build/packs/es-0.2.2.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip
 curl -fL -o build/packs/en-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip
 curl -fL -o build/packs/ru-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip
 bun scripts/validate_packs.ts --zips build/packs
-# ... , zip ok 252922 B / 273436 B / 307024 B
+# ... , zip ok 253027 B / 273436 B / 307024 B
 ```
 
 The `--zips` mode adds the archive size and SHA-256 against the catalog, the exact
@@ -84,13 +85,14 @@ is not published yet the download step prints a warning and skips only that mode
 
 ## Evaluation and latency
 
-Measured 2026-12-24 with the Blood 0.0.21 toolchain:
+Measured 2026-12-25 with the Blood 0.0.21 toolchain:
 
-- Blood gates: `load`, `check`, tests **32/32** and `lint` 0.
-- Eval: **162/162** cases (ES 65/65, EN 52/52, RU 45/45), exit code 0.
-- Host latency (x86_64, not an Android device): worst p95 **~1.35 ms** in RU
-  (`suggest want=1 приветт m2`, 1349.05 us). Not measured on an arm64 phone.
-- Packs: ES 25478 words / 30075 n-grams; EN 26207 / 30049; RU 26152 / 30043.
+- Blood gates: `load`, `check`, tests **37/37** and `lint` 0.
+- Eval: **212/212** cases (ES 109/109, EN 55/55, RU 48/48), exit code 0.
+- Host latency (x86_64, not an Android device): worst p95 **1.406 ms** in RU
+  (`suggest want=1 приветт m2`, 1405.80 us); new `suggest_ex` worst p95 0.774 ms
+  (`holamundo`, 773.89 us). Not measured on an arm64 phone.
+- Packs: ES 25509 words / 30075 n-grams; EN 26207 / 30049; RU 26152 / 30043.
 
 Reproduce the evaluation from this directory with a temporary Blood store:
 
@@ -112,13 +114,14 @@ at the time of measuring) is not publicly distributed, so this repository's CI
 does not compile the core. Build outputs are not committed; the app repository
 ships the prebuilt `libteclado_blood.so` (arm64-v8a) used by the APK.
 
-Reference artifacts measured 2026-12-24:
+Reference artifacts measured 2026-12-25:
 
-- Android arm64 `build/libteclado_blood.so` (Blood 0.0.19, `#5e13f0cd`): 306232
-  bytes, SHA-256 `8f87594869e4009691a1bf51cce8e5582b414ee80bafe24a5d9c27b5809c8004`.
-- Generated header `build/teclado_blood.h`: 2353 bytes, SHA-256
-  `51b394961aef3105456a5b7449eece17e70a2bec43b65e6e13c692477ebe34e9` (also
-  vendored in the app at `jni/teclado_blood.h`).
+- Android arm64 `build/libteclado_blood.so` (Blood 0.0.21, `#ecd70744`): 421952
+  bytes, SHA-256 `125c11b8b203a922e221351bcc28d62fc173434228a4c11771cb8b40ec25bd6f`.
+- Generated header `build/teclado_blood.h`: 2575 bytes, SHA-256
+  `58cda49b792e500b937ecdc3ba25a340791f7e539d67688693a629d3899e9ed1` (also
+  vendored in the app at `jni/teclado_blood.h`; the new
+  `teclado_blood_suggest_ex` export is included).
 
 With the toolchain installed:
 
@@ -147,10 +150,13 @@ The Tatoeba exports (`spa_sentences.tsv.bz2`, `eng_sentences.tsv.bz2`,
 them from `https://downloads.tatoeba.org/exports/per_language/<lang>/` (see
 `NOTICE` and `licenses/Tatoeba-CC-BY-2.0-FR.txt`). Without those inputs the
 committed `packs/` contents remain the reference; do not edit payload files by
-hand. The zip-building step used the same `manifest.json` inventory (exact
-size/SHA-256 per payload) and produced the release zips listed above; rebuilding
-the zips requires only the four pack files (with `zip -X` from inside
-`packs/<id>/`, preserving the four root entries).
+hand. The ES rules must keep `ñ` distinct from `n` in `fold` (`prefix_fold` maps
+`ñ->n` only for prefix matching); the builder fails if that guard is violated.
+The zip-building step used the same `manifest.json` inventory (exact size/SHA-256
+per payload) and produced the release zips listed above; rebuilding the zips
+requires only the four pack files (with `zip -X` from inside `packs/<id>/`,
+preserving the four root entries; the archive is byte-identical when rebuilt from
+the same files and mtimes).
 
 ## Licenses and provenance
 

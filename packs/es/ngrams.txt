@@ -390,6 +390,7 @@ a	ser	500
 a	servir	21
 a	simple	22
 a	solas	72
+a	sonar	15
 a	su	2617
 a	subir	35
 a	suceder	36
@@ -1054,7 +1055,7 @@ acerca de	los	17
 acerca de	su	37
 acerca de	tu	19
 acerco	a	28
-acompano	a	15
+acompaño	a	15
 aconsejo	a	21
 aconsejo	que	104
 aconsejo que	fuera	16
@@ -1762,59 +1763,9 @@ animales	que	30
 animales	salvajes	26
 animales	son	21
 aniversario	de	19
-ano	a	20
-ano	de	46
-ano	el	26
-ano	en	52
-ano	es	31
-ano	la	19
-ano	más	15
-ano	no	22
-ano	nuevo	70
-ano	pasado	350
-ano	próximo	15
-ano	que	111
-ano	se	20
-ano	siguiente	16
-ano	tras	15
-ano	y	21
-ano que	viene	85
-ano tras	año	15
 anoche	me	31
 anoche	no	23
 anoche	tuve	17
-anos	antes	19
-anos	atrás	34
-anos	cuando	31
-anos	de	202
-anos	desde	67
-anos	después	26
-anos	el	28
-anos	en	141
-anos	es	24
-anos	la	23
-anos	mayor	45
-anos	menor	19
-anos	menos	18
-anos	más	82
-anos	no	18
-anos	para	15
-anos	pero	43
-anos	que	126
-anos	se	25
-anos	sin	22
-anos	tiene	56
-anos	tienes	16
-anos	y	111
-anos de	edad	50
-anos desde	que	48
-anos en	el	17
-anos en	la	15
-anos mas	joven	22
-anos mas	que	32
-anos mayor	que	45
-anos menor	que	19
-anos que	no	32
 ansioso	por	23
 ante	el	64
 ante	la	71
@@ -2199,6 +2150,56 @@ azul	claro	16
 azul	es	29
 azul	o	16
 azul	y	31
+año	a	20
+año	de	46
+año	el	26
+año	en	52
+año	es	31
+año	la	19
+año	más	15
+año	no	22
+año	nuevo	70
+año	pasado	350
+año	próximo	15
+año	que	111
+año	se	20
+año	siguiente	16
+año	tras	15
+año	y	21
+año que	viene	85
+año tras	año	15
+años	antes	19
+años	atrás	34
+años	cuando	31
+años	de	202
+años	desde	67
+años	después	26
+años	el	28
+años	en	141
+años	es	24
+años	la	23
+años	mayor	45
+años	menor	19
+años	menos	18
+años	más	82
+años	no	18
+años	para	15
+años	pero	43
+años	que	126
+años	se	25
+años	sin	22
+años	tiene	56
+años	tienes	16
+años	y	111
+años de	edad	50
+años desde	que	48
+años en	el	17
+años en	la	15
+años mas	joven	22
+años mas	que	32
+años mayor	que	45
+años menor	que	19
+años que	no	32
 bailar	conmigo	16
 baja	la	20
 bajar	de	21
@@ -2219,8 +2220,6 @@ bajo la	lluvia	45
 banco	de	27
 banda	de	40
 bandera	de	36
-bano	de	21
-bano	está	22
 bar	a	15
 barato	que	19
 barco	que	16
@@ -2247,6 +2246,8 @@ bastante seguro	de	19
 basura	en	22
 batalla	de	23
 bateria	de	15
+baño	de	21
+baño	está	22
 bebe	agua	26
 bebe	café	30
 beber	agua	24
@@ -3155,14 +3156,14 @@ como vamos	a	22
 como van	a	18
 como vas	a	30
 como voy	a	25
-companero	de	55
-companero de	habitación	15
-companeros	de	87
-companeros de	clase	51
-companeros de	trabajo	16
-compania	de	44
 comparacion	con	18
 comparado	con	31
+compañero	de	55
+compañero de	habitación	15
+compañeros	de	87
+compañeros de	clase	51
+compañeros de	trabajo	16
+compañia	de	44
 complacer	a	17
 complejo	de	23
 completamente	de	28
@@ -3967,8 +3968,8 @@ cuantos	días	33
 cuantos	hermanos	15
 cuantos	idiomas	24
 cuantos	libros	24
-cuantos anos	tiene	52
-cuantos anos	tienes	16
+cuantos años	tiene	52
+cuantos años	tienes	16
 cuarenta	años	42
 cuarenta	y	50
 cuarto	de	109
@@ -4049,9 +4050,9 @@ culto	a	16
 cultura	de	26
 cultura	y	19
 cumple	sus	15
-cumpleanos	de	103
-cumpleanos	es	16
-cumpleanos de	mi	26
+cumpleaños	de	103
+cumpleaños	es	16
+cumpleaños de	mi	26
 cumplio	su	15
 cumplir	con	30
 curiosidad	por	23
@@ -4109,10 +4110,6 @@ dan ganas	de	20
 dan miedo	las	24
 dan miedo	los	19
 dando	un	33
-dano	a	48
-dano	en	29
-dano	que	18
-dano en	la	15
 dar	a	29
 dar	con	48
 dar	cuenta	20
@@ -4147,6 +4144,10 @@ das	un	16
 das cuenta	de	36
 date	prisa	54
 datos	de	20
+daño	a	48
+daño	en	29
+daño	que	18
+daño en	la	15
 de	a	80
 de	abajo	33
 de	abril	42
@@ -4991,11 +4992,11 @@ de al	lado	52
 de algun	modo	16
 de alguna	forma	16
 de alguna	manera	24
-de ano	nuevo	22
-de anos	de	18
 de apagar	la	23
 de aquellos	que	17
 de aqui	a	39
+de año	nuevo	22
+de años	de	18
 de buen	humor	31
 de buena	calidad	19
 de camino	a	57
@@ -5948,7 +5949,7 @@ del	viento	30
 del	volcán	21
 del	árbol	126
 del	éxito	24
-del ano	pasado	29
+del año	pasado	29
 del cielo	y	15
 del club	de	15
 del dia	en	22
@@ -6264,8 +6265,8 @@ diez	minutos	179
 diez	personas	28
 diez	veces	17
 diez	y	22
-diez anos	desde	17
-diez anos	que	16
+diez años	desde	17
+diez años	que	16
 diez de	la	15
 diferencia	de	37
 diferencia	entre	215
@@ -6640,9 +6641,9 @@ dos	son	42
 dos	tipos	21
 dos	veces	245
 dos	y	160
-dos anos	mayor	17
-dos anos	más	20
-dos anos	que	15
+dos años	mayor	17
+dos años	más	20
+dos años	que	15
 dos de	la	21
 dos o	tres	56
 dos tipos	de	17
@@ -6671,11 +6672,11 @@ duele	mucho	26
 duele la	cabeza	32
 duelen	las	17
 duelen	los	31
-dueno	de	65
-dueno de	la	17
-duenos	de	16
 duerme	con	17
 duerme	en	24
+dueño	de	65
+dueño de	la	17
+dueños	de	16
 dulce	de	17
 dulce	y	24
 dulces	sueños	16
@@ -6934,6 +6935,7 @@ el	cementerio	24
 el	centro	235
 el	cerdo	27
 el	cerebro	81
+el	ceño	17
 el	chico	217
 el	chino	37
 el	chiste	43
@@ -7318,6 +7320,7 @@ el	mostrador	16
 el	motivo	56
 el	motor	91
 el	movimiento	42
+el	moño	15
 el	muchacho	74
 el	mundo	1742
 el	murió	70
@@ -7728,10 +7731,6 @@ el amor	es	127
 el amor	no	44
 el amor	y	24
 el animal	más	16
-el ano	nuevo	24
-el ano	pasado	319
-el ano	próximo	15
-el ano	que	80
 el apellido	de	29
 el aprendizaje	de	19
 el arbol	de	16
@@ -7741,6 +7740,10 @@ el arte	de	51
 el auto	de	37
 el autor	de	24
 el avion	se	18
+el año	nuevo	24
+el año	pasado	319
+el año	próximo	15
+el año	que	80
 el barco	se	30
 el bien	de	19
 el bien	del	17
@@ -7795,7 +7798,7 @@ el cuarto	de	58
 el cubo	de	17
 el cuerpo	de	32
 el cuerpo	humano	17
-el cumpleanos	de	74
+el cumpleaños	de	74
 el curso	de	18
 el de	diciembre	21
 el de	julio	19
@@ -7839,7 +7842,7 @@ el dolor	de	50
 el domingo	pasado	43
 el domingo	que	25
 el don	de	18
-el dueno	de	34
+el dueño	de	34
 el empezo	a	24
 el en	el	19
 el en	la	27
@@ -7860,7 +7863,7 @@ el es	tan	30
 el es	un	392
 el es	una	57
 el es	uno	16
-el espanol	es	16
+el español	es	16
 el esperanto	es	65
 el esta	de	15
 el esta	en	52
@@ -8005,14 +8008,14 @@ el mundo	y	22
 el muro	de	23
 el nacio	en	20
 el ni	siquiera	21
-el nino	está	31
-el nino	le	17
-el nino	no	18
-el nino	que	16
-el nino	se	49
-el nino	tiene	22
 el nivel	de	38
 el nivel	del	19
+el niño	está	31
+el niño	le	17
+el niño	no	18
+el niño	que	16
+el niño	se	49
+el niño	tiene	22
 el no	era	28
 el no	es	203
 el no	estaba	27
@@ -8165,9 +8168,9 @@ el sol	se	53
 el sonido	de	66
 el sonido	del	19
 el suelo	está	16
-el sueno	de	32
+el sueño	de	32
 el sur	de	41
-el tamano	de	16
+el tamaño	de	16
 el techo	de	20
 el telefono	sonó	22
 el tema	de	23
@@ -9204,19 +9207,19 @@ enfermedad	es	19
 enfermo	en	16
 enfermo	y	15
 enfrente	de	26
-enganar	a	26
-engano	a	16
+engañar	a	26
+engaño	a	16
 engendro	a	15
 enojado	con	26
 enojado	conmigo	21
 ensalada	de	27
 ensaladilla	rusa	16
-ensena	a	25
-ensena	francés	18
-ensena	inglés	31
-ensenar	a	32
-ensenar	inglés	17
-enseno	a	64
+enseña	a	25
+enseña	francés	18
+enseña	inglés	31
+enseñar	a	32
+enseñar	inglés	17
+enseño	a	64
 entender	a	23
 entender	el	47
 entender	en	15
@@ -9829,7 +9832,7 @@ es en	realidad	16
 es eso	lo	41
 es eso	un	17
 es exactamente	lo	45
-es extrano	que	18
+es extraño	que	18
 es facil	aprender	17
 es facil	de	75
 es facil	para	23
@@ -10305,7 +10308,7 @@ ese es	mi	25
 ese es	un	79
 ese hombre	es	28
 ese libro	es	18
-ese nino	es	20
+ese niño	es	20
 ese no	es	40
 ese tipo	de	66
 esencia	de	18
@@ -10387,13 +10390,13 @@ esos	zapatos	34
 espacio	en	17
 espacio	para	28
 espada	y	18
-espanol	como	21
-espanol	de	17
-espanol	en	23
-espanol	es	26
-espanol	se	15
-espanol	y	29
-espanoles	son	16
+español	como	21
+español	de	17
+español	en	23
+español	es	26
+español	se	15
+español	y	29
+españoles	son	16
 especial	para	31
 especialista	en	27
 especie	de	81
@@ -10726,6 +10729,7 @@ esta	situación	61
 esta	situada	15
 esta	sobre	46
 esta	solo	25
+esta	sonando	23
 esta	sopa	34
 esta	su	50
 esta	subiendo	20
@@ -10845,7 +10849,7 @@ esta listo	para	35
 esta llena	de	95
 esta lleno	de	161
 esta loco	por	17
-esta manana	me	31
+esta mañana	me	31
 esta muy	bien	29
 esta muy	caliente	19
 esta muy	lejos	30
@@ -11671,10 +11675,10 @@ explico	el	15
 explico	la	16
 expresion	de	20
 expulsado	del	15
-extrana	que	17
-extrano	a	19
-extrano	en	18
-extrano	que	50
+extraña	que	17
+extraño	a	19
+extraño	en	18
+extraño	que	50
 extremo	de	17
 fabrica	de	15
 facil	aprender	23
@@ -12697,7 +12701,7 @@ hace	unos	75
 hace	veinte	18
 hace	ya	60
 hace algunos	años	18
-hace anos	que	22
+hace años	que	22
 hace buen	tiempo	35
 hace cinco	años	33
 hace cuanto	que	15
@@ -12965,6 +12969,7 @@ hasta donde	yo	24
 hasta el	fin	15
 hasta el	final	57
 hasta el	lunes	16
+hasta el	moño	15
 hasta el	último	21
 hasta la	estación	31
 hasta la	fecha	20
@@ -13948,6 +13953,7 @@ la	calma	53
 la	cama	731
 la	camisa	88
 la	camiseta	27
+la	campana	43
 la	campaña	29
 la	canción	73
 la	canilla	23
@@ -14775,7 +14781,7 @@ la comida	está	18
 la comida	japonesa	18
 la comida	no	21
 la comida	que	36
-la compania	de	24
+la compañia	de	24
 la comunidad	de	18
 la conclusion	de	24
 la construccion	de	41
@@ -14910,9 +14916,6 @@ la luz	es	17
 la luz	se	18
 la madre	de	136
 la mala	suerte	16
-la manana	a	20
-la manana	siguiente	29
-la manana	y	27
 la manera	de	22
 la manera	en	33
 la mano	a	28
@@ -14926,6 +14929,9 @@ la mas	bella	15
 la mas	mínima	22
 la mayor	parte	121
 la mayoria	de	474
+la mañana	a	20
+la mañana	siguiente	29
+la mañana	y	27
 la mejor	forma	41
 la mejor	manera	52
 la menor	idea	18
@@ -14943,7 +14949,7 @@ la misma	que	15
 la mitad	de	136
 la mitad	del	42
 la moneda	de	15
-la montana	más	28
+la montaña	más	28
 la muerte	de	129
 la muerte	del	29
 la muerte	es	50
@@ -14962,9 +14968,9 @@ la naturaleza	es	24
 la naturaleza	humana	16
 la necesidad	de	23
 la nieve	se	21
-la nina	está	17
-la nina	no	18
-la nina	se	22
+la niña	está	17
+la niña	no	18
+la niña	se	22
 la noche	a	30
 la noche	anterior	17
 la noche	con	19
@@ -15069,8 +15075,8 @@ la seguridad	de	21
 la semana	pasada	237
 la semana	próxima	19
 la semana	que	113
-la senal	de	15
 la sensacion	de	47
+la señal	de	15
 la silla	de	18
 la situacion	de	24
 la situacion	es	27
@@ -15477,7 +15483,7 @@ le encanta	el	26
 le encanta	la	23
 le encantan	las	18
 le encantan	los	41
-le enseno	a	15
+le enseño	a	15
 le escribi	una	16
 le falta	un	15
 le gusta	a	43
@@ -16224,7 +16230,7 @@ loco	por	45
 los alumnos	de	17
 los amigos	de	36
 los animales	no	16
-los anos	de	22
+los años	de	22
 los caballos	son	18
 los campos	de	21
 los colores	de	20
@@ -16276,20 +16282,20 @@ los medios	de	64
 los miembros	de	26
 los miembros	del	18
 los mismos	errores	21
-los ninos	a	31
-los ninos	de	40
-los ninos	en	19
-los ninos	estaban	23
-los ninos	están	54
-los ninos	les	55
-los ninos	no	56
-los ninos	pequeños	22
-los ninos	que	37
-los ninos	se	59
-los ninos	son	44
-los ninos	tienen	22
-los ninos	y	20
-los ninos	ya	15
+los niños	a	31
+los niños	de	40
+los niños	en	19
+los niños	estaban	23
+los niños	están	54
+los niños	les	55
+los niños	no	56
+los niños	pequeños	22
+los niños	que	37
+los niños	se	59
+los niños	son	44
+los niños	tienen	22
+los niños	y	20
+los niños	ya	15
 los nombres	de	42
 los ojos	abiertos	21
 los ojos	azules	18
@@ -16426,38 +16432,6 @@ mama	está	35
 mama	me	49
 mama	no	39
 mama	se	15
-manana	a	134
-manana	al	23
-manana	con	18
-manana	de	24
-manana	el	18
-manana	en	93
-manana	es	70
-manana	hace	20
-manana	he	16
-manana	iré	21
-manana	lo	18
-manana	me	93
-manana	no	87
-manana	por	158
-manana	se	34
-manana	será	43
-manana	siguiente	29
-manana	te	28
-manana	temprano	15
-manana	tengo	40
-manana	va	19
-manana	voy	38
-manana	y	45
-manana a	la	33
-manana a	las	50
-manana en	la	62
-manana es	el	18
-manana ire	a	15
-manana por	la	144
-manana tengo	que	18
-manana va	a	19
-manana voy	a	34
 mancha	de	15
 manchas	de	17
 mandar	a	21
@@ -16754,7 +16728,7 @@ mas listo	que	25
 mas me	gusta	37
 mas o	menos	137
 mas opcion	que	18
-mas pequeno	que	19
+mas pequeño	que	19
 mas probable	es	15
 mas pronto	posible	22
 mas que	a	47
@@ -16812,6 +16786,38 @@ mayoria	de	509
 mayoria de	la	82
 mayoria de	las	104
 mayoria de	los	222
+mañana	a	134
+mañana	al	23
+mañana	con	18
+mañana	de	24
+mañana	el	18
+mañana	en	93
+mañana	es	70
+mañana	hace	20
+mañana	he	16
+mañana	iré	21
+mañana	lo	18
+mañana	me	93
+mañana	no	87
+mañana	por	158
+mañana	se	34
+mañana	será	43
+mañana	siguiente	29
+mañana	te	28
+mañana	temprano	15
+mañana	tengo	40
+mañana	va	19
+mañana	voy	38
+mañana	y	45
+mañana a	la	33
+mañana a	las	50
+mañana en	la	62
+mañana es	el	18
+mañana ire	a	15
+mañana por	la	144
+mañana tengo	que	18
+mañana va	a	19
+mañana voy	a	34
 me	aburre	16
 me	aburro	21
 me	acaba	36
@@ -17153,7 +17159,7 @@ me encanta	tu	16
 me encantan	las	58
 me encantan	los	58
 me encontre	con	139
-me enseno	a	31
+me enseño	a	31
 me entere	de	15
 me esta	esperando	15
 me esta	mirando	17
@@ -17622,7 +17628,7 @@ mi casa	está	48
 mi casa	hay	15
 mi ciudad	natal	15
 mi coche	es	16
-mi companero	de	24
+mi compañero	de	24
 mi esposa	es	35
 mi gato	se	15
 mi hermana	es	59
@@ -17685,7 +17691,7 @@ mi perro	es	16
 mi profesor	de	26
 mi profesora	de	15
 mi punto	de	16
-mi sueno	es	41
+mi sueño	es	41
 mi tarjeta	de	23
 mi tia	me	16
 mi tiempo	libre	15
@@ -17821,7 +17827,7 @@ mis	vacaciones	22
 mis	vecinos	47
 mis	zapatos	58
 mis amigos	me	26
-mis companeros	de	19
+mis compañeros	de	19
 mis padres	me	29
 mis padres	no	34
 mis padres	se	23
@@ -17884,15 +17890,15 @@ momentos	de	24
 moneda	de	22
 monedas	antiguas	16
 monedas	de	20
-montana	en	17
-montana	es	18
-montana	está	21
-montana	más	34
-montana mas	alta	29
 montar	a	21
 montar	en	63
 montar a	caballo	18
 montar en	bicicleta	34
+montaña	en	17
+montaña	es	18
+montaña	está	21
+montaña	más	34
+montaña mas	alta	29
 monto	en	15
 monton	de	282
 monton de	cosas	25
@@ -18107,8 +18113,6 @@ mundo es	un	22
 mundo esta	lleno	16
 mundo no	es	15
 mundo sabe	que	33
-muneco	de	29
-muneco de	nieve	23
 muriendo	de	19
 murieron	en	38
 murio	a	27
@@ -18262,6 +18266,8 @@ muy poco	tiempo	16
 muy popular	en	17
 muy preocupado	por	20
 muy probable	que	22
+muñeco	de	29
+muñeco de	nieve	23
 nace	en	21
 naci	el	17
 naci	en	99
@@ -18482,12 +18488,6 @@ nieve	de	21
 nieve	en	17
 nieve	es	16
 nieve	se	26
-nina	de	22
-nina	es	16
-nina	está	18
-nina	no	24
-nina	pequeña	34
-nina	se	30
 ningun	amigo	19
 ningun	error	24
 ningun	hombre	28
@@ -18517,44 +18517,50 @@ ninguno de	los	58
 ninguno de	mis	17
 ninguno de	nosotros	37
 ninguno de	sus	21
-nino	de	40
-nino	en	28
-nino	es	62
-nino	estaba	16
-nino	está	42
-nino	le	29
-nino	me	15
-nino	más	16
-nino	no	44
-nino	pequeño	25
-nino	que	52
-nino	se	70
-nino	tiene	33
-nino	y	28
-nino es	un	23
-ninos	a	35
-ninos	de	53
-ninos	en	49
-ninos	estaban	30
-ninos	están	70
-ninos	juegan	18
-ninos	les	59
-ninos	necesitan	15
-ninos	no	72
-ninos	pequeños	36
-ninos	que	50
-ninos	se	80
-ninos	son	54
-ninos	tienen	27
-ninos	y	47
-ninos	ya	17
-ninos a	la	18
-ninos en	la	20
-ninos les	gusta	29
 nivel	de	80
 nivel	del	29
 nivel del	mar	19
 niveles	de	21
+niña	de	22
+niña	es	16
+niña	está	18
+niña	no	24
+niña	pequeña	34
+niña	se	30
+niño	de	40
+niño	en	28
+niño	es	62
+niño	estaba	16
+niño	está	42
+niño	le	29
+niño	me	15
+niño	más	16
+niño	no	44
+niño	pequeño	25
+niño	que	52
+niño	se	70
+niño	tiene	33
+niño	y	28
+niño es	un	23
+niños	a	35
+niños	de	53
+niños	en	49
+niños	estaban	30
+niños	están	70
+niños	juegan	18
+niños	les	59
+niños	necesitan	15
+niños	no	72
+niños	pequeños	36
+niños	que	50
+niños	se	80
+niños	son	54
+niños	tienen	27
+niños	y	47
+niños	ya	17
+niños a	la	18
+niños en	la	20
+niños les	gusta	29
 no	a	71
 no	abras	21
 no	aceptó	15
@@ -20129,7 +20135,7 @@ os	vais	36
 os gusta	el	23
 os va	a	16
 os vais	a	28
-otono	las	16
+otoño	las	16
 otra	alternativa	17
 otra	cerveza	25
 otra	cosa	169
@@ -20794,16 +20800,16 @@ peor	de	36
 peor	enemigo	17
 peor	que	87
 peor que	el	16
-pequena	para	15
-pequena	que	20
-pequeno	de	23
-pequeno	me	21
-pequeno	para	18
-pequeno	pero	16
-pequeno	pueblo	21
-pequeno	que	29
-pequeno	y	20
-pequenos	que	15
+pequeña	para	15
+pequeña	que	20
+pequeño	de	23
+pequeño	me	21
+pequeño	para	18
+pequeño	pero	16
+pequeño	pueblo	21
+pequeño	que	29
+pequeño	y	20
+pequeños	que	15
 percato	de	24
 perder	a	27
 perder	el	139
@@ -22097,7 +22103,6 @@ puesto	que	32
 puesto	un	76
 puesto	una	16
 puestos	de	17
-punado	de	29
 punta	de	34
 punta de	la	19
 punto	de	489
@@ -22125,6 +22130,7 @@ puso	sus	19
 puso	un	43
 puso	una	45
 puso a	llorar	22
+puñado	de	29
 que	a	522
 que	abandonar	17
 que	abriera	15
@@ -24861,11 +24867,7 @@ semana que	viene	117
 semanas	de	27
 semanas	en	25
 semillas	de	20
-senal	de	63
-senales	de	27
 sencillamente	no	28
-senor	es	16
-senor	y	17
 sensacion	de	64
 sensacion de	que	39
 sentada	en	27
@@ -24999,6 +25001,10 @@ servicios	de	15
 sesenta	años	21
 sesenta	y	20
 setenta	y	23
+señal	de	63
+señales	de	27
+señor	es	16
+señor	y	17
 si	a	19
 si	de	15
 si	en	16
@@ -25415,8 +25421,6 @@ son mas	que	39
 son mejores	que	24
 son mucho	más	37
 son un	poco	15
-sonar	con	20
-sone	que	36
 sonido	de	75
 sonido	del	19
 sonido de	la	31
@@ -25494,6 +25498,10 @@ soy una	mujer	21
 soy una	persona	55
 soy yo	el	15
 soy yo	quien	16
+soñaba	con	15
+soñar	con	20
+soñe	que	36
+soño	que	16
 su	abogado	17
 su	abrigo	27
 su	abuela	65
@@ -25797,20 +25805,21 @@ suelo	y	17
 suena	a	19
 suena	como	27
 suena	muy	24
-sueno	con	29
-sueno	de	46
-sueno	en	16
-sueno	es	69
-sueno	se	34
-sueno	y	17
-suenos	de	15
-suenos	se	18
 suerte	con	15
 suerte	de	91
 suerte	en	32
 suerte	no	25
 suerte	que	30
 suerte de	que	21
+sueña	con	23
+sueño	con	29
+sueño	de	46
+sueño	en	16
+sueño	es	69
+sueño	se	34
+sueño	y	17
+sueños	de	15
+sueños	se	18
 suficiente	dinero	85
 suficiente	para	145
 suficiente	tiempo	27
@@ -25913,7 +25922,7 @@ sus	vacaciones	19
 sus	vecinos	26
 sus	vidas	21
 sus	zapatos	34
-sus companeros	de	26
+sus compañeros	de	26
 sus padres	son	16
 susurro	algo	16
 suya	es	16
@@ -25929,7 +25938,7 @@ tal y	como	35
 talento	para	31
 talento para	la	15
 tales	como	32
-tamano	de	32
+tamaño	de	32
 tambien	a	40
 tambien	el	30
 tambien	en	28
@@ -27331,9 +27340,9 @@ tres	semanas	81
 tres	son	23
 tres	veces	167
 tres	y	31
-tres anos	en	21
-tres anos	mayor	15
-tres anos	más	20
+tres años	en	21
+tres años	mayor	15
+tres años	más	20
 tres de	la	20
 tres o	cuatro	23
 tres veces	a	17
@@ -28212,11 +28221,11 @@ un momento	por	18
 un momento	que	17
 un monton	de	270
 un mundo	de	19
-un muneco	de	18
 un muy	buen	39
-un nino	de	24
-un nino	pequeño	22
-un nino	que	16
+un muñeco	de	18
+un niño	de	24
+un niño	pequeño	22
+un niño	que	16
 un nuevo	idioma	16
 un nuevo	trabajo	19
 un numero	de	27
@@ -28232,7 +28241,7 @@ un partido	de	57
 un paseo	por	20
 un pedazo	de	46
 un peligro	para	17
-un pequeno	pueblo	18
+un pequeño	pueblo	18
 un poco	a	20
 un poco	antes	20
 un poco	cansado	16
@@ -28250,8 +28259,8 @@ un problema	con	24
 un problema	de	23
 un problema	serio	16
 un profesor	de	15
-un punado	de	23
 un punto	de	40
+un puñado	de	23
 un regalo	a	27
 un regalo	de	47
 un regalo	para	39
@@ -28482,7 +28491,6 @@ una	marca	15
 una	mariposa	37
 una	mañana	24
 una	medalla	16
-una	media	15
 una	mejor	26
 una	melodía	19
 una	mente	22
@@ -28523,11 +28531,8 @@ una	nube	33
 una	nueva	264
 una	o	27
 una	obra	67
-una	ocasión	15
 una	oferta	26
 una	oficina	30
-una	ojeada	15
-una	operación	15
 una	opinión	35
 una	oportunidad	91
 una	oración	62
@@ -28537,7 +28542,6 @@ una	oveja	28
 una	palabra	213
 una	paliza	41
 una	panda	22
-una	pandilla	15
 una	parada	22
 una	pared	19
 una	pareja	50
@@ -28576,7 +28580,6 @@ una	promesa	35
 una	propuesta	26
 una	prueba	43
 una	puerta	22
-una	puta	15
 una	página	39
 una	pérdida	65
 una	rama	29
@@ -28588,12 +28591,9 @@ una	realidad	16
 una	receta	17
 una	red	21
 una	regadera	20
-una	región	15
 una	regla	22
-una	reina	15
 una	relación	82
 una	religión	17
-una	república	15
 una	reserva	22
 una	respuesta	123
 una	reunión	67
@@ -28738,7 +28738,7 @@ una mujer	es	17
 una mujer	muy	24
 una mujer	que	33
 una muy	buena	25
-una nina	pequeña	17
+una niña	pequeña	17
 una nueva	vida	18
 una o	dos	20
 una obra	de	34
@@ -28758,8 +28758,8 @@ una persona	que	47
 una pizca	de	18
 una prueba	de	17
 una semana	en	29
-una senal	de	23
 una serie	de	35
+una señal	de	23
 una sola	palabra	31
 una sola	vez	18
 una tarjeta	de	31

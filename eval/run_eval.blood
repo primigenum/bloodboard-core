@@ -57,6 +57,52 @@ priv fn accepted(engine: teclado_blood_core.Engine, word: str, edits: u64) -> bo
     }
 }
 
+priv fn sx(
+    engine: teclado_blood_core.Engine,
+    word: str,
+    prev: str,
+    edits: u64,
+    want: bool
+) -> Vec<teclado_blood_core.SuggestExItem> {
+    teclado_blood_core.Engine.suggest_ex(engine, word, prev, edits, want)
+}
+
+priv fn sx_texts(items: Vec<teclado_blood_core.SuggestExItem>, kind: u8) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for it in items {
+        if it.kind == kind { out.push(it.text.clone()) }
+    }
+    out
+}
+
+priv fn sx_has(items: Vec<teclado_blood_core.SuggestExItem>, kind: u8, text: str) -> bool {
+    for it in items {
+        if it.kind == kind && it.text == text { return true }
+    }
+    false
+}
+
+priv fn sx_auto(items: Vec<teclado_blood_core.SuggestExItem>, kind: u8, text: str) -> bool {
+    for it in items {
+        if it.kind == kind && it.text == text { return it.auto }
+    }
+    false
+}
+
+priv fn sx_auto_count(items: Vec<teclado_blood_core.SuggestExItem>) -> u64 {
+    let count: u64 = 0u64
+    for it in items {
+        if it.auto { count += 1u64 }
+    }
+    count
+}
+
+priv fn sx_clean(engine: teclado_blood_core.Engine, word: str) -> bool {
+    let items: Vec<teclado_blood_core.SuggestExItem> = sx(engine, word, "", 1u64, true)
+    sx_texts(items, teclado_blood_core.SUGGEST_EX_C).len() == 0u64
+        && sx_texts(items, teclado_blood_core.SUGGEST_EX_S).len() == 0u64
+}
+
 priv fn line(mut out: str, label: str, passed: u64, total: u64) {
     out.push(label)
     out.push(": ")
@@ -97,6 +143,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     let ru_next: Score = Score { passed: 0u64, total: 0u64 }
     let ru_autoc: Score = Score { passed: 0u64, total: 0u64 }
     let ru_seg: Score = Score { passed: 0u64, total: 0u64 }
+    let es_sx: Score = Score { passed: 0u64, total: 0u64 }
+    let en_sx: Score = Score { passed: 0u64, total: 0u64 }
+    let ru_sx: Score = Score { passed: 0u64, total: 0u64 }
 
     // ES 0.2.1 baseline (kept unchanged from K5d).
     mark(mut prefix, first_is(pred(engine, "hol"), "hola"), "predict hol top1 hola", mut bad)
@@ -325,6 +374,135 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     mark(mut ru_seg, s_ru3.len() == 1u64 && s_ru3[0] == "всё", "ru segment всё", mut bad)
     mark(mut ru_seg, segment(ru_engine, "щщщ").len() == 0u64, "ru segment unknown text returns empty", mut bad)
 
+    // ES 0.2.2 suggest_ex: ranked C/S/P, auto flags, caps, context and negatives.
+    let kc: u8 = teclado_blood_core.SUGGEST_EX_C
+    let ks: u8 = teclado_blood_core.SUGGEST_EX_S
+    let kp: u8 = teclado_blood_core.SUGGEST_EX_P
+    let sx_vion: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "vion", "", 1u64, true)
+    let sx_vion_c: Vec<str> = sx_texts(sx_vion, kc)
+    mark(mut es_sx, first_is(sx_vion_c, "avión"), "es suggest_ex vion top1 C avión", mut bad)
+    mark(mut es_sx, sx_vion_c.len() >= 2u64 && sx_vion_c.len() <= 3u64 && sx_vion_c[1] == "vino",
+        "es suggest_ex vion ranks vino second with at most 3 C", mut bad)
+    mark(mut es_sx, !sx_auto(sx_vion, kc, "avión") && sx_auto_count(sx_vion) == 0u64,
+        "es suggest_ex vion avión is not auto", mut bad)
+    let sx_vion_ac: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "vión", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_vion_ac, kc), "avión"),
+        "es suggest_ex vión top1 C avión", mut bad)
+    let sx_vion_un: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "vion", "un", 1u64, true)
+    mark(mut es_sx, sx_auto(sx_vion_un, kc, "avión") && sx_auto_count(sx_vion_un) == 1u64,
+        "es suggest_ex vion with prev un marks avión auto", mut bad)
+    let sx_vion_el: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "vion", "el", 1u64, true)
+    mark(mut es_sx, !sx_auto(sx_vion_el, kc, "avión") && sx_auto_count(sx_vion_el) == 0u64,
+        "es suggest_ex vion with prev el keeps avión non-auto", mut bad)
+    let sx_cancion: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "cancion", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_cancion, kc), "canción") && sx_auto(sx_cancion, kc, "canción"),
+        "es suggest_ex cancion top1 C canción auto", mut bad)
+    mark(mut es_sx, sx_auto_count(sx_cancion) == 1u64 && has(sx_texts(sx_cancion, kp), "canción"),
+        "es suggest_ex cancion has one auto and P canción", mut bad)
+    let sx_musica: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "musica", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_musica, kc), "música") && sx_auto(sx_musica, kc, "música"),
+        "es suggest_ex musica top1 C música auto", mut bad)
+    let sx_nino: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "nino", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_nino, kc), "niño") && sx_auto(sx_nino, kc, "niño"),
+        "es suggest_ex nino top1 C niño auto", mut bad)
+    let sx_pinguino: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "pinguino", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_pinguino, kc), "pingüino") && sx_auto(sx_pinguino, kc, "pingüino"),
+        "es suggest_ex pinguino top1 C pingüino auto", mut bad)
+    let sx_manana: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "manana", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_manana, kc), "mañana") && sx_auto(sx_manana, kc, "mañana")
+        && has(sx_texts(sx_manana, kp), "mañana"), "es suggest_ex manana C auto and P mañana", mut bad)
+    let sx_accion: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "accion", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_accion, kc), "acción") && sx_auto(sx_accion, kc, "acción"),
+        "es suggest_ex accion top1 C acción auto", mut bad)
+    let sx_sabia: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "sabia", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_sabia, kc), "sabía") && sx_auto(sx_sabia, kc, "sabía"),
+        "es suggest_ex sabia top1 C sabía auto", mut bad)
+    let sx_gobirno: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "gobirno", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_gobirno, kc), "gobierno") && sx_auto(sx_gobirno, kc, "gobierno"),
+        "es suggest_ex gobirno top1 C gobierno auto", mut bad)
+    let sx_perrro: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "perrro", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_perrro, kc), "perro") && sx_auto(sx_perrro, kc, "perro"),
+        "es suggest_ex perrro top1 C perro auto", mut bad)
+    let sx_demas: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "demas", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_demas, kc), "demás") && sx_auto(sx_demas, kc, "demás"),
+        "es suggest_ex demas top1 C demás auto", mut bad)
+
+    let sx_empty: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "", "", 1u64, true)
+    let sx_empty_p: Vec<str> = sx_texts(sx_empty, kp)
+    mark(mut es_sx, sx_empty_p.len() == 10u64 && first_is(sx_empty_p, "de")
+        && sx_texts(sx_empty, kc).len() == 0u64 && sx_texts(sx_empty, ks).len() == 0u64,
+        "es suggest_ex empty returns ten P and no C/S", mut bad)
+    let sx_vion_p: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "vion", "", 1u64, true)
+    mark(mut es_sx, sx_texts(sx_vion_p, kp).len() <= 10u64, "es suggest_ex P capped at 10", mut bad)
+
+    let sx_hm: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holamundo", "", 1u64, true)
+    let sx_hm_s: Vec<str> = sx_texts(sx_hm, ks)
+    mark(mut es_sx, first_is(sx_hm_s, "hola mundo") && sx_hm_s.len() <= 3u64,
+        "es suggest_ex holamundo top1 S hola mundo", mut bad)
+    mark(mut es_sx, !sx_auto(sx_hm, ks, "hola mundo") && sx_auto_count(sx_hm) == 0u64,
+        "es suggest_ex holamundo split is never auto", mut bad)
+    let sx_vc: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "vamosalacasa", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_vc, ks), "vamos a la casa"),
+        "es suggest_ex vamosalacasa top1 S vamos a la casa", mut bad)
+    let sx_pe: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "porejemplo", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_pe, ks), "por ejemplo"),
+        "es suggest_ex porejemplo top1 S por ejemplo", mut bad)
+    let sx_hm_cap: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "Holamundo", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_hm_cap, ks), "Hola mundo"),
+        "es suggest_ex Holamundo top1 S Hola mundo", mut bad)
+    let sx_hm_up: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "HOLAMUNDO", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_hm_up, ks), "HOLA MUNDO"),
+        "es suggest_ex HOLAMUNDO top1 S HOLA MUNDO", mut bad)
+    let sx_hm_mixed: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "HolaMundo", "", 1u64, true)
+    mark(mut es_sx, sx_texts(sx_hm_mixed, kc).len() == 0u64 && sx_texts(sx_hm_mixed, ks).len() == 0u64,
+        "es suggest_ex HolaMundo returns no C/S", mut bad)
+    let sx_hm_digit: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "hola1", "", 1u64, true)
+    mark(mut es_sx, sx_texts(sx_hm_digit, kc).len() == 0u64 && sx_texts(sx_hm_digit, ks).len() == 0u64,
+        "es suggest_ex hola1 returns no C/S", mut bad)
+    let sx_hm_noauto: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holamundo", "", 1u64, false)
+    mark(mut es_sx, sx_texts(sx_hm_noauto, kc).len() == 0u64
+        && first_is(sx_texts(sx_hm_noauto, ks), "hola mundo"),
+        "es suggest_ex want=0 suppresses C but keeps S", mut bad)
+
+    mark(mut es_sx, sx_clean(engine, "hola"), "es suggest_ex valid hola no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "casa"), "es suggest_ex valid casa no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "porque"), "es suggest_ex valid porque no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "sino"), "es suggest_ex valid sino no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "demás"), "es suggest_ex valid demás no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "dámelo"), "es suggest_ex valid dámelo no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "decírselo"), "es suggest_ex valid decírselo no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "ala"), "es suggest_ex valid ala no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "año"), "es suggest_ex valid año no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "vino"), "es suggest_ex valid vino no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "avión"), "es suggest_ex valid avión no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "ano"), "es suggest_ex short ano no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "el"), "es suggest_ex short el no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "él"), "es suggest_ex short él no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "pena"), "es suggest_ex valid pena no C/S", mut bad)
+    mark(mut es_sx, sx_clean(engine, "peña"), "es suggest_ex valid peña no C/S", mut bad)
+
+    // EN/RU suggest_ex use the same generic ABI without ES regressions.
+    let sx_en_helllo: Vec<teclado_blood_core.SuggestExItem> = sx(en_engine, "helllo", "", 1u64, true)
+    mark(mut en_sx, first_is(sx_texts(sx_en_helllo, kc), "hello") && sx_auto(sx_en_helllo, kc, "hello"),
+        "en suggest_ex helllo top1 C hello auto", mut bad)
+    let sx_en_hel: Vec<teclado_blood_core.SuggestExItem> = sx(en_engine, "hel", "", 1u64, true)
+    let sx_en_hel_p: Vec<str> = sx_texts(sx_en_hel, kp)
+    mark(mut en_sx, first_is(sx_en_hel_p, "help") && has(sx_en_hel_p, "hello"),
+        "en suggest_ex hel ranks help and contains hello", mut bad)
+    let sx_en_valid: Vec<teclado_blood_core.SuggestExItem> = sx(en_engine, "hello", "", 1u64, true)
+    mark(mut en_sx, sx_texts(sx_en_valid, kc).len() == 0u64 && sx_texts(sx_en_valid, ks).len() == 0u64
+        && first_is(sx_texts(sx_en_valid, kp), "hello"),
+        "en suggest_ex valid hello returns P hello with no C/S", mut bad)
+    let sx_ru_privet: Vec<teclado_blood_core.SuggestExItem> = sx(ru_engine, "приветт", "", 1u64, true)
+    mark(mut ru_sx, first_is(sx_texts(sx_ru_privet, kc), "привет") && sx_auto(sx_ru_privet, kc, "привет"),
+        "ru suggest_ex приветт top1 C привет auto", mut bad)
+    let sx_ru_priv: Vec<teclado_blood_core.SuggestExItem> = sx(ru_engine, "прив", "", 1u64, true)
+    mark(mut ru_sx, first_is(sx_texts(sx_ru_priv, kp), "привет"),
+        "ru suggest_ex прив top1 P привет", mut bad)
+    let sx_ru_valid: Vec<teclado_blood_core.SuggestExItem> = sx(ru_engine, "привет", "", 1u64, true)
+    mark(mut ru_sx, sx_texts(sx_ru_valid, kc).len() == 0u64 && sx_texts(sx_ru_valid, ks).len() == 0u64,
+        "ru suggest_ex valid привет no C/S", mut bad)
+
     let report: str = std.text.with_capacity(4096u64)
     report.push("teclado_blood_core eval baseline\n")
     pack_line(mut report, engine)
@@ -332,24 +510,33 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     line(mut report, "next_words", nextw_score.passed, nextw_score.total)
     line(mut report, "autocorrect", autoc.passed, autoc.total)
     line(mut report, "segment", seg.passed, seg.total)
+    line(mut report, "suggest_ex", es_sx.passed, es_sx.total)
     let total_passed: u64 = prefix.passed + nextw_score.passed + autoc.passed + seg.passed
+        + es_sx.passed
     let total_cases: u64 = prefix.total + nextw_score.total + autoc.total + seg.total
+        + es_sx.total
     line(mut report, "total", total_passed, total_cases)
     pack_line(mut report, en_engine)
     line(mut report, "prefix", en_prefix.passed, en_prefix.total)
     line(mut report, "next_words", en_next.passed, en_next.total)
     line(mut report, "autocorrect", en_autoc.passed, en_autoc.total)
     line(mut report, "segment", en_seg.passed, en_seg.total)
+    line(mut report, "suggest_ex", en_sx.passed, en_sx.total)
     let en_passed: u64 = en_prefix.passed + en_next.passed + en_autoc.passed + en_seg.passed
+        + en_sx.passed
     let en_cases: u64 = en_prefix.total + en_next.total + en_autoc.total + en_seg.total
+        + en_sx.total
     line(mut report, "total", en_passed, en_cases)
     pack_line(mut report, ru_engine)
     line(mut report, "prefix", ru_prefix.passed, ru_prefix.total)
     line(mut report, "next_words", ru_next.passed, ru_next.total)
     line(mut report, "autocorrect", ru_autoc.passed, ru_autoc.total)
     line(mut report, "segment", ru_seg.passed, ru_seg.total)
+    line(mut report, "suggest_ex", ru_sx.passed, ru_sx.total)
     let ru_passed: u64 = ru_prefix.passed + ru_next.passed + ru_autoc.passed + ru_seg.passed
+        + ru_sx.passed
     let ru_cases: u64 = ru_prefix.total + ru_next.total + ru_autoc.total + ru_seg.total
+        + ru_sx.total
     line(mut report, "total", ru_passed, ru_cases)
     let grand_passed: u64 = total_passed + en_passed + ru_passed
     let grand_cases: u64 = total_cases + en_cases + ru_cases

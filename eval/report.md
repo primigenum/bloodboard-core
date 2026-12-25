@@ -1,9 +1,9 @@
-# Eval baseline — teclado_blood_core / packs es 0.2.1, en 0.1.0 y ru 0.1.0
+# Eval baseline — teclado_blood_core / packs es 0.2.2, en 0.1.0 y ru 0.1.0
 
-Fecha: 2026-12-24
+Fecha: 2026-12-25
 Motor: Blood 0.0.21 (`#ecd70744`), paquete `teclado_blood_core` 0.1.0
 Packs:
-- `packs/es` 0.2.1 (`layout=qwerty_es`, `license=CC-BY-2.0-FR`), 25.478 palabras, 30.075 n-gramas.
+- `packs/es` 0.2.2 (`layout=qwerty_es`, `license=CC-BY-2.0-FR`), 25.509 palabras, 30.075 n-gramas.
 - `packs/en` 0.1.0 (`layout=qwerty_en`, `license=CC-BY-2.0-FR`), 26.207 palabras, 30.049 n-gramas.
 - `packs/ru` 0.1.0 (`layout=jcyuken`, `license=CC-BY-2.0-FR`), 26.152 palabras, 30.043 n-gramas.
 
@@ -31,33 +31,36 @@ los exports de Tatoeba (CC BY 2.0 FR) y los snapshots curados `scripts/{es,en,ru
 
 ```text
 teclado_blood_core eval baseline
-pack: es 0.2.1 layout=qwerty_es words=25478 ngrams=30075
+pack: es 0.2.2 layout=qwerty_es words=25509 ngrams=30075
 prefix: 20/20
 next_words: 16/16
 autocorrect: 24/24
 segment: 5/5
-total: 65/65
+suggest_ex: 44/44
+total: 109/109
 pack: en 0.1.0 layout=qwerty_en words=26207 ngrams=30049
 prefix: 14/14
 next_words: 11/11
 autocorrect: 25/25
 segment: 2/2
-total: 52/52
+suggest_ex: 3/3
+total: 55/55
 pack: ru 0.1.0 layout=jcyuken words=26152 ngrams=30043
 prefix: 10/10
 next_words: 12/12
 autocorrect: 19/19
 segment: 4/4
-total: 45/45
+suggest_ex: 3/3
+total: 48/48
 status: PASS
 ```
 
-Metricas: 162/162 casos (100.0%) en la ejecucion del 2026-12-24, exit code 0. Los 65 casos de ES 0.2.1
-se mantienen sin cambios; se anaden 52 casos EN y 45 casos RU.
+Metricas: 212/212 casos (100.0%) en la ejecucion del 2026-12-25, exit code 0. Los 162 casos previos
+(ES 65, EN 52, RU 45) se mantienen; se anaden 44 casos `suggest_ex` ES, 3 EN y 3 RU (50 nuevos).
 
 ## Que cubre cada bloque
 
-### ES 0.2.1 (65)
+### ES 0.2.2 (109)
 
 - `prefix` (20): ranking de prefijo y preservacion de mayusculas (`hol`/`Hol`/`HOL`, `perr`, `Gobier`),
   alcance de `mañana` mediante el plegado del pack, orden `canción` antes de `canciones`, limite de 10
@@ -79,8 +82,17 @@ se mantienen sin cambios; se anaden 52 casos EN y 45 casos RU.
   rechazo cuando el limite no alcanza (`max_edits=0/1`, palabra desconocida).
 - `segment` (5): concatenaciones (`sonrecomendaciones`, `holaperro`), plurales (`luces`, `casas`) y
   texto no segmentable vacio.
+- `suggest_ex` (44): correcciones `C` con ranking y `auto` (`vion`/`vión` -> `avión`, `cancion` ->
+  `canción`, `musica` -> `música`, `nino` -> `niño`, `pinguino` -> `pingüino`, `manana` ->
+  `mañana`, `accion` -> `acción`, `sabia` -> `sabía`, `gobirno` -> `gobierno`, `perrro` -> `perro`,
+  `demas` -> `demás`); contexto `prev = un` marca `avión` auto y `prev = el` lo deja no auto; topes
+  de 3 `C` y 10 `P`, prefijo vacio con 10 `P` y `auto` unico; splits `holamundo` -> `hola mundo`,
+  `vamosalacasa` -> `vamos a la casa`, `porejemplo` -> `por ejemplo`, mayusculas inicial/total,
+  `HolaMundo` y `hola1` sin `C`/`S`, `want_autocorrect=0` conserva `S`; negativos validos (`hola`,
+  `casa`, `porque`, `sino`, `demás`, `dámelo`, `decírselo`, `ala`, `año`, `vino`, `avión`), cortos
+  (`ano`, `el`, `él`) y `pena`/`peña` sin `C`/`S`.
 
-### EN 0.1.0 (52)
+### EN 0.1.0 (55)
 
 - `prefix` (14): `hello` exacto, `hel` -> `help` con `hello` presente, `worl` -> `world`, contracciones
   `don'` -> `don't` e `i'` -> `i'm`, exacta `i` e `i'm`, y preservacion de mayusculas
@@ -96,8 +108,10 @@ se mantienen sin cambios; se anaden 52 casos EN y 45 casos RU.
   mayusculas), distancia 2 con `max_edits=2` (`hellllo`, `wroldd`) y rechazo con 1 edicion o palabra
   desconocida.
 - `segment` (2): `helloworld` -> `hello` + `world`, texto desconocido vacio.
+- `suggest_ex` (3): `helllo` -> `C hello` auto, `hel` con `P help` y `hello`, `hello` valida sin
+  `C`/`S` y con `P hello`.
 
-### RU 0.1.0 (45)
+### RU 0.1.0 (48)
 
 - `prefix` (10): `прив` -> `привет`, `пожа` -> `пожалуйста`, mayusculas (`Прив`, `ПРИВ`, `Всё`,
   `ВСЁ`), `вс` contiene `все` y `всё`, exacta `всё`, prefijo vacio devuelve 10 por frecuencia empezando
@@ -111,6 +125,8 @@ se mantienen sin cambios; se anaden 52 casos EN y 45 casos RU.
   erratas a 1 edicion (`приветт`, `пажалуйста`, mayusculas), distancia 2 con `max_edits=2`
   (`приветтт`) y rechazo con 1 edicion o palabra desconocida.
 - `segment` (4): `приветмир`, `хорошоспасибо`, `всё`, texto desconocido vacio.
+- `suggest_ex` (3): `приветт` -> `C привет` auto, `прив` con `P привет`, `привет` valida sin
+  `C`/`S`.
 
 La baseline es una foto del estado actual de los datos; editar `packs/*` exige recalcular hashes del
 manifiesto, reconstruir el zip y volver a ejecutar este runner. No incluye pruebas en dispositivo
@@ -119,9 +135,15 @@ ejecuta prediccion real).
 
 ## Limitaciones conocidas
 
-- ES 0.2.1: 25.478 formas (302.057 B) y 30.075 n-gramas (446.916 B); 1.100 palabras curadas + 3 de
-  suplemento + 24.375 minadas de Tatoeba (444.524 frases, umbral >=4; solo superficies en minuscula) y
-  75 n-gramas curados + 30.000 minados (umbral >=3, contextos curados preservados).
+- ES 0.2.2: 25.509 formas (302.352 B) y 30.075 n-gramas (447.171 B); 1.100 palabras curadas + 3 de
+  suplemento + 24.406 minadas de Tatoeba (444.524 frases, umbral >=4; solo superficies en minuscula) y
+  75 n-gramas curados + 30.000 minados (umbral >=3, contextos curados preservados). `fold` mantiene
+  `ñ` distinta de `n` y `prefix_fold` pliega `ñ->n` solo en prefijos (asi `manan` sigue alcanzando
+  `mañana`); `rules.json` pesa 2.422 B y el zip 253.027 B.
+- `suggest_ex` usa `C`/`S`/`P` top 3/3/10, scores no negativos (mayor mejor), `auto=1` solo en el
+  top `C` seguro, `prev` opcional para desempatar por bigrama, y splits `S` con DP de unigramas +
+  bigramas, umbral de coste 45 y margen 2; nunca autosegmenta. El contrato completo esta en
+  `PACK_FORMAT.md`.
 - EN 0.1.0: 26.207 formas (305.464 B) y 30.049 n-gramas (461.450 B); 207 palabras curadas + 26.000
   minadas de Tatoeba `eng_sentences.tsv` (2.043.615 frases, 15.780.247 tokens, tope 26.000, 5.176
   formas omitidas tras el tope, blocklist de faltas de apostrofo) y 49 n-gramas curados + 30.000
@@ -142,7 +164,8 @@ ejecuta prediccion real).
   quedar fuera si `max_edits` no lo permite o si otra palabra empata con mas frecuencia.
 - `teclado_blood_next_words` devuelve candidatos tal cual aparecen en `ngrams.txt` (pueden no estar en
   el lexico, p. ej. `útiles`), segun el formato documentado.
-- La latencia host se mantiene por debajo de 1.4 ms p95 para los tres packs (peor p95 1.349 ms en RU
-  `suggest want=1 приветт m2`): ver `eval/latency_report.md`; no se ha medido en dispositivo arm64.
+- La latencia host se mantiene por debajo de 1.5 ms p95 para los tres packs (peor p95 1.406 ms en RU
+  `suggest want=1 приветт m2`; `suggest_ex` ES peor p95 0.774 ms en `holamundo`): ver
+  `eval/latency_report.md`; no se ha medido en dispositivo arm64.
 - Fuera de alcance: idiomas sin espacios (CJK), escritura bidi (RTL), normalizacion NFC/NFD del
   `fold` (ver `PACK_FORMAT.md`).

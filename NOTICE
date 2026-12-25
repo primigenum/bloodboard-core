@@ -24,7 +24,7 @@ Modifications: the sentences were tokenized, lowercased/folded with the BloodBoa
 pack rules for each language, frequency-filtered, and the resulting frequencies and
 n-grams were merged with the BloodBoard curated lexicon and n-grams and
 re-serialized as lexicon.txt (word<TAB>frequency) and ngrams.txt
-(context<TAB>next<TAB>weight) for the Spanish pack 0.2.1 and the English and
+(context<TAB>next<TAB>weight) for the Spanish pack 0.2.2 and the English and
 Russian packs 0.1.0.
 
 The curated lexicons, n-grams, rules and mining scripts were authored for

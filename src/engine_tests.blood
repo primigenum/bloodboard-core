@@ -44,6 +44,7 @@ priv fn rules_json_with_limit(limit: u64) -> str {
         schema_version: 1u64,
         word_chars: "abcdefghijklmnñopqrstuvwxyzáéíóúü",
         fold,
+        prefix_fold: Vec.new(),
         upper,
         accept_capitalized: true,
         accept_uppercase: true,
@@ -111,6 +112,7 @@ priv fn cyr_rules_json() -> str {
         schema_version: 1u64,
         word_chars: "котмир",
         fold,
+        prefix_fold: Vec.new(),
         upper,
         accept_capitalized: true,
         accept_uppercase: true,
@@ -529,6 +531,154 @@ test "real spanish pack suggest matches predict plus autocorrect" {
         assert typo0.correction is Option.None && typo0.candidates.len() == 0u64
         let xqz: SuggestResult = engine.suggest("xqz", 1u64, true)
         assert xqz.correction is Option.None && xqz.candidates.len() == 0u64
+    }
+}
+
+priv fn sx_kind_texts(items: Vec<SuggestExItem>, kind: u8) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for it in items {
+        if it.kind == kind { out.push(it.text.clone()) }
+    }
+    out
+}
+
+priv fn sx_first_text(items: Vec<SuggestExItem>, kind: u8) -> str {
+    for it in items {
+        if it.kind == kind { return it.text.clone() }
+    }
+    ""
+}
+
+priv fn sx_auto_text(items: Vec<SuggestExItem>, kind: u8, text: str) -> bool {
+    for it in items {
+        if it.kind == kind && it.text == text { return it.auto }
+    }
+    false
+}
+
+priv fn sx_any_auto(items: Vec<SuggestExItem>) -> bool {
+    for it in items {
+        if it.auto { return true }
+    }
+    false
+}
+
+test "real spanish suggest_ex corrects missing initial, accents, enie and keeps safe auto" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let vion: Vec<SuggestExItem> = engine.suggest_ex("vion", "", 1u64, true)
+        assert sx_first_text(vion, SUGGEST_EX_C) == "avión"
+        assert sx_kind_texts(vion, SUGGEST_EX_C).len() >= 2u64
+        assert sx_kind_texts(vion, SUGGEST_EX_C)[1] == "vino"
+        assert !sx_auto_text(vion, SUGGEST_EX_C, "avión")
+        let vion_ac: Vec<SuggestExItem> = engine.suggest_ex("vión", "", 1u64, true)
+        assert sx_first_text(vion_ac, SUGGEST_EX_C) == "avión"
+        let cancion: Vec<SuggestExItem> = engine.suggest_ex("cancion", "", 1u64, true)
+        assert sx_first_text(cancion, SUGGEST_EX_C) == "canción"
+        assert sx_auto_text(cancion, SUGGEST_EX_C, "canción")
+        let musica: Vec<SuggestExItem> = engine.suggest_ex("musica", "", 1u64, true)
+        assert sx_first_text(musica, SUGGEST_EX_C) == "música"
+        assert sx_auto_text(musica, SUGGEST_EX_C, "música")
+        let nino: Vec<SuggestExItem> = engine.suggest_ex("nino", "", 1u64, true)
+        assert sx_first_text(nino, SUGGEST_EX_C) == "niño"
+        assert sx_auto_text(nino, SUGGEST_EX_C, "niño")
+        let pinguino: Vec<SuggestExItem> = engine.suggest_ex("pinguino", "", 1u64, true)
+        assert sx_first_text(pinguino, SUGGEST_EX_C) == "pingüino"
+        assert sx_auto_text(pinguino, SUGGEST_EX_C, "pingüino")
+        let manana: Vec<SuggestExItem> = engine.suggest_ex("manana", "", 1u64, true)
+        assert sx_first_text(manana, SUGGEST_EX_C) == "mañana"
+        let accion: Vec<SuggestExItem> = engine.suggest_ex("accion", "", 1u64, true)
+        assert sx_first_text(accion, SUGGEST_EX_C) == "acción"
+        let sabia: Vec<SuggestExItem> = engine.suggest_ex("sabia", "", 1u64, true)
+        assert sx_first_text(sabia, SUGGEST_EX_C) == "sabía"
+    }
+}
+
+test "real spanish suggest_ex disambiguates missing first letter with previous context" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let with_un: Vec<SuggestExItem> = engine.suggest_ex("vion", "un", 1u64, true)
+        assert sx_first_text(with_un, SUGGEST_EX_C) == "avión"
+        assert sx_auto_text(with_un, SUGGEST_EX_C, "avión")
+        let with_el: Vec<SuggestExItem> = engine.suggest_ex("vion", "el", 1u64, true)
+        assert sx_first_text(with_el, SUGGEST_EX_C) == "avión"
+        assert !sx_auto_text(with_el, SUGGEST_EX_C, "avión")
+    }
+}
+
+test "real spanish suggest_ex splits glued words, applies case and rejects invalid input" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let hm: Vec<SuggestExItem> = engine.suggest_ex("holamundo", "", 1u64, true)
+        assert sx_first_text(hm, SUGGEST_EX_S) == "hola mundo"
+        assert !sx_any_auto(hm)
+        let vc: Vec<SuggestExItem> = engine.suggest_ex("vamosalacasa", "", 1u64, true)
+        assert sx_first_text(vc, SUGGEST_EX_S) == "vamos a la casa"
+        let pe: Vec<SuggestExItem> = engine.suggest_ex("porejemplo", "", 1u64, true)
+        assert sx_first_text(pe, SUGGEST_EX_S) == "por ejemplo"
+        let cap: Vec<SuggestExItem> = engine.suggest_ex("Holamundo", "", 1u64, true)
+        assert sx_first_text(cap, SUGGEST_EX_S) == "Hola mundo"
+        let upper: Vec<SuggestExItem> = engine.suggest_ex("HOLAMUNDO", "", 1u64, true)
+        assert sx_first_text(upper, SUGGEST_EX_S) == "HOLA MUNDO"
+        let mixed: Vec<SuggestExItem> = engine.suggest_ex("HolaMundo", "", 1u64, true)
+        assert sx_kind_texts(mixed, SUGGEST_EX_S).len() == 0u64
+        assert sx_kind_texts(mixed, SUGGEST_EX_C).len() == 0u64
+        let digit: Vec<SuggestExItem> = engine.suggest_ex("hola1", "", 1u64, true)
+        assert sx_kind_texts(digit, SUGGEST_EX_S).len() == 0u64
+        assert sx_kind_texts(digit, SUGGEST_EX_C).len() == 0u64
+        let no_corr: Vec<SuggestExItem> = engine.suggest_ex("holamundo", "", 1u64, false)
+        assert sx_kind_texts(no_corr, SUGGEST_EX_C).len() == 0u64
+        assert sx_first_text(no_corr, SUGGEST_EX_S) == "hola mundo"
+        let valid: Vec<str> = Vec.new()
+        valid.push("hola")
+        valid.push("casa")
+        valid.push("porque")
+        valid.push("sino")
+        valid.push("demás")
+        valid.push("dámelo")
+        valid.push("decírselo")
+        valid.push("ala")
+        valid.push("año")
+        valid.push("vino")
+        valid.push("avión")
+        for word in valid {
+            let items: Vec<SuggestExItem> = engine.suggest_ex(word, "", 1u64, true)
+            assert sx_kind_texts(items, SUGGEST_EX_C).len() == 0u64
+            assert sx_kind_texts(items, SUGGEST_EX_S).len() == 0u64
+        }
+        let short: Vec<SuggestExItem> = engine.suggest_ex("ano", "", 1u64, true)
+        assert sx_kind_texts(short, SUGGEST_EX_C).len() == 0u64
+        assert sx_kind_texts(short, SUGGEST_EX_S).len() == 0u64
+        let el: Vec<SuggestExItem> = engine.suggest_ex("el", "", 1u64, true)
+        assert sx_kind_texts(el, SUGGEST_EX_C).len() == 0u64
+        let el_ac: Vec<SuggestExItem> = engine.suggest_ex("él", "", 1u64, true)
+        assert sx_kind_texts(el_ac, SUGGEST_EX_C).len() == 0u64
+        let pena: Vec<SuggestExItem> = engine.suggest_ex("pena", "", 1u64, true)
+        assert sx_kind_texts(pena, SUGGEST_EX_C).len() == 0u64
+        let pena_enie: Vec<SuggestExItem> = engine.suggest_ex("peña", "", 1u64, true)
+        assert sx_kind_texts(pena_enie, SUGGEST_EX_C).len() == 0u64
+    }
+}
+
+test "real spanish suggest_ex keeps caps and english and russian packs working" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let long: Vec<SuggestExItem> = es.suggest_ex("", "", 1u64, true)
+        assert sx_kind_texts(long, SUGGEST_EX_P).len() == 10u64
+        assert sx_kind_texts(long, SUGGEST_EX_C).len() == 0u64
+        assert sx_kind_texts(long, SUGGEST_EX_S).len() == 0u64
+        let en: Engine = Engine.load("packs/en")?
+        let hello: Vec<SuggestExItem> = en.suggest_ex("helllo", "", 1u64, true)
+        assert sx_first_text(hello, SUGGEST_EX_C) == "hello"
+        let hel: Vec<SuggestExItem> = en.suggest_ex("hel", "", 1u64, true)
+        assert sx_first_text(hel, SUGGEST_EX_P) == "help"
+        let hel_texts: Vec<str> = sx_kind_texts(hel, SUGGEST_EX_P)
+        assert hel_texts.len() >= 2u64 && hel_texts[1] == "hello"
+        let ru: Engine = Engine.load("packs/ru")?
+        let privet: Vec<SuggestExItem> = ru.suggest_ex("приветт", "", 1u64, true)
+        assert sx_first_text(privet, SUGGEST_EX_C) == "привет"
+        let priv_prefix: Vec<SuggestExItem> = ru.suggest_ex("прив", "", 1u64, true)
+        assert sx_first_text(priv_prefix, SUGGEST_EX_P) == "привет"
     }
 }
 

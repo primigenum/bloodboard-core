@@ -11,7 +11,7 @@ test "real spanish pack loads with a valid manifest and measured size" {
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/es")?
         assert manifest_id(engine) == "es"
-        assert manifest_version(engine) == "0.2.1"
+        assert manifest_version(engine) == "0.2.2"
         assert manifest_layout(engine) == "qwerty_es"
         assert engine_schema_version(engine) == 1u64
         assert engine_word_count(engine) >= 20000u64
@@ -24,7 +24,7 @@ test "real pack manifest lists only data files and not itself" {
         let text: str = std.sys.Fs.read_text("packs/es/manifest.json")?
         let raw: Manifest = std.json.decode<Manifest>(text)?
         assert raw.schema_version == 1u64
-        assert raw.id == "es" && raw.version == "0.2.1"
+        assert raw.id == "es" && raw.version == "0.2.2"
         assert raw.layout == "qwerty_es"
         assert raw.license == "CC-BY-2.0-FR"
         assert raw.files.len() == 3u64
