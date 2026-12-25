@@ -88,7 +88,6 @@ pub fn c_init(dir: [u8], out_handle: Option<std.ffi.MutPtr<u64>>) -> i64 {
                 | EngineError.InvalidRules | EngineError.BadLexicon | EngineError.BadNgrams
                 | EngineError.MissingFile | EngineError.BadSize | EngineError.BadHash => return -1i64,
         }
-        if engine_schema_version(engine) != 1u64 { return -1i64 }
         match std.hot.try_box_new<Engine>(move engine) {
             .Ok(handle) => {
                 provide { std.Unsafe } {

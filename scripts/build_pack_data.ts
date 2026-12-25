@@ -36,8 +36,6 @@ interface PrefixCheck {
 
 interface PackConfig {
     id: string;
-    languageName: string;
-    corpusLabel: string;
     curatedLexicon: string;
     curatedNgrams: string;
     curatedSupplement: LexEntry[];
@@ -71,15 +69,11 @@ const ES_NGRAM_HEADER =
 const CONFIGS: Record<string, PackConfig> = {
     es: {
         id: "es",
-        languageName: "Spanish",
-        corpusLabel: "Spanish",
         curatedLexicon: "es_curated_lexicon.txt",
         curatedNgrams: "es_curated_ngrams.txt",
-        // The Tatoeba Spanish export has zero occurrences of the transcrip- family (checked
-        // 2026-12-24: no line matches "transcrip"). These curated BloodBoard additions keep
-        // the user-reported forms available with modest frequencies; "transcripciones"
-        // sorts above "transcripción" so a 1-edit typo "transcripcione" resolves to the
-        // plural form.
+        // Curated additions for the transcrip- family (absent from the Tatoeba Spanish
+        // export): "transcripciones" sorts above "transcripción" so a 1-edit typo
+        // "transcripcione" resolves to the plural form.
         curatedSupplement: [
             { word: "transcripción", freq: 900 },
             { word: "transcripciones", freq: 1200 },
@@ -127,8 +121,6 @@ const CONFIGS: Record<string, PackConfig> = {
     },
     en: {
         id: "en",
-        languageName: "English",
-        corpusLabel: "English",
         curatedLexicon: "en_curated_lexicon.txt",
         curatedNgrams: "en_curated_ngrams.txt",
         curatedSupplement: [],
@@ -214,8 +206,6 @@ const CONFIGS: Record<string, PackConfig> = {
     },
     ru: {
         id: "ru",
-        languageName: "Russian",
-        corpusLabel: "Russian",
         curatedLexicon: "ru_curated_lexicon.txt",
         curatedNgrams: "ru_curated_ngrams.txt",
         curatedSupplement: [],
@@ -433,7 +423,6 @@ for (const [key, bucket] of surfacesByKey) {
     if (curatedKeys.has(key)) continue;
     let best: string | null = null;
     let bestCount = 0;
-    let sawCandidate = false;
     for (const [surface, count] of bucket) {
         if (config.excludedWords.has(surface)) {
             droppedExcluded += 1;
@@ -449,7 +438,6 @@ for (const [key, bucket] of surfacesByKey) {
             droppedLowFreq += 1;
             continue;
         }
-        sawCandidate = true;
         if (
             best === null ||
             count > bestCount ||
@@ -459,7 +447,7 @@ for (const [key, bucket] of surfacesByKey) {
             bestCount = count;
         }
     }
-    if (best !== null && sawCandidate) {
+    if (best !== null) {
         minedCandidates.push({ word: best, freq: bestCount });
     }
 }
@@ -473,7 +461,6 @@ if (Number.isFinite(config.maxMinedWords) && minedCandidates.length > config.max
     minedSkippedByCap = minedCandidates.length - config.maxMinedWords;
     minedCandidates.length = config.maxMinedWords;
 }
-let minedWords = 0;
 for (const entry of minedCandidates) lexicon.set(entry.word, entry);
 
 const lexEntries = Array.from(lexicon.values()).sort((a, b) => {
@@ -483,7 +470,7 @@ const lexEntries = Array.from(lexicon.values()).sort((a, b) => {
     if (keyCmp !== 0) return keyCmp;
     return cmpText(a.word, b.word);
 });
-minedWords = lexEntries.filter((e) => !curatedKeys.has(fold(e.word))).length;
+const minedWords = lexEntries.filter((e) => !curatedKeys.has(fold(e.word))).length;
 
 const lexText = config.lexiconHeader + lexEntries.map((e) => `${e.word}\t${e.freq}`).join("\n") + "\n";
 
@@ -534,10 +521,6 @@ for (const rawLine of lines) {
     if (run.length > 0) processRun(run);
 }
 
-const histogram = new Map<number, number>();
-for (const count of ngramCounts.values()) {
-    if (count >= 2) histogram.set(count, (histogram.get(count) ?? 0) + 1);
-}
 const thresholdCounts: string[] = [];
 for (const threshold of [2, 3, 4, 5, 6]) {
     let entries = 0;

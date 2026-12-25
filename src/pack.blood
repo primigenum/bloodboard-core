@@ -53,7 +53,7 @@ pub struct Engine {
 
 pub const MAX_WORD_FREQ: u64 = 1_000_000_000_000_000u64
 
-priv fn pack_vec_has(xs: Vec<str>, s: str) -> bool {
+pub fn vec_contains_text(xs: Vec<str>, s: str) -> bool {
     for x in xs {
         if x == s { return true }
     }
@@ -78,10 +78,6 @@ pub fn engine_word_count(engine: Engine) -> u64 {
 
 pub fn engine_ngram_count(engine: Engine) -> u64 {
     engine.ngrams.len()
-}
-
-pub fn engine_schema_version(engine: Engine) -> u64 {
-    engine.manifest.schema_version
 }
 
 priv fn is_lower_hex_64(s: str) -> bool {
@@ -118,7 +114,7 @@ priv fn validate_manifest(m: Manifest) -> bool {
     for f in m.files {
         if !valid_pack_path(f.path) { return false }
         if !is_lower_hex_64(f.sha256) { return false }
-        if pack_vec_has(seen, f.path) { return false }
+        if vec_contains_text(seen, f.path) { return false }
         seen.push(f.path.clone())
         if f.path == "rules.json" { has_rules = true }
         if f.path == "lexicon.txt" { has_lexicon = true }
@@ -229,9 +225,6 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
         std.json.Bad { .. } => fail .BadJson,
     }
     if !validate_manifest(manifest) { fail .InvalidManifest }
-    let got_rules: bool = false
-    let got_lexicon: bool = false
-    let got_ngrams: bool = false
     let rb: Vec<u8> = Vec.new()
     let lb: Vec<u8> = Vec.new()
     let nb: Vec<u8> = Vec.new()
@@ -247,16 +240,12 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
         if digest != f.sha256 { fail .BadHash }
         if f.path == "rules.json" {
             rb = bytes
-            got_rules = true
         } else if f.path == "lexicon.txt" {
             lb = bytes
-            got_lexicon = true
         } else if f.path == "ngrams.txt" {
             nb = bytes
-            got_ngrams = true
         }
     }
-    if !(got_rules && got_lexicon && got_ngrams) { fail .InvalidManifest }
     let rules_text: str = try {
         std.text.from_utf8_slice(rb.view_of())?
     } catch {
@@ -286,10 +275,8 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
     })
     let freq3000: u64 = if freqs.len() >= 3000u64 {
         freqs[2999u64]
-    } else if freqs.len() > 0u64 {
-        freqs[freqs.len() - 1u64]
     } else {
-        0u64
+        freqs[freqs.len() - 1u64]
     }
     let bigrams: Vec<Bigram> = build_bigrams(ngrams, rules)
     Engine { manifest, rules, words, ngrams, total_freq, freq3000, bigrams }

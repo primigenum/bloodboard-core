@@ -106,20 +106,12 @@ pub fn Engine.predict(engine: Engine, prefix: str) -> Vec<str> {
     engine.predict_folded(prefix, pkey)
 }
 
-priv fn pred_scalar_count(s: str) -> u64 {
-    let n: u64 = 0u64
-    for _c in s.chars() {
-        n += 1u64
-    }
-    n
-}
-
 priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str> {
     let limit: u64 = engine.rules.max_suggestions
     let pattern: CasePattern = engine.rules.case_pattern(prefix)
     let exact_freq: u64 = lex_max_freq(engine, pkey)
     let exact_priority: bool = exact_freq >= 500u64
-    let pkey_len: u64 = pred_scalar_count(pkey)
+    let pkey_len: u64 = pkey.char_count()
     let short_prefix: bool = pkey_len <= 2u64
     let cands: Vec<PredCand> = Vec.new()
     for w in engine.words {
@@ -128,13 +120,8 @@ priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str
             if exact_priority && !is_exact && w.freq * 20u64 < exact_freq {
                 continue
             }
-            let text: str = match pattern {
-                CasePattern.Lower => w.word.clone(),
-                CasePattern.Capitalized => engine.rules.apply_case(w.word, CasePattern.Capitalized),
-                CasePattern.Upper => engine.rules.apply_case(w.word, CasePattern.Upper),
-                CasePattern.Mixed => w.word.clone(),
-            }
-            let key_len: u64 = pred_scalar_count(w.key)
+            let text: str = apply_input_case(engine, w.word, pattern)
+            let key_len: u64 = w.key.char_count()
             let extra: u64 = if key_len > pkey_len { key_len - pkey_len } else { 0u64 }
             cands.push(PredCand {
                 text,
@@ -175,13 +162,6 @@ priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str
         if !duplicate { out.push(c.text.clone()) }
     }
     out
-}
-
-priv fn vec_contains_text(xs: Vec<str>, s: str) -> bool {
-    for x in xs {
-        if x == s { return true }
-    }
-    false
 }
 
 priv fn collect_next(engine: Engine, prev_key: str, cur_key: str) -> Vec<NextCand> {
@@ -272,7 +252,6 @@ priv fn scalar_distance(
         } else { true }
         if same { return Option<u64>.Some(0u64) }
     }
-    if cap == 0u64 { return Option<u64>.None }
     let width: u64 = m + 1u64
     let j: u64 = 0u64
     while j < width {
@@ -378,12 +357,7 @@ priv fn Engine.autocorrect_folded(
         }
     }
     if !found { return Option.None }
-    let fixed: str = match pattern {
-        CasePattern.Lower => best_word.clone(),
-        CasePattern.Capitalized => engine.rules.apply_case(best_word, CasePattern.Capitalized),
-        CasePattern.Upper => engine.rules.apply_case(best_word, CasePattern.Upper),
-        CasePattern.Mixed => best_word.clone(),
-    }
+    let fixed: str = apply_input_case(engine, best_word, pattern)
     if fixed == word { Option.None } else { Option.Some(fixed) }
 }
 
@@ -608,14 +582,6 @@ priv fn alphabet_letters(engine: Engine) -> Vec<str> {
     out
 }
 
-priv fn corr_rank_less(a: CorrCand, b: CorrCand) -> bool {
-    if a.rank_cost != b.rank_cost { return a.rank_cost < b.rank_cost }
-    if a.freq != b.freq { return a.freq > b.freq }
-    if a.ctx != b.ctx { return a.ctx > b.ctx }
-    let o: Ordering = std.text.cmp(a.text, b.text)
-    o is Ordering.Less
-}
-
 priv fn add_corr_candidate(
     mut cands: Vec<CorrCand>,
     word: str,
@@ -638,6 +604,17 @@ priv fn candidate_context(engine: Engine, prev_key: str, key: str) -> u64 {
     bigram_weight(engine, prev_key, key)
 }
 
+/// Shared guards for correction and split candidates: non-empty valid token with a
+/// non-Mixed casing pattern that is not already a known folded word.
+priv fn candidate_pattern(engine: Engine, word: str, key: str) -> Option<CasePattern> {
+    if word.len() == 0u64 { return Option.None }
+    if !engine.rules.is_valid_token(word) { return Option.None }
+    let pattern: CasePattern = engine.rules.case_pattern(word)
+    if pattern is CasePattern.Mixed { return Option.None }
+    if engine.is_known_folded(word, key) { return Option.None }
+    Option.Some(pattern)
+}
+
 priv fn collect_corrections(
     engine: Engine,
     word: str,
@@ -646,12 +623,11 @@ priv fn collect_corrections(
     max_edits: u64
 ) -> Vec<CorrCand> {
     let out: Vec<CorrCand> = Vec.new()
-    if word.len() == 0u64 { return out }
-    if !engine.rules.is_valid_token(word) { return out }
-    let pattern: CasePattern = engine.rules.case_pattern(word)
-    if pattern is CasePattern.Mixed { return out }
-    if engine.is_known_folded(word, key) { return out }
-    let word_scalars: u64 = pred_scalar_count(word)
+    let pattern: CasePattern = match candidate_pattern(engine, word, key) {
+        .Some(value) => value,
+        .None => return out,
+    }
+    let word_scalars: u64 = word.char_count()
     if word_scalars < 4u64 { return out }
     let requested: u64 = if max_edits < engine.rules.max_edits_cap {
         max_edits
@@ -737,13 +713,12 @@ priv fn split_state_index(pos: u64, parts: u64, rank: u64) -> u64 {
 
 priv fn split_candidates(engine: Engine, word: str, key: str) -> Vec<SplitCandidate> {
     let out: Vec<SplitCandidate> = Vec.new()
-    if word.len() == 0u64 { return out }
-    if !engine.rules.is_valid_token(word) { return out }
-    let pattern: CasePattern = engine.rules.case_pattern(word)
-    if pattern is CasePattern.Mixed { return out }
-    if engine.is_known_folded(word, key) { return out }
+    let pattern: CasePattern = match candidate_pattern(engine, word, key) {
+        .Some(value) => value,
+        .None => return out,
+    }
     if lex_has_key(engine, key) { return out }
-    let word_scalars: u64 = pred_scalar_count(word)
+    let word_scalars: u64 = word.char_count()
     if word_scalars < SPLIT_MIN_LEN || word_scalars > SPLIT_MAX_LEN { return out }
 
     let offsets: Vec<u64> = Vec.with_capacity(key.len() + 1u64)
@@ -970,10 +945,9 @@ priv fn split_candidates(engine: Engine, word: str, key: str) -> Vec<SplitCandid
         }
     })
     let best_cost: f64 = raw[0].cost
-    if best_cost > SPLIT_MAX_COST { return out }
     for i in 0u64..raw.len() {
         let c_cost: f64 = raw[i].cost
-        if c_cost > SPLIT_MAX_COST || c_cost > best_cost + SPLIT_ALT_MARGIN { continue }
+        if c_cost > best_cost + SPLIT_ALT_MARGIN { continue }
         if out.len() >= 3u64 { break }
         let c_text: str = raw[i].text.clone()
         let dup: bool = for j in 0u64..out.len() {
