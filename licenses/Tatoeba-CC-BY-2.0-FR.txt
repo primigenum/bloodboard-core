@@ -16,7 +16,7 @@ lowercased and folded with the BloodBoard pack rules for each language, word
 occurrences were counted and frequency-filtered, and the resulting frequencies
 and n-grams were merged with the BloodBoard curated lexicon and n-grams and
 re-serialized as lexicon.txt (word<TAB>frequency) and ngrams.txt
-(context<TAB>next<TAB>weight) for the BloodBoard Spanish pack 0.2.1 and the
+(context<TAB>next<TAB>weight) for the BloodBoard Spanish pack 0.2.2 and the
 English and Russian packs 0.1.0.
 
 ================================================================================

@@ -22,6 +22,7 @@ pub struct Manifest {
 pub struct LexWord {
     word: str,
     key: str,
+    prefix_key: str,
     freq: u64,
 }
 
@@ -32,12 +33,22 @@ pub struct Ngram {
     weight: u64,
 }
 
+/// Folded one-word context -> next word weight, sorted by `(cur, next)`.
+pub struct Bigram {
+    pub cur: str,
+    pub next: str,
+    pub weight: u64,
+}
+
 /// Generic prediction engine loaded from one pack directory.
 pub struct Engine {
     manifest: Manifest,
     rules: RuleSet,
     words: Vec<LexWord>,
     ngrams: Vec<Ngram>,
+    pub total_freq: f64,
+    pub freq3000: u64,
+    bigrams: Vec<Bigram>,
 }
 
 pub const MAX_WORD_FREQ: u64 = 1_000_000_000_000_000u64
@@ -132,7 +143,9 @@ priv fn parse_lexicon(text: str, rules: RuleSet) -> Vec<LexWord> fails { EngineE
             std.Malformed { .. } | std.Overflow { .. } => fail .BadLexicon,
         }
         if freq > MAX_WORD_FREQ { fail .BadLexicon }
-        words.push(LexWord { word: word.clone(), key: rules.fold(word), freq })
+        let key: str = rules.fold(word)
+        let prefix_key: str = rules.prefix_fold(key)
+        words.push(LexWord { word: word.clone(), key, prefix_key, freq })
     }
     if words.len() == 0u64 { fail .BadLexicon }
     words.sort_by(|a: LexWord, b: LexWord| -> Ordering {
@@ -151,7 +164,12 @@ priv fn parse_lexicon(text: str, rules: RuleSet) -> Vec<LexWord> fails { EngineE
                 continue
             }
         }
-        out.push(LexWord { word: w.word.clone(), key: w.key.clone(), freq: w.freq })
+        out.push(LexWord {
+            word: w.word.clone(),
+            key: w.key.clone(),
+            prefix_key: w.prefix_key.clone(),
+            freq: w.freq,
+        })
     }
     out
 }
@@ -257,5 +275,53 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
     }
     let words: Vec<LexWord> = parse_lexicon(lexicon_text, rules)?
     let ngrams: Vec<Ngram> = parse_ngrams(ngrams_text, rules)?
-    Engine { manifest, rules, words, ngrams }
+    let total_freq: f64 = 0.0
+    let freqs: Vec<u64> = Vec.with_capacity(words.len())
+    for w in words {
+        total_freq += w.freq.to_f64()
+        freqs.push(w.freq)
+    }
+    freqs.sort_by(|a: u64, b: u64| -> Ordering {
+        if a > b { Ordering.Less } else if a < b { Ordering.Greater } else { Ordering.Equal }
+    })
+    let freq3000: u64 = if freqs.len() >= 3000u64 {
+        freqs[2999u64]
+    } else if freqs.len() > 0u64 {
+        freqs[freqs.len() - 1u64]
+    } else {
+        0u64
+    }
+    let bigrams: Vec<Bigram> = build_bigrams(ngrams, rules)
+    Engine { manifest, rules, words, ngrams, total_freq, freq3000, bigrams }
+}
+
+priv fn build_bigrams(ngrams: Vec<Ngram>, rules: RuleSet) -> Vec<Bigram> {
+    let raw: Vec<Bigram> = Vec.new()
+    for ng in ngrams {
+        if ng.prev.len() == 0u64 {
+            raw.push(Bigram {
+                cur: ng.cur.clone(),
+                next: rules.fold(ng.next),
+                weight: ng.weight,
+            })
+        }
+    }
+    raw.sort_by(|a: Bigram, b: Bigram| -> Ordering {
+        match std.text.cmp(a.cur, b.cur) {
+            Ordering.Equal => std.text.cmp(a.next, b.next),
+            other => other,
+        }
+    })
+    let out: Vec<Bigram> = Vec.with_capacity(raw.len())
+    for b in move raw {
+        if out.len() > 0u64 {
+            let last: u64 = out.len() - 1u64
+            if out[last].cur == b.cur && out[last].next == b.next {
+                if b.weight > out[last].weight { out[last].weight = b.weight }
+                continue
+            }
+        }
+        out.push(b)
+    }
+    out
 }

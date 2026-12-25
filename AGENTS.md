@@ -9,7 +9,7 @@ permission). The engine exposes the C ABI in `PACK_FORMAT.md`; the app ships a
 prebuilt `libteclado_blood.so` and loads pack directories from its private storage.
 The engine has no language rules compiled in: everything comes from the pack.
 
-Engine package: `teclado_blood_core` 0.1.0 (`package.blood`). Packs: ES 0.2.1,
+Engine package: `teclado_blood_core` 0.1.0 (`package.blood`). Packs: ES 0.2.2,
 EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 `app/src/main/assets/catalog.json`).
 
@@ -54,7 +54,7 @@ bun scripts/build_pack_data.ts es <spa_sentences.tsv> packs/es
 ```
 
 Release zips are published as assets of `primigenum/bloodboard` (ES under tag
-`v0.2.1`; EN and RU under tag `v0.1.0`) because the catalog URLs are embedded in
+`v0.2.2`; EN and RU under tag `v0.1.0`) because the catalog URLs are embedded in
 the app. Do not move files between those tags.
 
 ## Rules

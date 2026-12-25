@@ -21,6 +21,7 @@ typedef enum {
     CALL_AUTOCORRECT,
     CALL_NEXT_WORDS,
     CALL_SUGGEST,
+    CALL_SUGGEST_EX,
     CALL_PULSE_PREDICT_AUTOCORRECT,
     CALL_PULSE_SUGGEST,
 } CallKind;
@@ -48,6 +49,13 @@ static const BenchCase CASES_ES[] = {
     {"suggest want=0 perrro", CALL_SUGGEST, "perrro", NULL, 0, 1},
     {"suggest want=1 perrro", CALL_SUGGEST, "perrro", NULL, 1, 1},
     {"suggest want=1 perrro m2", CALL_SUGGEST, "perrro", NULL, 1, 2},
+    {"suggest_ex vion", CALL_SUGGEST_EX, "vion", NULL, 1, 1},
+    {"suggest_ex vion prev un", CALL_SUGGEST_EX, "vion", "un", 1, 1},
+    {"suggest_ex holamundo", CALL_SUGGEST_EX, "holamundo", NULL, 1, 1},
+    {"suggest_ex holamundo want=0", CALL_SUGGEST_EX, "holamundo", NULL, 0, 1},
+    {"suggest_ex vamosalacasa", CALL_SUGGEST_EX, "vamosalacasa", NULL, 1, 1},
+    {"suggest_ex porejemplo", CALL_SUGGEST_EX, "porejemplo", NULL, 1, 1},
+    {"suggest_ex recomendaciones", CALL_SUGGEST_EX, "recomendaciones", NULL, 1, 1},
     {"pulse predict+autocorrect hol", CALL_PULSE_PREDICT_AUTOCORRECT, "hol", NULL, 0, 1},
     {"pulse suggest want=1 hol", CALL_PULSE_SUGGEST, "hol", NULL, 1, 1},
     {"pulse predict+autocorrect perrro", CALL_PULSE_PREDICT_AUTOCORRECT, "perrro", NULL, 0, 1},
@@ -212,6 +220,30 @@ static int invoke_case(
         *len0 = rc;
         return 0;
     }
+    case CALL_SUGGEST_EX: {
+        const uint8_t *prev = NULL;
+        size_t prev_len = 0u;
+        if (c->second != NULL) {
+            prev = (const uint8_t *)c->second;
+            prev_len = strlen(c->second);
+        }
+        int64_t rc = teclado_blood_suggest_ex(
+            handle,
+            (const uint8_t *)c->first,
+            strlen(c->first),
+            prev,
+            prev_len,
+            c->max_edits,
+            c->want_autocorrect,
+            out0,
+            out_len);
+        if (rc < 0) {
+            fprintf(stderr, "%s: suggest_ex returned %" PRId64 "\n", c->label, rc);
+            return -1;
+        }
+        *len0 = rc;
+        return 0;
+    }
     case CALL_PULSE_PREDICT_AUTOCORRECT: {
         int64_t p = teclado_blood_predict(
             handle, (const uint8_t *)c->first, strlen(c->first), out0, out_len);
@@ -336,35 +368,49 @@ int main(int argc, char **argv) {
         0u, (const uint8_t *)"hol", 3u, out0, OUT_CAP);
     int64_t bad_handle_suggest = teclado_blood_suggest(
         0u, (const uint8_t *)"hol", 3u, DEFAULT_MAX_EDITS, 1, out0, OUT_CAP);
+    int64_t bad_handle_suggest_ex = teclado_blood_suggest_ex(
+        0u, (const uint8_t *)"vion", 4u, NULL, 0u, DEFAULT_MAX_EDITS, 1, out0, OUT_CAP);
     uint8_t tiny[2] = {0u, 0u};
     int64_t small_suggest = teclado_blood_suggest(
         handle, (const uint8_t *)cases[0].first, strlen(cases[0].first),
         cases[0].max_edits, 1, tiny, sizeof tiny);
+    int64_t small_suggest_ex = teclado_blood_suggest_ex(
+        handle, (const uint8_t *)cases[0].first, strlen(cases[0].first),
+        NULL, 0u, cases[0].max_edits, 1, tiny, sizeof tiny);
     const uint8_t bad_utf8[1] = {0xFFu};
     int64_t bad_utf8_suggest = teclado_blood_suggest(
         handle, bad_utf8, 1u, DEFAULT_MAX_EDITS, 1, out0, OUT_CAP);
+    int64_t bad_utf8_suggest_ex = teclado_blood_suggest_ex(
+        handle, bad_utf8, 1u, NULL, 0u, DEFAULT_MAX_EDITS, 1, out0, OUT_CAP);
 
     if (bad_init != -1 ||
         bad_handle != UINT64_C(0xDEADBEEFCAFE0001) ||
         null_out != -1 ||
         bad_handle_predict != -1 ||
         bad_handle_suggest != -1 ||
+        bad_handle_suggest_ex != -1 ||
         small_suggest != -2 ||
+        small_suggest_ex != -2 ||
         tiny[0] != 0u ||
         tiny[1] != 0u ||
-        bad_utf8_suggest != -1) {
+        bad_utf8_suggest != -1 ||
+        bad_utf8_suggest_ex != -1) {
         fprintf(
             stderr,
             "invalid argument checks failed: pack=%" PRId64 " handle=%" PRId64
             " null_out=%" PRId64 " predict0=%" PRId64 " suggest0=%" PRId64
-            " small=%" PRId64 " utf8=%" PRId64 " tiny=%u,%u\n",
+            " suggest_ex0=%" PRId64 " small=%" PRId64 " small_ex=%" PRId64
+            " utf8=%" PRId64 " utf8_ex=%" PRId64 " tiny=%u,%u\n",
             bad_init,
             bad_handle,
             null_out,
             bad_handle_predict,
             bad_handle_suggest,
+            bad_handle_suggest_ex,
             small_suggest,
+            small_suggest_ex,
             bad_utf8_suggest,
+            bad_utf8_suggest_ex,
             (unsigned)tiny[0],
             (unsigned)tiny[1]);
         teclado_blood_close(handle);
@@ -386,7 +432,7 @@ int main(int argc, char **argv) {
         TIMED_REQUESTS,
         DEFAULT_MAX_EDITS,
         OUT_CAP);
-    printf("checks: invalid-pack=-1 invalid-handle=-1 null-out-handle=-1 small-buffer=-2 invalid-utf8=-1 ok\n");
+    printf("checks: invalid-pack=-1 invalid-handle=-1 null-out-handle=-1 small-buffer=-2 invalid-utf8=-1 (suggest and suggest_ex) ok\n");
     printf(
         "%-36s %10s %10s %10s %10s %10s %20s\n",
         "case",

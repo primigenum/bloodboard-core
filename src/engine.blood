@@ -123,7 +123,7 @@ priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str
     let short_prefix: bool = pkey_len <= 2u64
     let cands: Vec<PredCand> = Vec.new()
     for w in engine.words {
-        if w.key.starts_with(pkey) {
+        if w.key.starts_with(pkey) || w.prefix_key.starts_with(pkey) {
             let is_exact: bool = w.key == pkey
             if exact_priority && !is_exact && w.freq * 20u64 < exact_freq {
                 continue
@@ -469,6 +469,597 @@ pub fn Engine.segment(engine: Engine, text: str) -> Vec<str> {
     while k > 0u64 {
         k -= 1u64
         out.push(rev[k].clone())
+    }
+    out
+}
+
+/// `suggest_ex` wire kinds: correction, space-separated split, prefix completion.
+pub const SUGGEST_EX_C: u8 = 67u8
+pub const SUGGEST_EX_S: u8 = 83u8
+pub const SUGGEST_EX_P: u8 = 80u8
+
+pub struct SuggestExItem {
+    pub kind: u8,
+    pub text: str,
+    pub score: i64,
+    pub auto: bool,
+}
+
+priv struct LexSurface {
+    word: str,
+    freq: u64,
+}
+
+priv struct CorrCand {
+    text: str,
+    freq: u64,
+    ctx: u64,
+    rank_cost: u64,
+    dist: u64,
+}
+
+priv struct SplitPiece {
+    start: u64,
+    end: u64,
+    key: str,
+    surface: str,
+    freq: u64,
+    len: u64,
+}
+
+@derive(Copy)
+priv struct SplitState {
+    valid: bool,
+    cost: f64,
+    prev_pos: u64,
+    prev_rank: u64,
+    piece_id: u64,
+    parts: u64,
+    singles: u64,
+}
+
+priv struct SplitCandidate {
+    text: str,
+    cost: f64,
+    score: i64,
+}
+
+priv const SPLIT_K: u64 = 4u64
+priv const SPLIT_MAX_PARTS: u64 = 4u64
+priv const SPLIT_MAX_PIECE: u64 = 16u64
+priv const SPLIT_MIN_LEN: u64 = 5u64
+priv const SPLIT_MAX_LEN: u64 = 24u64
+priv const SPLIT_MAX_COST: f64 = 45.0
+priv const SPLIT_ALT_MARGIN: f64 = 2.0
+priv const SPLIT_BIGRAM_PENALTY: f64 = 4.0
+priv const SUGGEST_EX_MAX_C: u64 = 3u64
+priv const SUGGEST_EX_MAX_S: u64 = 3u64
+priv const SUGGEST_EX_MAX_P: u64 = 10u64
+
+priv fn bigram_weight(engine: Engine, cur: str, next: str) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = engine.bigrams.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        let c: Ordering = std.text.cmp(engine.bigrams[mid].cur, cur)
+        let o: Ordering = if c is Ordering.Equal {
+            std.text.cmp(engine.bigrams[mid].next, next)
+        } else {
+            c
+        }
+        if o is Ordering.Less {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    if lo < engine.bigrams.len() {
+        if engine.bigrams[lo].cur == cur && engine.bigrams[lo].next == next {
+            return engine.bigrams[lo].weight
+        }
+    }
+    0u64
+}
+
+priv fn lex_best_surface(engine: Engine, key: str) -> Option<LexSurface> {
+    let pos: u64 = lower_bound_words(engine.words, key)
+    let found: bool = false
+    let best_freq: u64 = 0u64
+    let best_word: str = ""
+    let i: u64 = pos
+    while i < engine.words.len() && engine.words[i].key == key {
+        let better: bool = !found || engine.words[i].freq > best_freq
+            || (engine.words[i].freq == best_freq && engine.words[i].word < best_word)
+        if better {
+            found = true
+            best_freq = engine.words[i].freq
+            best_word = engine.words[i].word.clone()
+        }
+        i += 1u64
+    }
+    if found {
+        Option.Some(LexSurface { word: best_word, freq: best_freq })
+    } else {
+        Option.None
+    }
+}
+
+priv fn apply_input_case(engine: Engine, surface: str, pattern: CasePattern) -> str {
+    match pattern {
+        CasePattern.Lower => surface.clone(),
+        CasePattern.Capitalized => engine.rules.apply_case(surface, CasePattern.Capitalized),
+        CasePattern.Upper => engine.rules.apply_case(surface, CasePattern.Upper),
+        CasePattern.Mixed => surface.clone(),
+    }
+}
+
+priv fn alphabet_letters(engine: Engine) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for ch in engine.rules.word_chars.chars() {
+        let cp: u32 = ch
+        let one: str = std.text.from_scalar(cp)
+        let folded: str = engine.rules.fold(one)
+        if folded.len() == 0u64 { continue }
+        let found: bool = for existing in out {
+            if existing == folded { break true }
+        } else { false }
+        if !found { out.push(folded) }
+    }
+    out
+}
+
+priv fn corr_rank_less(a: CorrCand, b: CorrCand) -> bool {
+    if a.rank_cost != b.rank_cost { return a.rank_cost < b.rank_cost }
+    if a.freq != b.freq { return a.freq > b.freq }
+    if a.ctx != b.ctx { return a.ctx > b.ctx }
+    let o: Ordering = std.text.cmp(a.text, b.text)
+    o is Ordering.Less
+}
+
+priv fn add_corr_candidate(
+    mut cands: Vec<CorrCand>,
+    word: str,
+    text: str,
+    freq: u64,
+    ctx: u64,
+    rank_cost: u64,
+    dist: u64
+) {
+    if text == word { return }
+    let exists: bool = for i in 0u64..cands.len() {
+        if cands[i].text == text { break true }
+    } else { false }
+    if exists { return }
+    cands.push(CorrCand { text: text.clone(), freq, ctx, rank_cost, dist })
+}
+
+priv fn candidate_context(engine: Engine, prev_key: str, key: str) -> u64 {
+    if prev_key.len() == 0u64 { return 0u64 }
+    bigram_weight(engine, prev_key, key)
+}
+
+priv fn collect_corrections(
+    engine: Engine,
+    word: str,
+    key: str,
+    prev_key: str,
+    max_edits: u64
+) -> Vec<CorrCand> {
+    let out: Vec<CorrCand> = Vec.new()
+    if word.len() == 0u64 { return out }
+    if !engine.rules.is_valid_token(word) { return out }
+    let pattern: CasePattern = engine.rules.case_pattern(word)
+    if pattern is CasePattern.Mixed { return out }
+    if engine.is_known_folded(word, key) { return out }
+    let word_scalars: u64 = pred_scalar_count(word)
+    if word_scalars < 4u64 { return out }
+    let requested: u64 = if max_edits < engine.rules.max_edits_cap {
+        max_edits
+    } else {
+        engine.rules.max_edits_cap
+    }
+    if requested == 0u64 { return out }
+    let cap_base: u64 = if requested > 2u64 { 2u64 } else { requested }
+    let cap: u64 = if word_scalars < 7u64 && cap_base > 1u64 { 1u64 } else { cap_base }
+    if cap == 0u64 { return out }
+
+    // Same folded key but different surface (missing accents/umlaut): exact tier.
+    let surface_ctx: u64 = candidate_context(engine, prev_key, key)
+    let pos: u64 = lower_bound_words(engine.words, key)
+    let i: u64 = pos
+    while i < engine.words.len() && engine.words[i].key == key {
+        let text: str = apply_input_case(engine, engine.words[i].word.clone(), pattern)
+        let freq: u64 = engine.words[i].freq
+        add_corr_candidate(mut out, word, text, freq, surface_ctx, 0u64, 0u64)
+        i += 1u64
+    }
+
+    // Missing first letter: prepend each folded alphabet scalar and look the key up.
+    let letters: Vec<str> = alphabet_letters(engine)
+    for letter in letters {
+        let candidate_key: str = std.text.with_capacity(key.len() + letter.len() + 1u64)
+        candidate_key.push(letter)
+        candidate_key.push(key)
+        let first_pos: u64 = lower_bound_words(engine.words, candidate_key)
+        let ctx: u64 = candidate_context(engine, prev_key, candidate_key)
+        let j: u64 = first_pos
+        while j < engine.words.len() && engine.words[j].key == candidate_key {
+            let text: str = apply_input_case(engine, engine.words[j].word.clone(), pattern)
+            let freq: u64 = engine.words[j].freq
+            add_corr_candidate(mut out, word, text, freq, ctx, 1u64, 1u64)
+            j += 1u64
+        }
+    }
+
+    // Bounded OSA over folded lexicon keys for the remaining edits.
+    let key_scalars: Vec<u32> = decode_scalars(key)
+    let key_count: u64 = key_scalars.len()
+    let max_width: u64 = key_count + cap + 1u64
+    let scratch: Vec<u64> = Vec.filled(max_width * 3u64, 0u64)
+    let w_scalars: Vec<u32> = Vec.with_capacity(max_width)
+    for w in engine.words {
+        let w_count: u64 = w.key.char_count()
+        let diff: u64 = if w_count > key_count { w_count - key_count } else { key_count - w_count }
+        if diff > cap { continue }
+        decode_scalars_into(w.key, mut w_scalars)
+        let dist: u64 = match scalar_distance(
+            key_scalars.view_of(),
+            w_scalars.view_of(),
+            cap,
+            mut scratch,
+        ) {
+            .Some(d) => d,
+            .None => continue,
+        }
+        if dist == 0u64 { continue }
+        let text: str = apply_input_case(engine, w.word, pattern)
+        let ctx: u64 = candidate_context(engine, prev_key, w.key)
+        add_corr_candidate(mut out, word, text, w.freq, ctx, dist, dist)
+    }
+
+    out.sort_by(|a: CorrCand, b: CorrCand| -> Ordering {
+        if a.rank_cost != b.rank_cost {
+            if a.rank_cost < b.rank_cost { Ordering.Less } else { Ordering.Greater }
+        } else if a.freq != b.freq {
+            if a.freq > b.freq { Ordering.Less } else { Ordering.Greater }
+        } else if a.ctx != b.ctx {
+            if a.ctx > b.ctx { Ordering.Less } else { Ordering.Greater }
+        } else {
+            std.text.cmp(a.text, b.text)
+        }
+    })
+    out
+}
+
+priv fn split_state_index(pos: u64, parts: u64, rank: u64) -> u64 {
+    (pos * (SPLIT_MAX_PARTS + 1u64) + parts) * SPLIT_K + rank
+}
+
+priv fn split_candidates(engine: Engine, word: str, key: str) -> Vec<SplitCandidate> {
+    let out: Vec<SplitCandidate> = Vec.new()
+    if word.len() == 0u64 { return out }
+    if !engine.rules.is_valid_token(word) { return out }
+    let pattern: CasePattern = engine.rules.case_pattern(word)
+    if pattern is CasePattern.Mixed { return out }
+    if engine.is_known_folded(word, key) { return out }
+    if lex_has_key(engine, key) { return out }
+    let word_scalars: u64 = pred_scalar_count(word)
+    if word_scalars < SPLIT_MIN_LEN || word_scalars > SPLIT_MAX_LEN { return out }
+
+    let offsets: Vec<u64> = Vec.with_capacity(key.len() + 1u64)
+    offsets.push(0u64)
+    let at: u64 = 0u64
+    while at < key.len() {
+        let dec: std.text.Decoded = std.text.decode_char(key, at)
+        at += dec.len
+        offsets.push(at)
+    }
+    let n: u64 = offsets.len() - 1u64
+    if n < SPLIT_MIN_LEN || n > SPLIT_MAX_LEN { return out }
+
+    let piece_at: Vec<u64> = Vec.filled((n + 1u64) * (n + 1u64), 0u64)
+    let pieces: Vec<SplitPiece> = Vec.new()
+    for start in 0u64..n {
+        let end: u64 = start + 1u64
+        while end <= n {
+            let plen: u64 = end - start
+            if plen > SPLIT_MAX_PIECE { break }
+            let sub: view str = key[offsets[start]..offsets[end]]
+            match lex_best_surface(engine, sub) {
+                .Some(m) => {
+                    if m.freq > 0u64 {
+                        if !(plen == 1u64 && m.freq < engine.freq3000) {
+                            let pid: u64 = pieces.len() + 1u64
+                            pieces.push(SplitPiece {
+                                start,
+                                end,
+                                key: sub.to_owned(),
+                                surface: m.word.clone(),
+                                freq: m.freq,
+                                len: plen,
+                            })
+                            piece_at[start * (n + 1u64) + end] = pid
+                        }
+                    }
+                },
+                .None => {}
+            }
+            end += 1u64
+        }
+    }
+
+    let total_ln: f64 = engine.total_freq.ln()
+    let blank: SplitState = SplitState {
+        valid: false,
+        cost: 0.0,
+        prev_pos: 0u64,
+        prev_rank: 0u64,
+        piece_id: 0u64,
+        parts: 0u64,
+        singles: 0u64,
+    }
+    let total_states: u64 = (n + 1u64) * (SPLIT_MAX_PARTS + 1u64) * SPLIT_K
+    let states: Vec<SplitState> = Vec.filled(total_states, blank)
+    let init: SplitState = SplitState {
+        valid: true,
+        cost: 0.0,
+        prev_pos: 0u64,
+        prev_rank: 0u64,
+        piece_id: 0u64,
+        parts: 0u64,
+        singles: 0u64,
+    }
+    states[split_state_index(0u64, 0u64, 0u64)] = init
+
+    for pos in 0u64..n {
+        for parts in 0u64..SPLIT_MAX_PARTS {
+            let next_parts: u64 = parts + 1u64
+            for rank in 0u64..SPLIT_K {
+                let src_idx: u64 = split_state_index(pos, parts, rank)
+                let src: SplitState = states[src_idx]
+                if !src.valid { continue }
+                let end: u64 = pos + 1u64
+                while end <= n {
+                    let plen: u64 = end - pos
+                    if plen > SPLIT_MAX_PIECE { break }
+                    let pid: u64 = piece_at[pos * (n + 1u64) + end]
+                    if pid > 0u64 {
+                        let pi: u64 = pid - 1u64
+                        let p_freq: u64 = pieces[pi].freq
+                        let p_len: u64 = pieces[pi].len
+                        let p_single: u64 = if p_len == 1u64 { 1u64 } else { 0u64 }
+                        let new_singles: u64 = src.singles + p_single
+                        if new_singles <= 2u64 && !(next_parts == SPLIT_MAX_PARTS && end < n) {
+                            let uni: f64 = total_ln - (p_freq + 1u64).to_f64().ln()
+                            let new_cost: f64 = src.cost + uni
+                            if parts > 0u64 {
+                                let prev_i: u64 = src.piece_id - 1u64
+                                let prev_freq: u64 = pieces[prev_i].freq
+                                let w: u64 = bigram_weight(
+                                    engine,
+                                    pieces[prev_i].key,
+                                    pieces[pi].key,
+                                )
+                                if w > 0u64 {
+                                    let t: f64 = prev_freq.to_f64().ln() - w.to_f64().ln()
+                                    if t > 0.0 { new_cost += t }
+                                } else {
+                                    new_cost += SPLIT_BIGRAM_PENALTY
+                                }
+                            }
+                            let new_state: SplitState = SplitState {
+                                valid: true,
+                                cost: new_cost,
+                                prev_pos: pos,
+                                prev_rank: rank,
+                                piece_id: pid,
+                                parts: next_parts,
+                                singles: new_singles,
+                            }
+                            let base: u64 = split_state_index(end, next_parts, 0u64)
+                            let slot: u64 = for r in 0u64..SPLIT_K {
+                                let st: SplitState = states[base + r]
+                                if !st.valid || new_cost < st.cost {
+                                    break r
+                                }
+                            } else { SPLIT_K }
+                            if slot < SPLIT_K {
+                                let r: u64 = SPLIT_K - 1u64
+                                while r > slot {
+                                    states[base + r] = states[base + r - 1u64]
+                                    r -= 1u64
+                                }
+                                states[base + slot] = new_state
+                            }
+                        }
+                    }
+                    end += 1u64
+                }
+            }
+        }
+    }
+
+    let raw: Vec<SplitCandidate> = Vec.new()
+    for parts in 2u64..=SPLIT_MAX_PARTS {
+        for rank in 0u64..SPLIT_K {
+            let final_state: SplitState = states[split_state_index(n, parts, rank)]
+            if !final_state.valid { continue }
+            let cost: f64 = final_state.cost
+            if cost > SPLIT_MAX_COST { continue }
+            let rev_ids: Vec<u64> = Vec.with_capacity(parts)
+            let cur_pos: u64 = n
+            let cur_parts: u64 = parts
+            let cur_rank: u64 = rank
+            let ok: bool = true
+            while cur_parts > 0u64 {
+                let st: SplitState = states[split_state_index(cur_pos, cur_parts, cur_rank)]
+                if !st.valid {
+                    ok = false
+                    break
+                }
+                rev_ids.push(st.piece_id)
+                cur_pos = st.prev_pos
+                cur_rank = st.prev_rank
+                cur_parts -= 1u64
+            }
+            if !ok || cur_pos != 0u64 || rev_ids.len() != parts { continue }
+            let path_ok: bool = true
+            let expected_pos: u64 = 0u64
+            for k in 0u64..parts {
+                let pid: u64 = rev_ids[parts - 1u64 - k]
+                let pi: u64 = pid - 1u64
+                if pieces[pi].start != expected_pos || pieces[pi].end <= pieces[pi].start {
+                    path_ok = false
+                    break
+                }
+                expected_pos = pieces[pi].end
+                if pieces[pi].len == 2u64 && pieces[pi].freq < engine.freq3000 {
+                    let supported: bool = false
+                    if k > 0u64 {
+                        let prev_pid: u64 = rev_ids[parts - k]
+                        let w: u64 = bigram_weight(
+                            engine,
+                            pieces[prev_pid - 1u64].key,
+                            pieces[pi].key,
+                        )
+                        if w > 0u64 { supported = true }
+                    }
+                    if !supported && k + 1u64 < parts {
+                        let next_pid: u64 = rev_ids[parts - 1u64 - (k + 1u64)]
+                        let w2: u64 = bigram_weight(
+                            engine,
+                            pieces[pi].key,
+                            pieces[next_pid - 1u64].key,
+                        )
+                        if w2 > 0u64 { supported = true }
+                    }
+                    if !supported {
+                        path_ok = false
+                        break
+                    }
+                }
+            }
+            if !path_ok || expected_pos != n { continue }
+            let text: str = std.text.with_capacity(word.len() + parts)
+            for k in 0u64..parts {
+                if k > 0u64 { text.push(" ") }
+                let pid: u64 = rev_ids[parts - 1u64 - k]
+                let surf: str = pieces[pid - 1u64].surface.clone()
+                if pattern is CasePattern.Upper {
+                    text.push(engine.rules.apply_case(surf, CasePattern.Upper))
+                } else if pattern is CasePattern.Capitalized && k == 0u64 {
+                    text.push(engine.rules.apply_case(surf, CasePattern.Capitalized))
+                } else {
+                    text.push(surf)
+                }
+            }
+            let score_f: f64 = 1_000_000.0 - (cost * 1000.0).round()
+            let score: i64 = if score_f < 0.0 { 0i64 } else { score_f.to_i64() }
+            raw.push(SplitCandidate { text, cost, score })
+        }
+    }
+
+    if raw.len() == 0u64 { return out }
+    raw.sort_by(|a: SplitCandidate, b: SplitCandidate| -> Ordering {
+        if a.cost < b.cost {
+            Ordering.Less
+        } else if a.cost > b.cost {
+            Ordering.Greater
+        } else {
+            std.text.cmp(a.text, b.text)
+        }
+    })
+    let best_cost: f64 = raw[0].cost
+    if best_cost > SPLIT_MAX_COST { return out }
+    for i in 0u64..raw.len() {
+        let c_cost: f64 = raw[i].cost
+        if c_cost > SPLIT_MAX_COST || c_cost > best_cost + SPLIT_ALT_MARGIN { continue }
+        if out.len() >= 3u64 { break }
+        let c_text: str = raw[i].text.clone()
+        let dup: bool = for j in 0u64..out.len() {
+            if out[j].text == c_text { break true }
+        } else { false }
+        if !dup {
+            out.push(SplitCandidate { text: c_text, cost: c_cost, score: raw[i].score })
+        }
+    }
+    out
+}
+
+/// Extended deterministic suggestions for one typed word. Returns up to 3 corrections
+/// (`C`), 3 space-separated splits (`S`) and 10 prefix completions (`P`), all ranked;
+/// scores are non-negative and larger is better. `auto` is true only for the top safe
+/// correction. `S` is produced even when `want_autocorrect` is false.
+pub fn Engine.suggest_ex(
+    engine: Engine,
+    word: str,
+    prev: str,
+    max_edits: u64,
+    want_autocorrect: bool
+) -> Vec<SuggestExItem> {
+    let out: Vec<SuggestExItem> = Vec.new()
+    let key: str = engine.rules.fold(word)
+    let prev_key: str = engine.rules.fold(prev)
+
+    if want_autocorrect {
+        let corr: Vec<CorrCand> = collect_corrections(engine, word, key, prev_key, max_edits)
+        let auto: bool = if corr.len() > 0u64 {
+            let top: CorrCand = corr[0].clone()
+            let safe: bool = top.dist <= 1u64 && top.rank_cost <= 1u64
+            if safe && corr.len() > 1u64 {
+                let second: CorrCand = corr[1].clone()
+                if second.rank_cost == top.rank_cost {
+                    let freq_ok: bool = top.freq * 2u64 >= second.freq * 3u64
+                    let ctx_ok: bool = top.ctx > 0u64
+                        && top.ctx >= second.ctx * 2u64
+                        && top.freq * 4u64 >= second.freq * 3u64
+                    if !(freq_ok || ctx_ok) { safe = false }
+                }
+            }
+            safe
+        } else {
+            false
+        }
+        for i in 0u64..corr.len() {
+            if i >= SUGGEST_EX_MAX_C { break }
+            let rc: u64 = if corr[i].rank_cost > 99u64 { 99u64 } else { corr[i].rank_cost }
+            let f: u64 = if corr[i].freq > 999_999_999u64 { 999_999_999u64 } else { corr[i].freq }
+            let c: u64 = if corr[i].ctx > 999u64 { 999u64 } else { corr[i].ctx }
+            let score: i64 = (100i64 - rc.to_i64()) * 1_000_000_000_000i64
+                + f.to_i64() * 1000i64
+                + c.to_i64()
+            out.push(SuggestExItem {
+                kind: SUGGEST_EX_C,
+                text: corr[i].text.clone(),
+                score,
+                auto: auto && i == 0u64,
+            })
+        }
+    }
+
+    let splits: Vec<SplitCandidate> = split_candidates(engine, word, key)
+    for i in 0u64..splits.len() {
+        if i >= SUGGEST_EX_MAX_S { break }
+        out.push(SuggestExItem {
+            kind: SUGGEST_EX_S,
+            text: splits[i].text.clone(),
+            score: splits[i].score,
+            auto: false,
+        })
+    }
+
+    let prefixes: Vec<str> = engine.predict_folded(word, key)
+    for i in 0u64..prefixes.len() {
+        if i >= SUGGEST_EX_MAX_P { break }
+        let p_text: str = prefixes[i].clone()
+        let p_key: str = engine.rules.fold(p_text)
+        let freq: u64 = lex_max_freq(engine, p_key)
+        out.push(SuggestExItem {
+            kind: SUGGEST_EX_P,
+            text: p_text,
+            score: freq.to_i64(),
+            auto: false,
+        })
     }
     out
 }

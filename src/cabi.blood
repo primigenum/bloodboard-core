@@ -202,6 +202,66 @@ pub fn c_suggest(
     wire_write_out(mut out, encoded)
 }
 
+/// Extended suggestions wire, bounded to complete lines: each line is
+/// `kind\ttext\tscore\tauto\n` (`C` correction, `S` split, `P` prefix; `auto` 0/1).
+priv fn encode_suggest_ex(items: Vec<SuggestExItem>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(256u64)
+    let cap: u64 = 8192u64
+    for i in 0u64..items.len() {
+        let line: Vec<u8> = Vec.with_capacity(64u64)
+        line.push_byte(items[i].kind)
+        line.push_byte(9u8)
+        line.push_str(items[i].text.clone())
+        line.push_byte(9u8)
+        line.push_i64(items[i].score)
+        line.push_byte(9u8)
+        line.push_byte(if items[i].auto { 49u8 } else { 48u8 })
+        line.push_byte(10u8)
+        if out.len() + line.len() > cap { break }
+        out.push_bytes(line.view_of())
+    }
+    out
+}
+
+/// Extended suggestions: wants word, optional previous context (empty slice or `(NULL, 0)`
+/// means no context), `max_edits` and `want_autocorrect`. Returns `0` when there are no
+/// items, the byte count on success, `-1` for invalid handle/arguments or invalid UTF-8,
+/// and `-2` when the complete wire does not fit `out` (buffer untouched).
+@export("teclado_blood_suggest_ex")
+pub fn c_suggest_ex(
+    handle: u64,
+    word: [u8],
+    prev: [u8],
+    max_edits: u32,
+    want_autocorrect: i32,
+    mut out: [u8]
+) -> i64 {
+    let word_str: str = match wire_strict_utf8(word) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let prev_str: str = match wire_strict_utf8(prev) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let encoded: Vec<u8> = match std.hot.try_with_box<Engine, Vec<u8>>(
+        handle,
+        |engine: Engine| -> Vec<u8> {
+            let items: Vec<SuggestExItem> = engine.suggest_ex(
+                word_str,
+                prev_str,
+                max_edits.to_u64(),
+                want_autocorrect != 0i32,
+            )
+            encode_suggest_ex(items)
+        },
+    ) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    wire_write_out(mut out, encoded)
+}
+
 /// Releases the engine box; safe on `0` and on already-closed or invalid handles.
 @export("teclado_blood_close")
 pub fn c_close(handle: u64) {

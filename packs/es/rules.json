@@ -13,10 +13,12 @@
     {"from": "Y", "to": "y"}, {"from": "Z", "to": "z"},
     {"from": "á", "to": "a"}, {"from": "é", "to": "e"}, {"from": "í", "to": "i"},
     {"from": "ó", "to": "o"}, {"from": "ú", "to": "u"}, {"from": "ü", "to": "u"},
-    {"from": "ñ", "to": "n"},
     {"from": "Á", "to": "a"}, {"from": "É", "to": "e"}, {"from": "Í", "to": "i"},
     {"from": "Ó", "to": "o"}, {"from": "Ú", "to": "u"}, {"from": "Ü", "to": "u"},
-    {"from": "Ñ", "to": "n"}
+    {"from": "Ñ", "to": "ñ"}
+  ],
+  "prefix_fold": [
+    {"from": "ñ", "to": "n"}
   ],
   "upper": [
     {"from": "a", "to": "A"}, {"from": "b", "to": "B"}, {"from": "c", "to": "C"},

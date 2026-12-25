@@ -308,6 +308,10 @@ function fold(text: string): string {
     return out;
 }
 
+if (packId === "es" && (fold("ñ") !== "ñ" || fold("Ñ") !== "ñ")) {
+    fail("es rules must keep ñ distinct from n in fold");
+}
+
 function isWordChar(ch: string): boolean {
     return lowerWordChars.has(ch.toLowerCase());
 }

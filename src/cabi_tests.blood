@@ -35,6 +35,100 @@ priv fn cb_slice_eq(a: [u8], b: [u8]) -> bool {
     true
 }
 
+priv fn cb_digits(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    let b: [u8] = s
+    for i in 0u64..b.len {
+        if b[i] < 48u8 || b[i] > 57u8 { return false }
+    }
+    true
+}
+
+priv fn cb_ex_valid(text: str, allow_corrections: bool) -> bool {
+    if text.len() == 0u64 { return true }
+    if !text.ends_with("\n") { return false }
+    let lines: Vec<str> = text.split("\n")
+    let c_count: u64 = 0u64
+    let s_count: u64 = 0u64
+    let p_count: u64 = 0u64
+    let last_rank: u64 = 0u64
+    let auto_seen: bool = false
+    let seen: u64 = 0u64
+    for line in lines {
+        if line.len() == 0u64 { continue }
+        let fields: Vec<str> = line.split("\t")
+        if fields.len() != 4u64 { return false }
+        let kind: str = fields[0].clone()
+        let rank: u64 = if kind == "C" {
+            0u64
+        } else if kind == "S" {
+            1u64
+        } else if kind == "P" {
+            2u64
+        } else {
+            return false
+        }
+        if rank < last_rank { return false }
+        last_rank = rank
+        if fields[1].len() == 0u64 { return false }
+        if !cb_digits(fields[2]) { return false }
+        let auto_text: str = fields[3].clone()
+        if auto_text != "0" && auto_text != "1" { return false }
+        if kind == "C" {
+            c_count += 1u64
+            if c_count > 3u64 { return false }
+        } else if kind == "S" {
+            s_count += 1u64
+            if s_count > 3u64 { return false }
+        } else {
+            p_count += 1u64
+            if p_count > 10u64 { return false }
+        }
+        if auto_text == "1" {
+            if !allow_corrections { return false }
+            if kind != "C" || seen != 0u64 || auto_seen { return false }
+            auto_seen = true
+        }
+        seen += 1u64
+    }
+    if !allow_corrections && c_count > 0u64 { return false }
+    true
+}
+
+priv fn cb_ex_count_kind(text: str, kind: str) -> u64 {
+    let count: u64 = 0u64
+    let lines: Vec<str> = text.split("\n")
+    for line in lines {
+        if line.len() == 0u64 { continue }
+        let fields: Vec<str> = line.split("\t")
+        if fields.len() == 4u64 && fields[0] == kind { count += 1u64 }
+    }
+    count
+}
+
+priv fn cb_ex_has_kind_text(text: str, kind: str, wanted: str) -> bool {
+    let lines: Vec<str> = text.split("\n")
+    for line in lines {
+        if line.len() == 0u64 { continue }
+        let fields: Vec<str> = line.split("\t")
+        if fields.len() == 4u64 && fields[0] == kind && fields[1] == wanted { return true }
+    }
+    false
+}
+
+/// Returns the `auto` flag (0/1) for the matching `kind`/`text` line, or `-1` if absent.
+priv fn cb_ex_auto_of(text: str, kind: str, wanted: str) -> i64 {
+    let lines: Vec<str> = text.split("\n")
+    for line in lines {
+        if line.len() == 0u64 { continue }
+        let fields: Vec<str> = line.split("\t")
+        if fields.len() == 4u64 && fields[0] == kind && fields[1] == wanted {
+            return if fields[3] == "1" { 1i64 } else { 0i64 }
+        }
+    }
+    -1i64
+}
+
 priv fn cb_wire_matches(
     pred: [u8],
     plen: i64,
@@ -256,6 +350,113 @@ test "cabi init writes a raw handle and predict next_words autocorrect close use
     }
 }
 
+test "cabi suggest_ex emits ordered wire lines with caps and context disambiguation" {
+    provide { std.sys.SystemFs } {
+        let abs: str = std.sys.Fs.resolve("packs/es")?
+        let dir_bytes: [u8] = abs
+        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+        provide { CabiHeap } {
+            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
+            assert rc == 0
+        }
+        let Option.Some(slot_ptr) = slot else { assert false; return }
+        assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
+        let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert h != 0u64
+        let buf: [u8; 4096] = [0u8; 4096]
+        let n: i64 = c_suggest_ex(h, b"vion", b"", 1u32, 1i32, mut buf)
+        assert n > 0i64
+        let text: str = match cb_decode(buf[0u64..n.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(text, true)
+        assert cb_ex_has_kind_text(text, "C", "avión")
+        assert cb_ex_auto_of(text, "C", "avión") == 0i64
+        assert cb_ex_count_kind(text, "P") <= 10u64
+
+        let n_ac: i64 = c_suggest_ex(h, b"cancion", b"", 1u32, 1i32, mut buf)
+        assert n_ac > 0i64
+        let ac_text: str = match cb_decode(buf[0u64..n_ac.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(ac_text, true)
+        assert cb_ex_auto_of(ac_text, "C", "canción") == 1i64
+        assert cb_ex_auto_of(ac_text, "C", "sanción") == 0i64
+
+        let n_un: i64 = c_suggest_ex(h, b"vion", b"un", 1u32, 1i32, mut buf)
+        assert n_un > 0i64
+        let un_text: str = match cb_decode(buf[0u64..n_un.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(un_text, true)
+        assert cb_ex_auto_of(un_text, "C", "avión") == 1i64
+        let n_el: i64 = c_suggest_ex(h, b"vion", b"el", 1u32, 1i32, mut buf)
+        assert n_el > 0i64
+        let el_text: str = match cb_decode(buf[0u64..n_el.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(el_text, true)
+        assert cb_ex_auto_of(el_text, "C", "avión") == 0i64
+
+        let n_hm: i64 = c_suggest_ex(h, b"holamundo", b"", 1u32, 0i32, mut buf)
+        assert n_hm > 0i64
+        let hm_text: str = match cb_decode(buf[0u64..n_hm.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(hm_text, false)
+        assert cb_ex_has_kind_text(hm_text, "S", "hola mundo")
+        assert cb_ex_auto_of(hm_text, "S", "hola mundo") == 0i64
+        assert cb_ex_count_kind(hm_text, "S") <= 3u64
+
+        let n_vc: i64 = c_suggest_ex(h, b"vamosalacasa", b"", 1u32, 1i32, mut buf)
+        assert n_vc > 0i64
+        let vc_text: str = match cb_decode(buf[0u64..n_vc.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(vc_text, true)
+        assert cb_ex_has_kind_text(vc_text, "S", "vamos a la casa")
+
+        let n_pe: i64 = c_suggest_ex(h, b"porejemplo", b"", 1u32, 1i32, mut buf)
+        assert n_pe > 0i64
+        let pe_text: str = match cb_decode(buf[0u64..n_pe.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(pe_text, true)
+        assert cb_ex_has_kind_text(pe_text, "S", "por ejemplo")
+
+        let n_empty: i64 = c_suggest_ex(h, b"", b"", 1u32, 1i32, mut buf)
+        assert n_empty > 0i64
+        let empty_text: str = match cb_decode(buf[0u64..n_empty.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(empty_text, true)
+        assert cb_ex_count_kind(empty_text, "P") == 10u64
+        assert cb_ex_count_kind(empty_text, "C") == 0u64
+        assert cb_ex_count_kind(empty_text, "S") == 0u64
+
+        let valid_word: i64 = c_suggest_ex(h, b"hola", b"", 1u32, 1i32, mut buf)
+        assert valid_word >= 0i64
+        let vw_text: str = match cb_decode(buf[0u64..valid_word.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(vw_text, true)
+        assert cb_ex_count_kind(vw_text, "C") == 0u64
+        assert cb_ex_count_kind(vw_text, "S") == 0u64
+
+        c_close(h)
+        provide { CabiHeap } { CabiHeap.release(slot_ptr) }
+    }
+}
+
 test "cabi reports -1 for bad arguments and -2 for small buffers" {
     provide { std.sys.SystemFs } {
         let abs: str = std.sys.Fs.resolve("packs/es")?
@@ -298,8 +499,14 @@ test "cabi reports -1 for bad arguments and -2 for small buffers" {
         assert c_suggest(h, bad.view_of(), 0u32, 0i32, mut out) == -1i64
         assert c_suggest(h, b"hol", 1u32, 1i32, mut small) == -2i64
         assert small[0] == 0u8 && small[1] == 0u8
+        assert c_suggest_ex(0u64, b"vion", b"", 1u32, 1i32, mut out) == -1i64
+        assert c_suggest_ex(h, bad.view_of(), b"", 1u32, 1i32, mut out) == -1i64
+        assert c_suggest_ex(h, b"vion", bad.view_of(), 1u32, 1i32, mut out) == -1i64
+        assert c_suggest_ex(h, b"vion", b"", 1u32, 1i32, mut small) == -2i64
+        assert small[0] == 0u8 && small[1] == 0u8
         c_close(h)
         assert c_suggest(h, b"hol", 1u32, 1i32, mut out) == -1i64
+        assert c_suggest_ex(h, b"vion", b"", 1u32, 1i32, mut out) == -1i64
         provide { CabiHeap } { CabiHeap.release(slot_ptr) }
     }
 }

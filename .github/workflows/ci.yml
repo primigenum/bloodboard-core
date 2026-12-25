@@ -27,7 +27,7 @@ jobs:
           mkdir -p build/packs
           ok=1
           for url in \
-            "https://github.com/primigenum/bloodboard/releases/download/v0.2.1/es-0.2.1.zip" \
+            "https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip" \
             "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip" \
             "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip"; do
             name="${url##*/}"
