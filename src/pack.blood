@@ -208,6 +208,13 @@ priv fn parse_ngrams(text: str, rules: RuleSet) -> Vec<Ngram> fails { EngineErro
             })
         }
     }
+    // Sorted by (prev, cur) so next-word lookups can binary-search a contiguous range.
+    out.sort_by(|a: Ngram, b: Ngram| -> Ordering {
+        match std.text.cmp(a.prev, b.prev) {
+            Ordering.Equal => std.text.cmp(a.cur, b.cur),
+            other => other,
+        }
+    })
     out
 }
 

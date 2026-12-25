@@ -166,18 +166,37 @@ priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str
 
 priv fn collect_next(engine: Engine, prev_key: str, cur_key: str) -> Vec<NextCand> {
     let out: Vec<NextCand> = Vec.new()
-    for i in 0u64..engine.ngrams.len() {
-        if engine.ngrams[i].prev == prev_key && engine.ngrams[i].cur == cur_key {
-            let text: str = engine.ngrams[i].next.clone()
-            let weight: u64 = engine.ngrams[i].weight
-            let found: bool = for j in 0u64..out.len() {
-                if out[j].text == text {
-                    if weight > out[j].weight { out[j].weight = weight }
-                    break true
-                }
-            } else { false }
-            if !found { out.push(NextCand { text, weight }) }
+    // N-grams are sorted by (prev, cur): binary-search the first matching entry.
+    let lo: u64 = 0u64
+    let hi: u64 = engine.ngrams.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        let c: Ordering = std.text.cmp(engine.ngrams[mid].prev, prev_key)
+        let o: Ordering = if c is Ordering.Equal {
+            std.text.cmp(engine.ngrams[mid].cur, cur_key)
+        } else {
+            c
         }
+        if o is Ordering.Less {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    let i: u64 = lo
+    while i < engine.ngrams.len()
+        && engine.ngrams[i].prev == prev_key
+        && engine.ngrams[i].cur == cur_key {
+        let text: str = engine.ngrams[i].next.clone()
+        let weight: u64 = engine.ngrams[i].weight
+        let found: bool = for j in 0u64..out.len() {
+            if out[j].text == text {
+                if weight > out[j].weight { out[j].weight = weight }
+                break true
+            }
+        } else { false }
+        if !found { out.push(NextCand { text, weight }) }
+        i += 1u64
     }
     out
 }
