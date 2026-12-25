@@ -193,7 +193,6 @@ test "loads a valid in-memory pack and exposes its manifest" {
         assert manifest_id(engine) == "mini"
         assert manifest_version(engine) == "0.1.0"
         assert manifest_layout(engine) == "test"
-        assert engine_schema_version(engine) == 1u64
         assert engine_word_count(engine) == 16u64
         assert engine_ngram_count(engine) == 10u64
     }

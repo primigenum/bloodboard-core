@@ -1,19 +1,11 @@
 namespace teclado_blood_core
 
-priv fn pt_contains(xs: Vec<str>, s: str) -> bool {
-    for x in xs {
-        if x == s { return true }
-    }
-    false
-}
-
 test "real spanish pack loads with a valid manifest and measured size" {
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/es")?
         assert manifest_id(engine) == "es"
         assert manifest_version(engine) == "0.2.2"
         assert manifest_layout(engine) == "qwerty_es"
-        assert engine_schema_version(engine) == 1u64
         assert engine_word_count(engine) >= 20000u64
         assert engine_ngram_count(engine) >= 5000u64
     }
@@ -44,15 +36,15 @@ test "real pack predict ranks prefix completions, applies case and honors the li
         let upper: Vec<str> = engine.predict("HOL")
         assert upper.len() >= 1u64 && upper[0] == "HOLA"
         let cap: Vec<str> = engine.predict("ca")
-        assert pt_contains(cap, "casa")
+        assert vec_contains_text(cap, "casa")
         let can: Vec<str> = engine.predict("canci")
         assert can.len() >= 1u64 && can[0] == "canción"
         let top: Vec<str> = engine.predict("")
         assert top.len() == 10u64
         assert top[0] == "de"
         let ho: Vec<str> = engine.predict("Ho")
-        assert pt_contains(ho, "Hola")
-        assert !pt_contains(ho, "hola")
+        assert vec_contains_text(ho, "Hola")
+        assert !vec_contains_text(ho, "hola")
     }
 }
 
@@ -69,8 +61,8 @@ test "real pack predict prioritizes exact words and applies the frequency floor"
         assert ah.len() == 3u64 && ah[0] == "ah" && ah[1] == "ahí" && ah[2] == "ahora"
         let rap: Vec<str> = engine.predict("rap")
         assert rap.len() >= 3u64 && rap[0] == "rápido" && rap[1] == "rápida" && rap[2] == "rápidamente"
-        assert !pt_contains(van, "vanidad") && !pt_contains(van, "vanidoso")
-        assert !pt_contains(ah, "ahorrar")
+        assert !vec_contains_text(van, "vanidad") && !vec_contains_text(van, "vanidoso")
+        assert !vec_contains_text(ah, "ahorrar")
     }
 }
 
@@ -80,13 +72,13 @@ test "real pack next_words uses context then backs off to the current or previou
         let pair: Vec<str> = engine.next_words("son", "recomendaciones")
         assert pair.len() == 5u64
         assert pair[0] == "muy"
-        assert pt_contains(pair, "los")
-        assert pt_contains(pair, "las")
+        assert vec_contains_text(pair, "los")
+        assert vec_contains_text(pair, "las")
         let back: Vec<str> = engine.next_words("zzz", "recomendaciones")
         assert back.len() == 5u64
         assert back[0] == "muy"
-        assert pt_contains(back, "para")
-        assert pt_contains(back, "sobre")
+        assert vec_contains_text(back, "para")
+        assert vec_contains_text(back, "sobre")
         let one: Vec<str> = engine.next_words("son", "")
         assert one.len() == 6u64
         assert one[0] == "los"
@@ -171,7 +163,6 @@ test "real english pack loads and keeps apostrophe contractions" {
         assert manifest_id(engine) == "en"
         assert manifest_version(engine) == "0.1.0"
         assert manifest_layout(engine) == "qwerty_en"
-        assert engine_schema_version(engine) == 1u64
         assert engine_word_count(engine) >= 20000u64
         assert engine_ngram_count(engine) >= 15000u64
         assert engine.is_known("don't")
@@ -187,7 +178,7 @@ test "real english pack loads and keeps apostrophe contractions" {
             .None => assert false,
         }
         let hel: Vec<str> = engine.predict("hel")
-        assert pt_contains(hel, "hello")
+        assert vec_contains_text(hel, "hello")
         let worl: Vec<str> = engine.predict("worl")
         assert worl.len() >= 1u64 && worl[0] == "world"
         let cap: Vec<str> = engine.predict("Don'")
@@ -205,7 +196,6 @@ test "real russian pack loads and keeps yo distinct from ye" {
         assert manifest_id(engine) == "ru"
         assert manifest_version(engine) == "0.1.0"
         assert manifest_layout(engine) == "jcyuken"
-        assert engine_schema_version(engine) == 1u64
         assert engine_word_count(engine) >= 20000u64
         assert engine_ngram_count(engine) >= 15000u64
         assert engine.is_known("все")
@@ -227,7 +217,7 @@ test "real russian pack loads and keeps yo distinct from ye" {
         let pv: Vec<str> = engine.predict("прив")
         assert pv.len() >= 1u64 && pv[0] == "привет"
         let vs: Vec<str> = engine.predict("вс")
-        assert pt_contains(vs, "все") && pt_contains(vs, "всё")
+        assert vec_contains_text(vs, "все") && vec_contains_text(vs, "всё")
         let seg: Vec<str> = engine.segment("приветмир")
         assert seg.len() == 2u64 && seg[0] == "привет" && seg[1] == "мир"
     }

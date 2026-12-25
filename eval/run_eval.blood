@@ -24,13 +24,6 @@ priv fn first_is(xs: Vec<str>, want: str) -> bool {
     xs.len() >= 1u64 && xs[0] == want
 }
 
-priv fn has(xs: Vec<str>, want: str) -> bool {
-    for x in xs {
-        if x == want { return true }
-    }
-    false
-}
-
 priv fn pred(engine: teclado_blood_core.Engine, prefix: str) -> Vec<str> {
     teclado_blood_core.Engine.predict(engine, prefix)
 }
@@ -73,13 +66,6 @@ priv fn sx_texts(items: Vec<teclado_blood_core.SuggestExItem>, kind: u8) -> Vec<
         if it.kind == kind { out.push(it.text.clone()) }
     }
     out
-}
-
-priv fn sx_has(items: Vec<teclado_blood_core.SuggestExItem>, kind: u8, text: str) -> bool {
-    for it in items {
-        if it.kind == kind && it.text == text { return true }
-    }
-    false
 }
 
 priv fn sx_auto(items: Vec<teclado_blood_core.SuggestExItem>, kind: u8, text: str) -> bool {
@@ -147,7 +133,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     let en_sx: Score = Score { passed: 0u64, total: 0u64 }
     let ru_sx: Score = Score { passed: 0u64, total: 0u64 }
 
-    // ES 0.2.1 baseline (kept unchanged from K5d).
+    // ES prefix expectations.
     mark(mut prefix, first_is(pred(engine, "hol"), "hola"), "predict hol top1 hola", mut bad)
     mark(mut prefix, first_is(pred(engine, "Hol"), "Hola"), "predict Hol preserves capitalization", mut bad)
     mark(mut prefix, first_is(pred(engine, "HOL"), "HOLA"), "predict HOL preserves uppercase", mut bad)
@@ -155,16 +141,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     mark(mut prefix, first_is(pred(engine, "Gobier"), "Gobierno"), "predict Gobier top1 Gobierno", mut bad)
     mark(mut prefix, first_is(pred(engine, "manan"), "mañana"), "predict manan reaches mañana through fold", mut bad)
     let p_can: Vec<str> = pred(engine, "canci")
-    mark(mut prefix, first_is(p_can, "canción") && has(p_can, "canciones"), "predict canci ranks canción before canciones", mut bad)
+    mark(mut prefix, first_is(p_can, "canción") && teclado_blood_core.vec_contains_text(p_can, "canciones"), "predict canci ranks canción before canciones", mut bad)
     let p_all: Vec<str> = pred(engine, "")
     mark(mut prefix, p_all.len() == 10u64 && first_is(p_all, "de"), "predict empty returns ten by frequency", mut bad)
     mark(mut prefix, pred(engine, "zzzq").len() == 0u64, "predict unknown prefix returns empty", mut bad)
-    mark(mut prefix, has(pred(engine, "ca"), "casa"), "predict ca contains casa", mut bad)
+    mark(mut prefix, teclado_blood_core.vec_contains_text(pred(engine, "ca"), "casa"), "predict ca contains casa", mut bad)
     let p_salg: Vec<str> = pred(engine, "salg")
     mark(mut prefix, first_is(p_salg, "salgo"), "predict salg top1 salgo", mut bad)
-    mark(mut prefix, has(p_salg, "salga") && has(p_salg, "salgas"), "predict salg contains salga and salgas", mut bad)
+    mark(mut prefix, teclado_blood_core.vec_contains_text(p_salg, "salga") && teclado_blood_core.vec_contains_text(p_salg, "salgas"), "predict salg contains salga and salgas", mut bad)
     let p_trans: Vec<str> = pred(engine, "transcripc")
-    mark(mut prefix, first_is(p_trans, "transcripciones") && has(p_trans, "transcripción"),
+    mark(mut prefix, first_is(p_trans, "transcripciones") && teclado_blood_core.vec_contains_text(p_trans, "transcripción"),
         "predict transcripc ranks transcripciones before transcripción", mut bad)
     let p_a: Vec<str> = pred(engine, "a")
     mark(mut prefix, p_a.len() >= 3u64 && p_a[0] == "a" && p_a[1] == "al" && p_a[2] == "año",
@@ -175,24 +161,24 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     let p_van: Vec<str> = pred(engine, "van")
     mark(mut prefix, p_van.len() == 2u64 && p_van[0] == "van" && p_van[1] == "vano",
         "predict van prioritizes exact van and vano", mut bad)
-    mark(mut prefix, !has(p_van, "vanidad") && !has(p_van, "vanidoso"),
+    mark(mut prefix, !teclado_blood_core.vec_contains_text(p_van, "vanidad") && !teclado_blood_core.vec_contains_text(p_van, "vanidoso"),
         "predict van drops low-frequency vanidad and vanidoso", mut bad)
     let p_ah: Vec<str> = pred(engine, "ah")
     mark(mut prefix, p_ah.len() >= 3u64 && p_ah[0] == "ah" && p_ah[1] == "ahí" && p_ah[2] == "ahora",
         "predict ah prioritizes exact ah, ahí and ahora", mut bad)
-    mark(mut prefix, !has(p_ah, "ahorrar"), "predict ah drops ahorrar below the frequency floor", mut bad)
+    mark(mut prefix, !teclado_blood_core.vec_contains_text(p_ah, "ahorrar"), "predict ah drops ahorrar below the frequency floor", mut bad)
     let p_rap: Vec<str> = pred(engine, "rap")
     mark(mut prefix, p_rap.len() >= 3u64 && p_rap[0] == "rápido" && p_rap[1] == "rápida" && p_rap[2] == "rápidamente",
         "predict rap keeps frequency ranking rápido, rápida and rápidamente", mut bad)
 
     let p_pair: Vec<str> = nextw(engine, "son", "recomendaciones")
     mark(mut nextw_score, first_is(p_pair, "muy"), "next_words(son, recomendaciones) top1 muy", mut bad)
-    mark(mut nextw_score, has(p_pair, "los"), "next_words(son, recomendaciones) contains los", mut bad)
-    mark(mut nextw_score, has(p_pair, "las"), "next_words(son, recomendaciones) contains las", mut bad)
-    mark(mut nextw_score, has(p_pair, "útiles"), "next_words(son, recomendaciones) uses trigram context", mut bad)
+    mark(mut nextw_score, teclado_blood_core.vec_contains_text(p_pair, "los"), "next_words(son, recomendaciones) contains los", mut bad)
+    mark(mut nextw_score, teclado_blood_core.vec_contains_text(p_pair, "las"), "next_words(son, recomendaciones) contains las", mut bad)
+    mark(mut nextw_score, teclado_blood_core.vec_contains_text(p_pair, "útiles"), "next_words(son, recomendaciones) uses trigram context", mut bad)
     let p_back: Vec<str> = nextw(engine, "zzz", "recomendaciones")
-    mark(mut nextw_score, first_is(p_back, "muy") && has(p_back, "sobre"), "next_words backoff to current word", mut bad)
-    mark(mut nextw_score, !has(p_back, "útiles"), "next_words backoff drops trigram-only candidate", mut bad)
+    mark(mut nextw_score, first_is(p_back, "muy") && teclado_blood_core.vec_contains_text(p_back, "sobre"), "next_words backoff to current word", mut bad)
+    mark(mut nextw_score, !teclado_blood_core.vec_contains_text(p_back, "útiles"), "next_words backoff drops trigram-only candidate", mut bad)
     mark(mut nextw_score, first_is(nextw(engine, "son", ""), "los"), "next_words with empty current uses previous word", mut bad)
     mark(mut nextw_score, nextw(engine, "zzz", "qqq").len() == 0u64, "next_words unknown context returns empty", mut bad)
     mark(mut nextw_score, first_is(nextw(engine, "el", "perro"), "es"), "next_words(el, perro) top1 es", mut bad)
@@ -201,10 +187,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     mark(mut nextw_score, first_is(nextw(engine, "la", "gente"), "que"), "next_words(la, gente) top1 que from corpus", mut bad)
     let p_van_next: Vec<str> = nextw(engine, "", "van")
     mark(mut nextw_score, first_is(p_van_next, "a"), "next_words('', van) top1 a from corpus", mut bad)
-    mark(mut nextw_score, has(p_van_next, "al"), "next_words('', van) contains al from corpus", mut bad)
+    mark(mut nextw_score, teclado_blood_core.vec_contains_text(p_van_next, "al"), "next_words('', van) contains al from corpus", mut bad)
     mark(mut nextw_score, first_is(nextw(engine, "", "va"), "a"), "next_words('', va) top1 a from corpus", mut bad)
     let p_se_va: Vec<str> = nextw(engine, "se", "va")
-    mark(mut nextw_score, first_is(p_se_va, "a") && has(p_se_va, "de"),
+    mark(mut nextw_score, first_is(p_se_va, "a") && teclado_blood_core.vec_contains_text(p_se_va, "de"),
         "next_words(se, va) top1 a and contains de from corpus", mut bad)
 
     mark(mut autoc, accepted(engine, "hola", 1u64), "autocorrect valid hola", mut bad)
@@ -250,7 +236,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     // EN 0.1.0: qwerty_en rules, apostrophe word char, curated + Tatoeba data.
     mark(mut en_prefix, first_is(pred(en_engine, "hello"), "hello"), "en predict hello top1 hello", mut bad)
     let en_hel: Vec<str> = pred(en_engine, "hel")
-    mark(mut en_prefix, first_is(en_hel, "help") && has(en_hel, "hello"), "en predict hel ranks help and contains hello", mut bad)
+    mark(mut en_prefix, first_is(en_hel, "help") && teclado_blood_core.vec_contains_text(en_hel, "hello"), "en predict hel ranks help and contains hello", mut bad)
     mark(mut en_prefix, first_is(pred(en_engine, "worl"), "world"), "en predict worl top1 world", mut bad)
     mark(mut en_prefix, first_is(pred(en_engine, "don'"), "don't"), "en predict don' top1 don't", mut bad)
     mark(mut en_prefix, first_is(pred(en_engine, "Don'"), "Don't"), "en predict Don' preserves capitalization", mut bad)
@@ -267,20 +253,20 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
 
     let en_hello: Vec<str> = nextw(en_engine, "", "hello")
     mark(mut en_next, first_is(en_hello, "world"), "en next_words('', hello) top1 world", mut bad)
-    mark(mut en_next, has(en_hello, "there") && has(en_hello, "how"), "en next_words('', hello) contains there and how", mut bad)
+    mark(mut en_next, teclado_blood_core.vec_contains_text(en_hello, "there") && teclado_blood_core.vec_contains_text(en_hello, "how"), "en next_words('', hello) contains there and how", mut bad)
     let en_back: Vec<str> = nextw(en_engine, "zzz", "hello")
-    mark(mut en_next, first_is(en_back, "world") && has(en_back, "how"), "en next_words backoff to current word", mut bad)
+    mark(mut en_next, first_is(en_back, "world") && teclado_blood_core.vec_contains_text(en_back, "how"), "en next_words backoff to current word", mut bad)
     mark(mut en_next, first_is(nextw(en_engine, "how", "are"), "you"), "en next_words(how, are) top1 you", mut bad)
     let en_thank: Vec<str> = nextw(en_engine, "thank", "you")
-    mark(mut en_next, first_is(en_thank, "very") && has(en_thank, "for"), "en next_words(thank, you) top1 very with for", mut bad)
+    mark(mut en_next, first_is(en_thank, "very") && teclado_blood_core.vec_contains_text(en_thank, "for"), "en next_words(thank, you) top1 very with for", mut bad)
     mark(mut en_next, first_is(nextw(en_engine, "good", "morning"), "everyone"), "en next_words(good, morning) top1 everyone", mut bad)
     mark(mut en_next, first_is(nextw(en_engine, "hello", ""), "world"), "en next_words(hello, '') top1 world", mut bad)
     let en_dont: Vec<str> = nextw(en_engine, "", "don't")
-    mark(mut en_next, first_is(en_dont, "worry") && has(en_dont, "forget"), "en next_words('', don't) top1 worry with forget", mut bad)
+    mark(mut en_next, first_is(en_dont, "worry") && teclado_blood_core.vec_contains_text(en_dont, "forget"), "en next_words('', don't) top1 worry with forget", mut bad)
     let en_iam: Vec<str> = nextw(en_engine, "i", "am")
-    mark(mut en_next, first_is(en_iam, "fine") && has(en_iam, "here"), "en next_words(i, am) top1 fine with here", mut bad)
+    mark(mut en_next, first_is(en_iam, "fine") && teclado_blood_core.vec_contains_text(en_iam, "here"), "en next_words(i, am) top1 fine with here", mut bad)
     let en_im: Vec<str> = nextw(en_engine, "", "i'm")
-    mark(mut en_next, first_is(en_im, "fine") && has(en_im, "sorry"), "en next_words('', i'm) top1 fine with sorry", mut bad)
+    mark(mut en_next, first_is(en_im, "fine") && teclado_blood_core.vec_contains_text(en_im, "sorry"), "en next_words('', i'm) top1 fine with sorry", mut bad)
     mark(mut en_next, nextw(en_engine, "zzz", "qqq").len() == 0u64, "en next_words unknown context returns empty", mut bad)
 
     mark(mut en_autoc, accepted(en_engine, "the", 1u64), "en autocorrect valid the", mut bad)
@@ -319,7 +305,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     mark(mut ru_prefix, first_is(pred(ru_engine, "ПРИВ"), "ПРИВЕТ"), "ru predict ПРИВ preserves uppercase", mut bad)
     mark(mut ru_prefix, first_is(pred(ru_engine, "пожа"), "пожалуйста"), "ru predict пожа top1 пожалуйста", mut bad)
     let ru_vs: Vec<str> = pred(ru_engine, "вс")
-    mark(mut ru_prefix, has(ru_vs, "все") && has(ru_vs, "всё"), "ru predict вс contains все and всё", mut bad)
+    mark(mut ru_prefix, teclado_blood_core.vec_contains_text(ru_vs, "все") && teclado_blood_core.vec_contains_text(ru_vs, "всё"), "ru predict вс contains все and всё", mut bad)
     mark(mut ru_prefix, first_is(pred(ru_engine, "Всё"), "Всё"), "ru predict Всё preserves capitalization", mut bad)
     mark(mut ru_prefix, first_is(pred(ru_engine, "ВСЁ"), "ВСЁ"), "ru predict ВСЁ preserves uppercase", mut bad)
     mark(mut ru_prefix, first_is(pred(ru_engine, "всё"), "всё"), "ru predict всё top1 всё", mut bad)
@@ -328,19 +314,19 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     mark(mut ru_prefix, pred(ru_engine, "ъъъ").len() == 0u64, "ru predict unknown prefix returns empty", mut bad)
 
     let ru_hi: Vec<str> = nextw(ru_engine, "", "привет")
-    mark(mut ru_next, first_is(ru_hi, "как") && has(ru_hi, "мир"), "ru next_words('', привет) top1 как with мир", mut bad)
+    mark(mut ru_next, first_is(ru_hi, "как") && teclado_blood_core.vec_contains_text(ru_hi, "мир"), "ru next_words('', привет) top1 как with мир", mut bad)
     mark(mut ru_next, first_is(nextw(ru_engine, "как", "дела"), "у"), "ru next_words(как, дела) top1 у", mut bad)
     let ru_back: Vec<str> = nextw(ru_engine, "zzz", "привет")
     mark(mut ru_next, first_is(ru_back, "как"), "ru next_words backoff to current word", mut bad)
     mark(mut ru_next, first_is(nextw(ru_engine, "привет", ""), "как"), "ru next_words(привет, '') top1 как", mut bad)
     let ru_sp: Vec<str> = nextw(ru_engine, "", "спасибо")
-    mark(mut ru_next, first_is(ru_sp, "большое") && has(ru_sp, "за"), "ru next_words('', спасибо) top1 большое with за", mut bad)
+    mark(mut ru_next, first_is(ru_sp, "большое") && teclado_blood_core.vec_contains_text(ru_sp, "за"), "ru next_words('', спасибо) top1 большое with за", mut bad)
     mark(mut ru_next, first_is(nextw(ru_engine, "большое", "спасибо"), "за"), "ru next_words(большое, спасибо) top1 за", mut bad)
     mark(mut ru_next, first_is(nextw(ru_engine, "что", "это"), "такое"), "ru next_words(что, это) top1 такое", mut bad)
     mark(mut ru_next, first_is(nextw(ru_engine, "я", "тебя"), "люблю"), "ru next_words(я, тебя) top1 люблю", mut bad)
     mark(mut ru_next, first_is(nextw(ru_engine, "у", "меня"), "есть"), "ru next_words(у, меня) top1 есть", mut bad)
     let ru_vse: Vec<str> = nextw(ru_engine, "", "всё")
-    mark(mut ru_next, first_is(ru_vse, "хорошо") && has(ru_vse, "будет"), "ru next_words('', всё) top1 хорошо with будет", mut bad)
+    mark(mut ru_next, first_is(ru_vse, "хорошо") && teclado_blood_core.vec_contains_text(ru_vse, "будет"), "ru next_words('', всё) top1 хорошо with будет", mut bad)
     mark(mut ru_next, first_is(nextw(ru_engine, "доброе", "утро"), "всем"), "ru next_words(доброе, утро) top1 всем", mut bad)
     mark(mut ru_next, nextw(ru_engine, "щщщ", "ъъъ").len() == 0u64, "ru next_words unknown context returns empty", mut bad)
 
@@ -397,7 +383,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     let sx_cancion: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "cancion", "", 1u64, true)
     mark(mut es_sx, first_is(sx_texts(sx_cancion, kc), "canción") && sx_auto(sx_cancion, kc, "canción"),
         "es suggest_ex cancion top1 C canción auto", mut bad)
-    mark(mut es_sx, sx_auto_count(sx_cancion) == 1u64 && has(sx_texts(sx_cancion, kp), "canción"),
+    mark(mut es_sx, sx_auto_count(sx_cancion) == 1u64 && teclado_blood_core.vec_contains_text(sx_texts(sx_cancion, kp), "canción"),
         "es suggest_ex cancion has one auto and P canción", mut bad)
     let sx_musica: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "musica", "", 1u64, true)
     mark(mut es_sx, first_is(sx_texts(sx_musica, kc), "música") && sx_auto(sx_musica, kc, "música"),
@@ -410,7 +396,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
         "es suggest_ex pinguino top1 C pingüino auto", mut bad)
     let sx_manana: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "manana", "", 1u64, true)
     mark(mut es_sx, first_is(sx_texts(sx_manana, kc), "mañana") && sx_auto(sx_manana, kc, "mañana")
-        && has(sx_texts(sx_manana, kp), "mañana"), "es suggest_ex manana C auto and P mañana", mut bad)
+        && teclado_blood_core.vec_contains_text(sx_texts(sx_manana, kp), "mañana"), "es suggest_ex manana C auto and P mañana", mut bad)
     let sx_accion: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "accion", "", 1u64, true)
     mark(mut es_sx, first_is(sx_texts(sx_accion, kc), "acción") && sx_auto(sx_accion, kc, "acción"),
         "es suggest_ex accion top1 C acción auto", mut bad)
@@ -487,7 +473,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
         "en suggest_ex helllo top1 C hello auto", mut bad)
     let sx_en_hel: Vec<teclado_blood_core.SuggestExItem> = sx(en_engine, "hel", "", 1u64, true)
     let sx_en_hel_p: Vec<str> = sx_texts(sx_en_hel, kp)
-    mark(mut en_sx, first_is(sx_en_hel_p, "help") && has(sx_en_hel_p, "hello"),
+    mark(mut en_sx, first_is(sx_en_hel_p, "help") && teclado_blood_core.vec_contains_text(sx_en_hel_p, "hello"),
         "en suggest_ex hel ranks help and contains hello", mut bad)
     let sx_en_valid: Vec<teclado_blood_core.SuggestExItem> = sx(en_engine, "hello", "", 1u64, true)
     mark(mut en_sx, sx_texts(sx_en_valid, kc).len() == 0u64 && sx_texts(sx_en_valid, ks).len() == 0u64

@@ -1,12 +1,5 @@
 namespace teclado_blood_core
 
-priv fn rt_has(xs: Vec<str>, s: str) -> bool {
-    for x in xs {
-        if x == s { return true }
-    }
-    false
-}
-
 priv fn synthetic_rules_json() -> str {
     """
     {
@@ -77,7 +70,7 @@ test "token validation uses the pack alphabet" {
 test "plural rules propose deduplicated stems in order on folded forms" {
     let rules: RuleSet = RuleSet.from_json(synthetic_rules_json())?
     let luces: Vec<str> = rules.plural_stems("luces")
-    assert luces.len() >= 1u64 && luces[0] == "luz" && rt_has(luces, "luc")
+    assert luces.len() >= 1u64 && luces[0] == "luz" && vec_contains_text(luces, "luc")
     let casas: Vec<str> = rules.plural_stems("casas")
     assert casas.len() == 1u64 && casas[0] == "casa"
     let papeles: Vec<str> = rules.plural_stems("papeles")

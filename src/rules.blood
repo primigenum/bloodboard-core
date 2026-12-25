@@ -60,14 +60,6 @@ pub struct RuleSet {
     plural_rules: Vec<RulePair>,
 }
 
-priv fn scalar_count(s: str) -> u64 {
-    let n: u64 = 0u64
-    for _c in s.chars() {
-        n += 1u64
-    }
-    n
-}
-
 priv fn replacement_for(pairs: Vec<RulePair>, cp: u32) -> Option<str> {
     for pair in pairs {
         let from_cp: u32 = std.text.decode_char(pair.from, 0u64).c
@@ -101,13 +93,13 @@ pub fn RuleSet.from_json(text: str) -> RuleSet fails { EngineError } {
     if raw.max_edits_cap == 0u64 || raw.max_edits_cap > 8u64 { fail .InvalidRules }
     if raw.accent_edit_cost == 0u64 { fail .InvalidRules }
     for pair in raw.fold {
-        if scalar_count(pair.from) != 1u64 || pair.to.len() == 0u64 { fail .InvalidRules }
+        if pair.from.char_count() != 1u64 || pair.to.len() == 0u64 { fail .InvalidRules }
     }
     for pair in raw.prefix_fold {
-        if scalar_count(pair.from) != 1u64 || pair.to.len() == 0u64 { fail .InvalidRules }
+        if pair.from.char_count() != 1u64 || pair.to.len() == 0u64 { fail .InvalidRules }
     }
     for pair in raw.upper {
-        if scalar_count(pair.from) != 1u64 || scalar_count(pair.to) != 1u64 { fail .InvalidRules }
+        if pair.from.char_count() != 1u64 || pair.to.char_count() != 1u64 { fail .InvalidRules }
         if std.text.decode_char(pair.to, 0u64).c == 61u32 { fail .InvalidRules }
     }
     for pair in raw.plural_rules {

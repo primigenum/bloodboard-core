@@ -7,13 +7,6 @@ priv extern service CabiHeap {
     fn release(p: std.ffi.MutPtr<u64>) = "free";
 }
 
-priv fn cb_contains(xs: Vec<str>, s: str) -> bool {
-    for x in xs {
-        if x == s { return true }
-    }
-    false
-}
-
 priv fn cb_bytes_eq(raw: [u8], s: str) -> bool {
     let b: [u8] = s
     if raw.len != b.len { return false }
@@ -329,9 +322,9 @@ test "cabi init writes a raw handle and predict next_words autocorrect close use
         }
         assert decoded.len() > 0u64
         let parts: Vec<str> = decoded.split("\n")
-        assert cb_contains(parts, "muy")
-        assert cb_contains(parts, "los")
-        assert cb_contains(parts, "las")
+        assert vec_contains_text(parts, "muy")
+        assert vec_contains_text(parts, "los")
+        assert vec_contains_text(parts, "las")
         let ac: [u8; 64] = [0u8; 64]
         let an: i64 = c_autocorrect(h, b"perrro", 1u32, mut ac)
         assert an == 5i64
