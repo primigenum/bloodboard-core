@@ -83,7 +83,7 @@ const CONFIGS: Record<string, PackConfig> = {
         ngramHeader: ES_NGRAM_HEADER,
         minWordCount: 4,
         minNgramCount: 3,
-        maxNgramEntries: 30_000,
+        maxNgramEntries: 135_000,
         maxWordLen: 32,
         maxMinedWords: Number.POSITIVE_INFINITY,
         allowedSingle: new Set(["a", "e", "o", "u", "y"]),
@@ -571,12 +571,22 @@ for (const entry of minedLimited) {
 }
 const ngramText = config.ngramHeader + ngramLines.join("\n") + "\n";
 
+// Refuse to write anything when the payloads would exceed the pack format limits so
+// an oversized build never overwrites a previously valid pack.
+const lexBytes = Buffer.byteLength(lexText, "utf8");
+const ngramBytes = Buffer.byteLength(ngramText, "utf8");
+const totalBytes = lexBytes + ngramBytes;
+if (lexBytes > MAX_FILE_BYTES || ngramBytes > MAX_FILE_BYTES || totalBytes > MAX_TOTAL_BYTES) {
+    fail(
+        `byte budget exceeded before writing: lexicon=${lexBytes} bytes, ngrams=${ngramBytes} bytes, ` +
+            `total=${totalBytes} bytes (max file ${MAX_FILE_BYTES}, max total ${MAX_TOTAL_BYTES})`,
+    );
+}
+
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, "lexicon.txt"), lexText, "utf8");
 writeFileSync(join(outDir, "ngrams.txt"), ngramText, "utf8");
 
-const lexBytes = Buffer.byteLength(lexText, "utf8");
-const ngramBytes = Buffer.byteLength(ngramText, "utf8");
 console.log(`build_pack_data stats (${config.id})`);
 console.log(`corpus: ${inputPath}`);
 console.log(`sentences: ${sentences}`);

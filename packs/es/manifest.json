@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "es",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "layout": "qwerty_es",
   "license": "CC-BY-2.0-FR",
   "source": "Tatoeba spa_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
@@ -19,8 +19,8 @@
     },
     {
       "path": "ngrams.txt",
-      "size": 447171,
-      "sha256": "3dd6e5c44a122a22f4c43b44bae2cf6d185873201c3cd67c10f89cd214486ca9"
+      "size": 2096687,
+      "sha256": "3d71f2cd94e038607ab4eb4c51c1e0ee43aecf6a3314501e0673e8ecbfac28f1"
     }
   ]
 }

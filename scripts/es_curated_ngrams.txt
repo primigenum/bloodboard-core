@@ -74,3 +74,9 @@ los	perros	120
 las	casas	110
 los	libros	100
 las	palabras	100
+hola	qué	520
+hola	cómo	180
+hola	soy	140
+hola	mi	120
+hola	a	100
+hola que	tal	520

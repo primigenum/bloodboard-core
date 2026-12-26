@@ -3,8 +3,8 @@ namespace teclado_blood_core
 /// Test-only libc bridge so Blood unit tests can hand `teclado_blood_init` a real
 /// writable `uint64_t *` slot, exactly as a C caller does.
 priv extern service CabiHeap {
-    fn alloc(mut out: Option<std.ffi.MutPtr<u64>>, align: std.ffi.CSize, size: std.ffi.CSize) -> i32 = "posix_memalign";
-    fn release(p: std.ffi.MutPtr<u64>) = "free";
+    priv fn alloc(mut out: Option<std.ffi.MutPtr<u64>>, align: std.ffi.CSize, size: std.ffi.CSize) -> i32 = "posix_memalign";
+    priv fn release(p: std.ffi.MutPtr<u64>) = "free";
 }
 
 priv fn cb_bytes_eq(raw: [u8], s: str) -> bool {
@@ -503,6 +503,105 @@ test "cabi reports -1 for bad arguments and -2 for small buffers" {
         c_close(h)
         assert c_suggest(h, b"hol", 1u32, 1i32, mut out) == -1i64
         assert c_suggest_ex(h, b"vion", b"", 1u32, 1i32, mut out) == -1i64
+        provide { CabiHeap } { CabiHeap.release(slot_ptr) }
+    }
+}
+
+test "cabi is_known user dictionary learning and personalization work without traps" {
+    provide { std.sys.SystemFs } {
+        let abs: str = std.sys.Fs.resolve("packs/es")?
+        let dir_bytes: [u8] = abs
+        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+        provide { CabiHeap } {
+            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
+            assert rc == 0
+        }
+        let Option.Some(slot_ptr) = slot else { assert false; return }
+        assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
+        let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert h != 0u64
+        let buf: [u8; 512] = [0u8; 512]
+        let bad: Vec<u8> = Vec.with_capacity(1u64)
+        bad.push_byte(0xFFu8)
+
+        assert c_is_known(0u64, b"hola") == -1i64
+        assert c_is_known(h, b"hola") == 1i64
+        assert c_is_known(h, b"Xkopr") == 0i64
+        assert c_is_known(h, b"") == 0i64
+        assert c_is_known(h, b"Xkopr1") == 0i64
+        assert c_is_known(h, bad.view_of()) == -1i64
+
+        assert c_user_add(0u64, b"Xkopr") == -1i64
+        assert c_user_add(h, b"") == -1i64
+        assert c_user_add(h, b"Xkopr1") == -1i64
+        assert c_user_add(h, bad.view_of()) == -1i64
+        assert c_user_add(h, b"hola") == 0i64
+        assert c_user_add(h, b"Xkopr") == 0i64
+        assert c_is_known(h, b"Xkopr") == 1i64
+        assert c_is_known(h, b"xkopr") == 1i64
+        let plen: i64 = c_predict(h, b"Xk", mut buf)
+        assert plen > 0i64
+        let predicted: str = match cb_decode(buf[0u64..plen.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert vec_contains_text(predicted.split("\n"), "Xkopr")
+
+        assert c_next_words(h, b"", b"Xkopr", mut buf) == 0i64
+        assert c_learn(0u64, b"", b"Xkopr", b"mundo", 1u32) == -1i64
+        assert c_learn(h, b"", b"", b"mundo", 1u32) == -1i64
+        assert c_learn(h, b"", b"Xkopr", b"", 1u32) == -1i64
+        assert c_learn(h, b"", b"Xkopr", b"mundo1", 1u32) == -1i64
+        assert c_learn(h, b"", b"Xkopr", b"mundo", 0u32) == -1i64
+        assert c_learn(h, b"", b"Xkopr", b"mundo", 1_000_001u32) == -1i64
+        assert c_learn(h, bad.view_of(), b"Xkopr", b"mundo", 1u32) == -1i64
+        assert c_learn(h, b"", bad.view_of(), b"mundo", 1u32) == -1i64
+        assert c_learn(h, b"", b"Xkopr", bad.view_of(), 1u32) == -1i64
+        assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == 0i64
+        let nw: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw == 5i64
+        assert cb_bytes_eq(buf[0u64..5u64], "mundo")
+
+        // Clearing the user dictionary keeps learned rows; clearing learning keeps words.
+        assert c_user_clear(0u64) == -1i64
+        assert c_user_clear(h) == 0i64
+        assert c_is_known(h, b"Xkopr") == 0i64
+        let nw_after_user_clear: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw_after_user_clear == 5i64
+        assert cb_bytes_eq(buf[0u64..5u64], "mundo")
+        assert c_user_add(h, b"Xkopr") == 0i64
+        assert c_learn_clear(0u64) == -1i64
+        assert c_learn_clear(h) == 0i64
+        assert c_is_known(h, b"Xkopr") == 1i64
+        assert c_next_words(h, b"", b"Xkopr", mut buf) == 0i64
+
+        // Personalization toggle hides both layers, blocks mutations and recovers data.
+        assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == 0i64
+        assert c_set_personalization(0u64, 1u32) == -1i64
+        assert c_set_personalization(h, 0u32) == 0i64
+        assert c_is_known(h, b"Xkopr") == 0i64
+        assert c_next_words(h, b"", b"Xkopr", mut buf) == 0i64
+        assert c_user_add(h, b"Ykopr") == -1i64
+        assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == -1i64
+        assert c_set_personalization(h, 1u32) == 0i64
+        assert c_is_known(h, b"Xkopr") == 1i64
+        let nw_recovered: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw_recovered == 5i64
+        assert cb_bytes_eq(buf[0u64..5u64], "mundo")
+        assert c_set_personalization(h, 0u32) == 0i64
+        assert c_user_clear(h) == 0i64
+        assert c_learn_clear(h) == 0i64
+        assert c_set_personalization(h, 1u32) == 0i64
+        assert c_is_known(h, b"Xkopr") == 0i64
+        assert c_next_words(h, b"", b"Xkopr", mut buf) == 0i64
+
+        c_close(h)
+        assert c_is_known(h, b"hola") == -1i64
+        assert c_user_add(h, b"hola") == -1i64
+        assert c_user_clear(h) == -1i64
+        assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == -1i64
+        assert c_learn_clear(h) == -1i64
+        assert c_set_personalization(h, 1u32) == -1i64
         provide { CabiHeap } { CabiHeap.release(slot_ptr) }
     }
 }

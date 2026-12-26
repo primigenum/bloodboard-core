@@ -3,24 +3,24 @@ namespace teclado_blood_core
 /// One `from` -> `to` replacement entry in `rules.json`.
 @derive(std.Json)
 pub struct RulePair {
-    from: str,
-    to: str,
+    pub from: str,
+    pub to: str,
 }
 
 /// Language rules as stored in the pack's `rules.json`.
 @derive(std.Json)
 pub struct RulesJson {
-    schema_version: u64,
-    word_chars: str,
-    fold: Vec<RulePair>,
-    @std.Json(default: true) prefix_fold: Vec<RulePair>,
-    upper: Vec<RulePair>,
-    accept_capitalized: bool,
-    accept_uppercase: bool,
-    accent_edit_cost: u64,
-    max_suggestions: u64,
-    max_edits_cap: u64,
-    plural_rules: Vec<RulePair>,
+    pub schema_version: u64,
+    pub word_chars: str,
+    pub fold: Vec<RulePair>,
+    @std.Json(default: true) pub prefix_fold: Vec<RulePair>,
+    pub upper: Vec<RulePair>,
+    pub accept_capitalized: bool,
+    pub accept_uppercase: bool,
+    pub accent_edit_cost: u64,
+    pub max_suggestions: u64,
+    pub max_edits_cap: u64,
+    pub plural_rules: Vec<RulePair>,
 }
 
 /// Casing shape of a typed word, derived from the pack's `upper` table.
@@ -48,16 +48,16 @@ pub enum EngineError {
 
 /// Validated, immutable language rules used by the generic engine.
 pub struct RuleSet {
-    word_chars: str,
-    fold_rules: Vec<RulePair>,
-    prefix_fold_rules: Vec<RulePair>,
-    upper_rules: Vec<RulePair>,
-    accept_capitalized: bool,
-    accept_uppercase: bool,
-    accent_edit_cost: u64,
-    max_suggestions: u64,
-    max_edits_cap: u64,
-    plural_rules: Vec<RulePair>,
+    pub word_chars: str,
+    pub fold_rules: Vec<RulePair>,
+    pub prefix_fold_rules: Vec<RulePair>,
+    pub upper_rules: Vec<RulePair>,
+    pub accept_capitalized: bool,
+    pub accept_uppercase: bool,
+    pub accent_edit_cost: u64,
+    pub max_suggestions: u64,
+    pub max_edits_cap: u64,
+    pub plural_rules: Vec<RulePair>,
 }
 
 priv fn replacement_for(pairs: Vec<RulePair>, cp: u32) -> Option<str> {

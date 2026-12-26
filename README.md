@@ -19,7 +19,7 @@ passed at load time. The C ABI (`teclado_blood.h`) is consumed by the app throug
 | `package.blood` | Blood package definition (`teclado_blood_core` 0.1.0) |
 | `src/` | Engine sources and tests (`rules`, `pack`, `engine`, `cabi` + `*_tests.blood`) |
 | `packs/{es,en,ru}/` | Pack sources: `manifest.json`, `rules.json`, `lexicon.txt`, `ngrams.txt` |
-| `scripts/` | `build_pack_data.ts`, curated snapshots and `validate_packs.ts` |
+| `scripts/` | `validate_packs.ts`, `build_pack_data.ts`, curated snapshots and offline next-word/reranker scripts |
 | `eval/` | Evaluation runner, report and host latency benchmark (source + reports) |
 | `catalog.json` | Pack catalog embedded in the app (same file as the app's `catalog.json`) |
 | `PACK_FORMAT.md` | Pack format, validation limits, C ABI, build and provenance |
@@ -27,16 +27,28 @@ passed at load time. The C ABI (`teclado_blood.h`) is consumed by the app throug
 
 ## Releases and pack assets
 
-Pack archives and checksums are published as assets of `primigenum/bloodboard`
-releases, because the catalog URLs embedded in the APK point to those tags:
+Pack archives and checksums are distributed as assets of `primigenum/bloodboard`
+releases once approved, because the catalog URLs embedded in the APK point to
+those tags:
 
-- `v0.1.0`: APK, `en-0.1.0.zip`, `ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS`
+- `v0.1.0`: app APK `bloodboard-0.1.16-blood.apk`, `en-0.1.0.zip`, `ru-0.1.0.zip`,
+  `catalog.json`, `SHA256SUMS` (not yet published; upload pending approval)
 - `v0.2.1`: historical `es-0.2.1.zip`, `catalog.json`, `SHA256SUMS`
-- `v0.2.2`: `es-0.2.2.zip`, `catalog.json`, `SHA256SUMS` (asset upload pending approval)
+- `v0.2.2`: historical `es-0.2.2.zip`, `catalog.json`, `SHA256SUMS`
+- `v0.2.3`: `es-0.2.3.zip`, `catalog.json`, `SHA256SUMS` (not yet published; upload
+  pending approval)
+
+The `v0.1.0` assets (app APK `bloodboard-0.1.16-blood.apk`, `en-0.1.0.zip`,
+`ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS`) and the `v0.2.3` assets
+(`es-0.2.3.zip`, `catalog.json`, `SHA256SUMS`) are pending publication; until then
+their URLs return 404 and the files are delivered locally (in this repository,
+`build/packs/es-0.2.3.zip`; the APK `bloodboard-0.1.16-blood.apk`, 1090657 bytes,
+SHA-256 `e5a70d93988a24b2510420d528e1d4a43ce556c740ed788dc6608cec1fe0e208`, is
+built and verified in the app repository evidence `tb-k14/apk/`).
 
 | Pack | Version | Bytes | SHA-256 | URL |
 |---|---|---|---|---|
-| `es` | 0.2.2 | 253027 | `54d4d16c769fd51f9895afe5a84631fa275f7042002494622bf887f271b820ee` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip` |
+| `es` | 0.2.3 | 727687 | `cd5b68bc183f13e5ec8e71d0996a380953de4f8883dbaf94707397902652504b` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip` |
 | `en` | 0.1.0 | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
 | `ru` | 0.1.0 | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
 
@@ -54,7 +66,7 @@ other tools) and no Blood toolchain:
 
 ```sh
 bun scripts/validate_packs.ts
-# ok es 0.2.2: 3 payload files, manifest and catalog match
+# ok es 0.2.3: 3 payload files, manifest and catalog match
 # ok en 0.1.0: 3 payload files, manifest and catalog match
 # ok ru 0.1.0: 3 payload files, manifest and catalog match
 # validate_packs: 3 packs ok
@@ -65,16 +77,16 @@ download URLs, sizes, SHA-256), each `packs/<id>/manifest.json`, every payload's
 byte size and SHA-256, the required files and limits, and that `packs/` matches the
 catalog ids.
 
-To also verify published archives, download the three zips into a directory and
+To also verify the release archives (once published), download the three zips into a directory and
 pass it with `--zips`:
 
 ```sh
 mkdir -p build/packs
-curl -fL -o build/packs/es-0.2.2.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip
+curl -fL -o build/packs/es-0.2.3.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip
 curl -fL -o build/packs/en-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip
 curl -fL -o build/packs/ru-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip
 bun scripts/validate_packs.ts --zips build/packs
-# ... , zip ok 253027 B / 273436 B / 307024 B
+# ... , zip ok 727687 B / 273436 B / 307024 B
 ```
 
 The `--zips` mode adds the archive size and SHA-256 against the catalog, the exact
@@ -85,14 +97,41 @@ is not published yet the download step prints a warning and skips only that mode
 
 ## Evaluation and latency
 
-Measured 2026-12-25 with the Blood 0.0.21 toolchain:
+Measured 2026-12-26 with the Blood 0.0.21 toolchain and revalidated with the
+current default 0.0.23 (same result: `load`/`check` ok, tests 55/55, `lint` 0,
+eval 241/241, exit code 0):
 
-- Blood gates: `load`, `check`, tests **37/37** and `lint` 0.
-- Eval: **212/212** cases (ES 109/109, EN 55/55, RU 48/48), exit code 0.
-- Host latency (x86_64, not an Android device): worst p95 **1.406 ms** in RU
-  (`suggest want=1 приветт m2`, 1405.80 us); new `suggest_ex` worst p95 0.774 ms
-  (`holamundo`, 773.89 us). Not measured on an arm64 phone.
-- Packs: ES 25509 words / 30075 n-grams; EN 26207 / 30049; RU 26152 / 30043.
+- Blood gates: `load`, `check`, tests **55/55** (45 base + 10 new K14) and `lint` 0.
+- Eval: **241/241** cases (ES 138/138 with `next_words` 18/18, `suggest_ex` 58/58
+  and `suggest_ex_ctx` 13/13, EN 55/55, RU 48/48), exit code 0.
+- K11a engine changes: `suggest_ex` `auto` requires a measured confidence
+  margin (10x frequency, strong bigram context, or prefix agreement) and never
+  moves an accent typed by the user; `S` splits restore lexicon accents/`ñ`
+  (`buenosdias` -> `buenos días`).
+- K12b engine changes: new `suggest_ex_ctx(word, prev1, prev2, ...)` and C
+  export `teclado_blood_suggest_ex_ctx` add contextual `P` fusion (bigram and
+  trigram continuations with raw accented surfaces, interpolated trigram/bigram/
+  unigram score, top 10); `suggest_ex` remains unchanged (`t` after `que` ranks
+  `te`, `tú`, ... and includes `tal`).
+- K14a engine changes: per-engine opt-in user dictionary and local learning
+  layers (`user_add`/`user_clear`, `learn`/`learn_clear`, `is_known`,
+  `set_personalization`) and 6 new C exports (`teclado_blood_is_known`,
+  `teclado_blood_user_add`, `teclado_blood_user_clear`, `teclado_blood_learn`,
+  `teclado_blood_learn_clear`, `teclado_blood_set_personalization`). Limits:
+  user lexicon 2000 words, 32 scalars / 128 bytes per word; learned table 10000
+  rows, weight <= 1e12, delta 1..=1e6. Both layers are in memory, empty at
+  start, independent, and ignored while personalization is disabled. See
+  `PACK_FORMAT.md` (`Personal dictionary and local learning`).
+- K12c pack ES 0.2.3: 135,081 n-grams (81 curated + 135,000 mined) with curated
+  `hola` and `hola que` rows; `suggest_ex_ctx` `q` after `hola` ranks `qué`,
+  `que` (`Q`: `QUÉ`, `QUE`), `t` after `hola que` ranks `tal`, and `next_words`
+  after `hola` returns `qué`, `cómo`, `soy`, `mi`, `a` (`hola que` -> `tal`).
+- Host latency snapshot (2026-12-26, x86_64, pre-K14 baseline host lib, not an
+  Android device; not re-measured for K14): `suggest_ex_ctx` worst p95 **2.720 ms** (`t` with `prev1 =
+  que`, `prev2 = hola`, 2720.14 us); `q` after `hola` p95 34.85 us; worst p95
+  overall 2.720 ms (ES) and 2.323 ms in RU (`autocorrect приветт m2`). Not
+  measured on an arm64 phone.
+- Packs: ES 25509 words / 135081 n-grams; EN 26207 / 30049; RU 26152 / 30043.
 
 Reproduce the evaluation from this directory with a temporary Blood store:
 
@@ -109,19 +148,29 @@ authored for BloodBoard; it is not borrowed from Claviatura.
 ## Build (needs the Blood toolchain)
 
 The complete pack format, C ABI, build commands and artifact hashes are in
-[`PACK_FORMAT.md`](PACK_FORMAT.md). The Blood language toolchain (`blood`, 0.0.21
-at the time of measuring) is not publicly distributed, so this repository's CI
-does not compile the core. Build outputs are not committed; the app repository
-ships the prebuilt `libteclado_blood.so` (arm64-v8a) used by the APK.
+[`PACK_FORMAT.md`](PACK_FORMAT.md). The Blood language toolchain (`blood`, current
+default 0.0.23; the arm64 K14 prebuilt library below was produced with 0.0.21 and
+the host one with 0.0.23) is not publicly distributed, so this repository's CI does
+not compile the core. Build outputs are not committed; the app repository ships
+the prebuilt `libteclado_blood.so` (arm64-v8a) used by the APK.
 
-Reference artifacts measured 2026-12-25:
+Reference artifacts measured 2026-12-26 (K14a; kept in the K14 evidence directory
+`tb-k14/core/artifacts/`, not regenerated into this repository's `build/`):
 
-- Android arm64 `build/libteclado_blood.so` (Blood 0.0.21, `#ecd70744`): 421952
-  bytes, SHA-256 `125c11b8b203a922e221351bcc28d62fc173434228a4c11771cb8b40ec25bd6f`.
-- Generated header `build/teclado_blood.h`: 2575 bytes, SHA-256
-  `58cda49b792e500b937ecdc3ba25a340791f7e539d67688693a629d3899e9ed1` (also
-  vendored in the app at `jni/teclado_blood.h`; the new
-  `teclado_blood_suggest_ex` export is included).
+- Android arm64 `libteclado_blood.so` (Blood 0.0.21, `#ecd70744`): 475936 bytes,
+  SHA-256 `b3f9e2686f40d021ecf852df23b3c3b1974cfda3d64aba9a2f1ed4258a15465a`.
+- Host x86_64 `libteclado_blood_host.so` (Blood 0.0.23, `#304e45c1`): 531872
+  bytes, SHA-256 `e68a0d70ef23f4372f70630e370c793fd463d4dbebd65ef41955ea635ab72b67`.
+- Generated header `teclado_blood.h`: 3444 bytes, SHA-256
+  `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f` (includes
+  `teclado_blood_suggest_ex`, `teclado_blood_suggest_ex_ctx` and the 6 K14
+  personalization exports; the app repository updates its vendored
+  `jni/teclado_blood.h` separately).
+
+These artifacts were built with 0.0.21 (`#ecd70744`) for arm64 and 0.0.23
+(`#304e45c1`) for host; the current default toolchain 0.0.23 revalidates the same
+sources (load/check ok, tests 55/55, `lint` 0, eval 241/241) with the same packs
+and C ABI. An arm64 build with 0.0.23 was not verified for K14a.
 
 With the toolchain installed:
 
@@ -152,11 +201,69 @@ them from `https://downloads.tatoeba.org/exports/per_language/<lang>/` (see
 committed `packs/` contents remain the reference; do not edit payload files by
 hand. The ES rules must keep `ñ` distinct from `n` in `fold` (`prefix_fold` maps
 `ñ->n` only for prefix matching); the builder fails if that guard is violated.
-The zip-building step used the same `manifest.json` inventory (exact size/SHA-256
-per payload) and produced the release zips listed above; rebuilding the zips
+The builder writes only `lexicon.txt` and `ngrams.txt`; it aborts with a non-zero
+exit before writing if either payload would exceed 2 MiB or their sum 4 MiB.
+`manifest.json` (inventory with exact size/SHA-256 per payload), the release zips
+and `build/packs/<id>-<version>.json` are assembled separately. Rebuilding the zips
 requires only the four pack files (with `zip -X` from inside `packs/<id>/`,
-preserving the four root entries; the archive is byte-identical when rebuilt from
-the same files and mtimes).
+preserving the four root entries; for ES 0.2.3 the mtimes are pinned with
+`touch -d 2026-01-01T00:00:00Z` under `TZ=UTC`; the archive is byte-identical when
+rebuilt from the same files and mtimes).
+
+## Next-word evaluation and reranker
+
+Offline Bun-only tooling in `scripts/` for the next-word experiments; it reads
+Tatoeba exports (CC BY 2.0 FR) and a host library built from this package, and
+is not needed to validate or install packs. Outputs are deterministic (no
+timestamps or randomness). Run from this directory:
+
+- `scripts/prepare_nextword_eval.ts`: deterministic train/heldout split by
+  hashing normalized sentences; exact duplicates are collapsed before splitting
+  and the default heldout share is 9 per mille (`--heldout-permille N`):
+
+```sh
+bun scripts/prepare_nextword_eval.ts es spa_sentences.tsv <output_dir>
+```
+
+- `scripts/eval_nextword.ts`: next-word evaluation over the C ABI
+  (`teclado_blood_next_words`) with bigram and trigram units, reporting metrics
+  per heldout token stream:
+
+```sh
+bun scripts/eval_nextword.ts --pack <pack_dir> --heldout <heldout.tsv> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>
+```
+
+- `scripts/train_nextword_reranker.ts`: offline deterministic training and int8
+  export of the B0 next-word re-ranker from a train-only pack and TSV; optional
+  flags include `--name`, `--seed`, `--epochs`, `--batch`, `--lr`, `--embed-lr`,
+  `--dim`, `--hidden`, `--val-pct`, `--max-sentences`, `--log-every` and
+  `--train-eval-sample`:
+
+```sh
+bun scripts/train_nextword_reranker.ts --pack <dir> --train <train.tsv> --out <dir>
+```
+
+- `scripts/eval_nextword_reranker.ts`: heldout evaluation of the B0 re-ranker
+  against the baseline candidate order, with three explicit denominators and
+  the top-10 invariants; optional `--model`, `--float-model`, `--lib`, `--lang`,
+  `--label` and `--limit`:
+
+```sh
+bun scripts/eval_nextword_reranker.ts --pack <dir> --heldout <heldout.tsv> --out <dir>
+```
+
+- `scripts/audit_nextword_leak.ts`: train/heldout leakage audit (sentence and
+  5-token shingle overlap, vocabulary overlap, exclusive shipped-pack n-grams,
+  curated snapshot contribution):
+
+```sh
+bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> --pack-train <dir> --pack-shipped <dir> --curated-dir <scripts_dir> --lang es --out <dir>
+```
+
+- `scripts/nextword_reranker_lib.ts`: shared library module (no CLI) with pack
+  parsing mirroring `Engine.next_words`, feature extraction and the float/int8
+  model codec; imported by `train_nextword_reranker.ts` and
+  `eval_nextword_reranker.ts`.
 
 ## Licenses and provenance
 
