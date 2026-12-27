@@ -1,3 +1,6 @@
+/// Engine core package: `src: "."` compiles the whole tree and `entry` is the eval main (no bin).
+/// `ffi.symbols` allows the exported `teclado_blood_*` ABI plus `posix_memalign`/`free`, used by the test extern heap services (`CabiHeap`/`CtxCabiHeap`) to allocate and free handle slots.
+/// `caps`/`test_caps` keep the minimum: `.Fs` for pack reads, `.Stdio` for eval and test output (no `.Net`, `.Process`, `.Db` or `.Env`).
 Package {
     name: "teclado_blood_core"
     version: "0.1.0"

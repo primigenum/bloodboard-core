@@ -2,37 +2,37 @@ namespace teclado_blood_core
 
 @derive(std.Json)
 pub struct ManifestFile {
-    path: str,
-    size: u64,
-    sha256: str,
+    pub path: str,
+    pub size: u64,
+    pub sha256: str,
 }
 
 @derive(std.Json)
 pub struct Manifest {
-    schema_version: u64,
-    id: str,
-    version: str,
-    layout: str,
-    license: str,
-    source: str,
-    attribution: str,
-    files: Vec<ManifestFile>,
+    pub schema_version: u64,
+    pub id: str,
+    pub version: str,
+    pub layout: str,
+    pub license: str,
+    pub source: str,
+    pub attribution: str,
+    pub files: Vec<ManifestFile>,
 }
 
 pub struct LexWord {
-    word: str,
-    key: str,
-    prefix_key: str,
-    freq: u64,
+    pub word: str,
+    pub key: str,
+    pub prefix_key: str,
+    pub freq: u64,
     /// Unicode scalar count of `key`, precomputed to skip per-call `char_count()` scans.
-    scalar_count: u64,
+    pub scalar_count: u64,
 }
 
 pub struct Ngram {
-    prev: str,
-    cur: str,
-    next: str,
-    weight: u64,
+    pub prev: str,
+    pub cur: str,
+    pub next: str,
+    pub weight: u64,
 }
 
 /// Folded one-word context -> next word weight, sorted by `(cur, next)`.
@@ -42,20 +42,47 @@ pub struct Bigram {
     pub weight: u64,
 }
 
+/// Learned continuation row: folded one/two-word context -> next word, sorted by
+/// `(prev, cur, next_key)`. `next` keeps the surface spelling typed by the user.
+pub struct LearnedNgram {
+    pub prev: str,
+    pub cur: str,
+    pub next: str,
+    pub next_key: str,
+    pub weight: u64,
+}
+
 /// Generic prediction engine loaded from one pack directory.
 pub struct Engine {
-    manifest: Manifest,
-    rules: RuleSet,
-    words: Vec<LexWord>,
-    ngrams: Vec<Ngram>,
+    pub manifest: Manifest,
+    pub rules: RuleSet,
+    pub words: Vec<LexWord>,
+    pub ngrams: Vec<Ngram>,
     pub total_freq: f64,
     pub freq3000: u64,
-    bigrams: Vec<Bigram>,
+    pub bigrams: Vec<Bigram>,
     /// Lexicon indices sorted by `prefix_key`, then `key`, for prefix-range lookups.
-    prefix_order: Vec<u64>,
+    pub prefix_order: Vec<u64>,
+    /// User dictionary words, sorted by `(key, word)` and disjoint from the pack keys.
+    pub user_words: Vec<LexWord>,
+    /// `user_words` indices sorted by `(prefix_key, key)`.
+    pub user_prefix_order: Vec<u64>,
+    pub user_total_freq: u64,
+    /// Local learning rows, sorted by `(prev, cur, next_key)`.
+    pub learned: Vec<LearnedNgram>,
+    /// When false both personal layers are ignored and mutation calls fail.
+    pub personalized: bool,
 }
 
 pub const MAX_WORD_FREQ: u64 = 1_000_000_000_000_000u64
+pub const USER_WORD_FREQ: u64 = 500u64
+pub const MAX_USER_WORDS: u64 = 2000u64
+pub const MAX_USER_WORD_SCALARS: u64 = 32u64
+pub const MAX_USER_WORD_BYTES: u64 = 128u64
+pub const LEARN_WEIGHT_UNIT: u64 = 100u64
+pub const MAX_LEARNED_ROWS: u64 = 10000u64
+pub const MAX_LEARNED_WEIGHT: u64 = 1_000_000_000_000u64
+pub const MAX_LEARN_DELTA: u64 = 1_000_000u64
 
 pub fn vec_contains_text(xs: Vec<str>, s: str) -> bool {
     for x in xs {
@@ -293,6 +320,9 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
     }
     let bigrams: Vec<Bigram> = build_bigrams(ngrams, rules)
     let prefix_order: Vec<u64> = build_prefix_order(words)
+    let user_words: Vec<LexWord> = Vec.new()
+    let user_prefix_order: Vec<u64> = Vec.new()
+    let learned: Vec<LearnedNgram> = Vec.new()
     Engine {
         manifest,
         rules,
@@ -302,6 +332,11 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
         freq3000,
         bigrams,
         prefix_order,
+        user_words,
+        user_prefix_order,
+        user_total_freq: 0u64,
+        learned,
+        personalized: true,
     }
 }
 

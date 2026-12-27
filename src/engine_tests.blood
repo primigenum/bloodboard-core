@@ -1,5 +1,10 @@
 namespace teclado_blood_core
 
+priv extern service CtxCabiHeap {
+    priv fn alloc(mut out: Option<std.ffi.MutPtr<u64>>, align: std.ffi.CSize, size: std.ffi.CSize) -> i32 = "posix_memalign";
+    priv fn release(p: std.ffi.MutPtr<u64>) = "free";
+}
+
 priv fn mini_rules_json() -> str {
     rules_json_with_limit(2u64)
 }
@@ -560,6 +565,49 @@ priv fn sx_any_auto(items: Vec<SuggestExItem>) -> bool {
     false
 }
 
+priv fn sx_same_items(a: Vec<SuggestExItem>, b: Vec<SuggestExItem>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i].kind != b[i].kind
+            || a[i].text != b[i].text
+            || a[i].score != b[i].score
+            || a[i].auto != b[i].auto {
+            return false
+        }
+    }
+    true
+}
+
+priv fn sx_same_non_p(a: Vec<SuggestExItem>, b: Vec<SuggestExItem>) -> bool {
+    if sx_kind_texts(a, SUGGEST_EX_C).len() != sx_kind_texts(b, SUGGEST_EX_C).len() {
+        return false
+    }
+    if sx_kind_texts(a, SUGGEST_EX_S).len() != sx_kind_texts(b, SUGGEST_EX_S).len() {
+        return false
+    }
+    for i in 0u64..a.len() {
+        if a[i].kind == SUGGEST_EX_P { continue }
+        let matched: bool = for j in 0u64..b.len() {
+            if b[j].kind == a[i].kind && b[j].text == a[i].text
+                && b[j].score == a[i].score && b[j].auto == a[i].auto {
+                break true
+            }
+        } else { false }
+        if !matched { return false }
+    }
+    for i in 0u64..b.len() {
+        if b[i].kind == SUGGEST_EX_P { continue }
+        let matched: bool = for j in 0u64..a.len() {
+            if a[j].kind == b[i].kind && a[j].text == b[i].text
+                && a[j].score == b[i].score && a[j].auto == b[i].auto {
+                break true
+            }
+        } else { false }
+        if !matched { return false }
+    }
+    true
+}
+
 test "real spanish suggest_ex corrects missing initial, accents, enie and keeps safe auto" {
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/es")?
@@ -676,6 +724,467 @@ test "real spanish suggest_ex keeps caps and english and russian packs working" 
         assert sx_first_text(privet, SUGGEST_EX_C) == "привет"
         let priv_prefix: Vec<SuggestExItem> = ru.suggest_ex("прив", "", 1u64, true)
         assert sx_first_text(priv_prefix, SUGGEST_EX_P) == "привет"
+    }
+}
+
+test "real spanish suggest_ex auto gate requires a measured confidence margin" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let maol: Vec<SuggestExItem> = engine.suggest_ex("maol", "", 1u64, true)
+        assert sx_first_text(maol, SUGGEST_EX_C) == "mal"
+        assert !sx_any_auto(maol)
+        let rova: Vec<SuggestExItem> = engine.suggest_ex("rova", "", 1u64, true)
+        assert sx_first_text(rova, SUGGEST_EX_C) == "roja"
+        assert !sx_any_auto(rova)
+        let vertio: Vec<SuggestExItem> = engine.suggest_ex("vértio", "", 2u64, true)
+        assert sx_first_text(vertio, SUGGEST_EX_C) == "vertió"
+        assert !sx_any_auto(vertio)
+        let omas: Vec<SuggestExItem> = engine.suggest_ex("omas", "", 1u64, true)
+        assert sx_first_text(omas, SUGGEST_EX_C) == "más"
+        assert sx_auto_text(omas, SUGGEST_EX_C, "más")
+        let musica: Vec<SuggestExItem> = engine.suggest_ex("musica", "", 2u64, true)
+        assert sx_auto_text(musica, SUGGEST_EX_C, "música")
+        let nino: Vec<SuggestExItem> = engine.suggest_ex("nino", "", 1u64, true)
+        assert sx_auto_text(nino, SUGGEST_EX_C, "niño")
+        let gobirno: Vec<SuggestExItem> = engine.suggest_ex("gobirno", "", 2u64, true)
+        assert sx_auto_text(gobirno, SUGGEST_EX_C, "gobierno")
+        let perrro: Vec<SuggestExItem> = engine.suggest_ex("perrro", "", 2u64, true)
+        assert sx_auto_text(perrro, SUGGEST_EX_C, "perro")
+        let manana: Vec<SuggestExItem> = engine.suggest_ex("manana", "", 2u64, true)
+        assert sx_auto_text(manana, SUGGEST_EX_C, "mañana")
+        let vion_empty: Vec<SuggestExItem> = engine.suggest_ex("vion", "", 1u64, true)
+        assert !sx_any_auto(vion_empty)
+        let vion_un: Vec<SuggestExItem> = engine.suggest_ex("vion", "un", 1u64, true)
+        assert sx_auto_text(vion_un, SUGGEST_EX_C, "avión")
+        let vion_el: Vec<SuggestExItem> = engine.suggest_ex("vion", "el", 1u64, true)
+        assert !sx_any_auto(vion_el)
+        let vion_la: Vec<SuggestExItem> = engine.suggest_ex("vion", "la", 1u64, true)
+        assert !sx_any_auto(vion_la)
+        let camino: Vec<SuggestExItem> = engine.suggest_ex("camino", "", 1u64, true)
+        assert sx_kind_texts(camino, SUGGEST_EX_C).len() == 0u64
+    }
+}
+
+test "real spanish suggest_ex splits restore accents and enie from the lexicon" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let bd: Vec<SuggestExItem> = engine.suggest_ex("buenosdias", "", 2u64, true)
+        assert sx_first_text(bd, SUGGEST_EX_S) == "buenos días"
+        assert !sx_any_auto(bd)
+        let hs: Vec<SuggestExItem> = engine.suggest_ex("haysé", "", 1u64, true)
+        assert sx_first_text(hs, SUGGEST_EX_S) == "hay sé"
+        assert !sx_any_auto(hs)
+        let ef: Vec<SuggestExItem> = engine.suggest_ex("estáfamilias", "", 2u64, true)
+        assert sx_first_text(ef, SUGGEST_EX_S) == "está familias"
+        let qd: Vec<SuggestExItem> = engine.suggest_ex("quédiseñar", "", 2u64, true)
+        assert sx_first_text(qd, SUGGEST_EX_S) == "qué diseñar"
+        let bc: Vec<SuggestExItem> = engine.suggest_ex("bañocasa", "", 2u64, true)
+        assert sx_first_text(bc, SUGGEST_EX_S) == "baño casa"
+        let mt: Vec<SuggestExItem> = engine.suggest_ex("megustaelteclado", "", 2u64, true)
+        assert sx_first_text(mt, SUGGEST_EX_S) == "me gusta el teclado"
+        let cap: Vec<SuggestExItem> = engine.suggest_ex("Buenosdias", "", 2u64, true)
+        assert sx_first_text(cap, SUGGEST_EX_S) == "Buenos días"
+        let up: Vec<SuggestExItem> = engine.suggest_ex("BAÑOCASA", "", 2u64, true)
+        assert sx_first_text(up, SUGGEST_EX_S) == "BAÑO CASA"
+        let pf: Vec<SuggestExItem> = engine.suggest_ex("porfavor", "", 2u64, true)
+        assert sx_kind_texts(pf, SUGGEST_EX_S).len() == 0u64
+    }
+}
+
+test "suggest_ex_ctx without context matches suggest_ex and keeps K11a output" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let old_t: Vec<SuggestExItem> = es.suggest_ex("t", "", 1u64, true)
+        assert sx_first_text(old_t, SUGGEST_EX_P) == "también"
+        let ctx_t: Vec<SuggestExItem> = es.suggest_ex_ctx("t", "", "", 1u64, true)
+        assert sx_same_items(old_t, ctx_t)
+        // The old API ignores `prev` for `P`; K11a output stays intact.
+        let old_tq: Vec<SuggestExItem> = es.suggest_ex("t", "que", 1u64, true)
+        assert sx_first_text(old_tq, SUGGEST_EX_P) == "también"
+        let old_vion: Vec<SuggestExItem> = es.suggest_ex("vion", "un", 1u64, true)
+        assert sx_auto_text(old_vion, SUGGEST_EX_C, "avión")
+        let ctx_vion: Vec<SuggestExItem> = es.suggest_ex_ctx("vion", "un", "que", 1u64, true)
+        assert sx_same_non_p(old_vion, ctx_vion)
+        assert sx_auto_text(ctx_vion, SUGGEST_EX_C, "avión")
+        // Only prev1 is used for P when prev2 is given without prev1.
+        let ctx_t2only: Vec<SuggestExItem> = es.suggest_ex_ctx("t", "", "hola", 1u64, true)
+        assert sx_same_items(old_t, ctx_t2only)
+        let en: Engine = Engine.load("packs/en")?
+        let en_old: Vec<SuggestExItem> = en.suggest_ex("hel", "", 1u64, true)
+        let en_ctx: Vec<SuggestExItem> = en.suggest_ex_ctx("hel", "", "", 1u64, true)
+        assert sx_same_items(en_old, en_ctx)
+        let ru: Engine = Engine.load("packs/ru")?
+        let ru_old: Vec<SuggestExItem> = ru.suggest_ex("прив", "", 1u64, true)
+        let ru_ctx: Vec<SuggestExItem> = ru.suggest_ex_ctx("прив", "", "", 1u64, true)
+        assert sx_same_items(ru_old, ru_ctx)
+        let en_ctx2: Vec<SuggestExItem> = en.suggest_ex_ctx("hel", "hello", "", 1u64, true)
+        assert sx_kind_texts(en_ctx2, SUGGEST_EX_P).len() >= 1u64
+    }
+}
+
+test "suggest_ex_ctx bigram promotes contextual prefix continuations and keeps raw accents" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let old_t: Vec<SuggestExItem> = es.suggest_ex("t", "", 1u64, true)
+        assert sx_first_text(old_t, SUGGEST_EX_P) == "también"
+        let ctx_t: Vec<SuggestExItem> = es.suggest_ex_ctx("t", "que", "", 1u64, true)
+        let ctx_p: Vec<str> = sx_kind_texts(ctx_t, SUGGEST_EX_P)
+        assert ctx_p.len() == 10u64
+        assert ctx_p[0] == "te" && ctx_p[1] == "tú"
+        assert vec_contains_text(ctx_p, "tal")
+        assert !vec_contains_text(ctx_p, "también")
+        let old_tq: Vec<SuggestExItem> = es.suggest_ex("t", "que", 1u64, true)
+        assert !sx_same_items(old_tq, ctx_t)
+        // Raw n-gram surfaces keep accents (`por` -> `qué` dominates `que`).
+        let q_por: Vec<SuggestExItem> = es.suggest_ex_ctx("q", "por", "", 1u64, false)
+        assert sx_first_text(q_por, SUGGEST_EX_P) == "qué"
+        let q_por_texts: Vec<str> = sx_kind_texts(q_por, SUGGEST_EX_P)
+        assert vec_contains_text(q_por_texts, "que")
+        let q_por_up: Vec<SuggestExItem> = es.suggest_ex_ctx("Q", "por", "", 1u64, false)
+        assert sx_first_text(q_por_up, SUGGEST_EX_P) == "QUÉ"
+        let q_por_cap: Vec<SuggestExItem> = es.suggest_ex_ctx("Qu", "por", "", 1u64, false)
+        assert sx_first_text(q_por_cap, SUGGEST_EX_P) == "Qué"
+    }
+}
+
+test "suggest_ex_ctx uses prev2 trigram and falls back to bigram" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let tri: Vec<SuggestExItem> = es.suggest_ex_ctx("t", "casa", "a", 1u64, false)
+        assert sx_first_text(tri, SUGGEST_EX_P) == "temprano"
+        let no_tri: Vec<SuggestExItem> = es.suggest_ex_ctx("t", "casa", "", 1u64, false)
+        assert sx_first_text(no_tri, SUGGEST_EX_P) == "también"
+        let tri_l: Vec<SuggestExItem> = es.suggest_ex_ctx("l", "recomendaciones", "son", 1u64, false)
+        let tri_p: Vec<str> = sx_kind_texts(tri_l, SUGGEST_EX_P)
+        assert tri_p[0] == "los" && tri_p[1] == "las"
+        // Unknown trigram context falls back to the bigram `(prev1)` ranking.
+        let fallback: Vec<SuggestExItem> = es.suggest_ex_ctx("l", "recomendaciones", "zzz", 1u64, false)
+        let no_tri_l: Vec<SuggestExItem> = es.suggest_ex_ctx("l", "recomendaciones", "", 1u64, false)
+        assert same_str_vec(
+            sx_kind_texts(fallback, SUGGEST_EX_P),
+            sx_kind_texts(no_tri_l, SUGGEST_EX_P),
+        )
+        let fallback_t: Vec<SuggestExItem> = es.suggest_ex_ctx("t", "casa", "zzz", 1u64, false)
+        assert sx_first_text(fallback_t, SUGGEST_EX_P) == "también"
+    }
+}
+
+test "suggest_ex_ctx handles empty short and unknown context without emptying P" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let empty_ctx: Vec<SuggestExItem> = es.suggest_ex_ctx("", "que", "", 1u64, false)
+        let empty_p: Vec<str> = sx_kind_texts(empty_ctx, SUGGEST_EX_P)
+        assert empty_p.len() == 10u64
+        assert vec_contains_text(empty_p, "te")
+        let short_ctx: Vec<SuggestExItem> = es.suggest_ex_ctx("q", "de", "", 1u64, false)
+        let short_p: Vec<str> = sx_kind_texts(short_ctx, SUGGEST_EX_P)
+        assert short_p.len() == 10u64
+        assert vec_contains_text(short_p, "qué")
+        let old_c: Vec<SuggestExItem> = es.suggest_ex("c", "", 1u64, false)
+        let ctx_c: Vec<SuggestExItem> = es.suggest_ex_ctx("c", "zzz", "", 1u64, false)
+        let ctx_c_p: Vec<str> = sx_kind_texts(ctx_c, SUGGEST_EX_P)
+        assert ctx_c_p.len() == 10u64
+        assert ctx_c_p[0] == sx_first_text(old_c, SUGGEST_EX_P)
+    }
+}
+
+test "real spanish 0.2.3 curated hola ngrams drive suggest_ex_ctx and next_words" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let q_hola: Vec<SuggestExItem> = es.suggest_ex_ctx("q", "hola", "", 1u64, false)
+        let q_hola_p: Vec<str> = sx_kind_texts(q_hola, SUGGEST_EX_P)
+        assert q_hola_p.len() >= 3u64
+        assert q_hola_p[0] == "qué" && q_hola_p[1] == "que"
+        let q_hola_up: Vec<SuggestExItem> = es.suggest_ex_ctx("Q", "hola", "", 1u64, false)
+        let q_hola_up_p: Vec<str> = sx_kind_texts(q_hola_up, SUGGEST_EX_P)
+        assert q_hola_up_p.len() >= 3u64
+        assert q_hola_up_p[0] == "QUÉ" && q_hola_up_p[1] == "QUE"
+        let t_hola_que: Vec<SuggestExItem> = es.suggest_ex_ctx("t", "que", "hola", 1u64, false)
+        assert sx_first_text(t_hola_que, SUGGEST_EX_P) == "tal"
+        let after_hola: Vec<str> = es.next_words("", "hola")
+        assert after_hola.len() >= 5u64
+        assert after_hola[0] == "qué"
+        assert vec_contains_text(after_hola, "cómo")
+        let after_hola_que: Vec<str> = es.next_words("hola", "que")
+        assert after_hola_que.len() >= 1u64 && after_hola_que[0] == "tal"
+        // The old suggest_ex API ignores prev and keeps the unigram ranking.
+        let old_q: Vec<SuggestExItem> = es.suggest_ex("q", "hola", 1u64, false)
+        let old_q_p: Vec<str> = sx_kind_texts(old_q, SUGGEST_EX_P)
+        assert old_q_p[0] == "que" && vec_contains_text(old_q_p, "qué")
+        // Unknown prev1 falls back to unigram ranking without emptying P.
+        let unknown: Vec<SuggestExItem> = es.suggest_ex_ctx("q", "zzz", "", 1u64, false)
+        let unknown_p: Vec<str> = sx_kind_texts(unknown, SUGGEST_EX_P)
+        assert unknown_p.len() == 10u64
+        assert vec_contains_text(unknown_p, "que") && vec_contains_text(unknown_p, "qué")
+    }
+}
+
+test "cabi suggest_ex_ctx validates utf8, buffers, handles and emits contextual wire" {
+    provide { std.sys.SystemFs } {
+        let abs: str = std.sys.Fs.resolve("packs/es")?
+        let dir_bytes: [u8] = abs
+        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+        provide { CtxCabiHeap } {
+            let rc: i32 = CtxCabiHeap.alloc(
+                mut slot,
+                std.ffi.CSize.from_u64(8u64),
+                std.ffi.CSize.from_u64(8u64),
+            )
+            assert rc == 0
+        }
+        let Option.Some(slot_ptr) = slot else { assert false; return }
+        assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
+        let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert h != 0u64
+        let buf: [u8; 4096] = [0u8; 4096]
+        let small: [u8; 2] = [171u8; 2]
+        let bad: Vec<u8> = Vec.with_capacity(1u64)
+        bad.push_byte(0xFFu8)
+        assert c_suggest_ex_ctx(0u64, b"t", b"que", b"", 1u32, 1i32, mut buf) == -1i64
+        assert c_suggest_ex_ctx(h, bad.view_of(), b"que", b"", 1u32, 1i32, mut buf) == -1i64
+        assert c_suggest_ex_ctx(h, b"t", bad.view_of(), b"", 1u32, 1i32, mut buf) == -1i64
+        assert c_suggest_ex_ctx(h, b"t", b"que", bad.view_of(), 1u32, 1i32, mut buf) == -1i64
+        assert c_suggest_ex_ctx(h, b"t", b"que", b"", 1u32, 1i32, mut small) == -2i64
+        assert small[0] == 171u8 && small[1] == 171u8
+        let n: i64 = c_suggest_ex_ctx(h, b"t", b"que", b"", 1u32, 0i32, mut buf)
+        assert n > 0i64
+        let text: str = match wire_strict_utf8(buf[0u64..n.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        let lines: Vec<str> = text.split("\n")
+        assert lines.len() >= 10u64
+        let parts: Vec<str> = lines[0].split("\t")
+        assert parts.len() == 4u64 && parts[0] == "P" && parts[1] == "te" && parts[3] == "0"
+        let n_tri: i64 = c_suggest_ex_ctx(h, b"t", b"casa", b"a", 1u32, 0i32, mut buf)
+        assert n_tri > 0i64
+        let tri_text: str = match wire_strict_utf8(buf[0u64..n_tri.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        let tri_lines: Vec<str> = tri_text.split("\n")
+        let tri_parts: Vec<str> = tri_lines[0].split("\t")
+        assert tri_parts.len() == 4u64 && tri_parts[0] == "P" && tri_parts[1] == "temprano"
+        c_close(h)
+        assert c_suggest_ex_ctx(h, b"t", b"que", b"", 1u32, 1i32, mut buf) == -1i64
+        provide { CtxCabiHeap } { CtxCabiHeap.release(slot_ptr) }
+    }
+}
+
+priv fn token_with_prefix(prefix: str, idx: u64) -> str {
+    let s: str = std.text.with_capacity(prefix.len() + 3u64)
+    s.push(prefix)
+    let a: u64 = idx / 676u64
+    let b: u64 = (idx / 26u64) % 26u64
+    let c: u64 = idx % 26u64
+    s.push(std.text.from_scalar(97u32 + a.to_u32()))
+    s.push(std.text.from_scalar(97u32 + b.to_u32()))
+    s.push(std.text.from_scalar(97u32 + c.to_u32()))
+    s
+}
+
+test "user dictionary marks words known, predicts them and ignores C and S" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert !engine.is_known("Xkopr")
+        assert engine.predict("Xk").len() == 0u64
+        assert engine.user_add("Xkopr") == 0i64
+        assert engine.is_known("Xkopr")
+        assert engine.is_known("xkopr")
+        assert engine.is_known("XKOPR")
+        let titled: Vec<str> = engine.predict("Xk")
+        assert titled.len() == 1u64 && titled[0] == "Xkopr"
+        let lower: Vec<str> = engine.predict("xk")
+        assert lower.len() == 1u64 && lower[0] == "Xkopr"
+        let sx: Vec<SuggestExItem> = engine.suggest_ex("Xkopr", "", 1u64, true)
+        assert sx_kind_texts(sx, SUGGEST_EX_C).len() == 0u64
+        assert sx_kind_texts(sx, SUGGEST_EX_S).len() == 0u64
+        let sxc: Vec<SuggestExItem> = engine.suggest_ex_ctx("Xkopr", "hola", "", 1u64, true)
+        assert sx_kind_texts(sxc, SUGGEST_EX_C).len() == 0u64
+        assert sx_kind_texts(sxc, SUGGEST_EX_S).len() == 0u64
+        let pxc: Vec<SuggestExItem> = engine.suggest_ex_ctx("Xk", "hola", "", 1u64, false)
+        assert vec_contains_text(sx_kind_texts(pxc, SUGGEST_EX_P), "Xkopr")
+        assert engine.next_words("hola", "Xkopr").len() == 0u64
+        assert engine.next_words("Xkopr", "").len() == 0u64
+        // Same folded key is a no-op and does not add a second surface.
+        assert engine.user_add("xkopr") == 0i64
+        let dup: Vec<str> = engine.predict("xk")
+        assert dup.len() == 1u64 && dup[0] == "Xkopr"
+        // Known pack words are no-ops; invalid or oversized tokens are rejected.
+        assert engine.user_add("hola") == 0i64
+        assert engine.user_add("") == -1i64
+        assert engine.user_add("Xkopr1") == -1i64
+        let long: str = std.text.with_capacity(64u64)
+        for i in 0u64..33u64 { long.push("x") }
+        assert engine.user_add(long) == -1i64
+        engine.user_clear()
+        assert !engine.is_known("Xkopr")
+        assert engine.predict("xk").len() == 0u64
+    }
+}
+
+test "user dictionary enforces the 2000 word cap" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        for i in 0u64..MAX_USER_WORDS { assert engine.user_add(token_with_prefix("q", i)) == 0i64 }
+        assert engine.user_add(token_with_prefix("q", MAX_USER_WORDS)) == -1i64
+        assert engine.is_known(token_with_prefix("q", MAX_USER_WORDS - 1u64))
+        let cap_dup: Vec<str> = engine.predict("qaaa")
+        assert cap_dup.len() >= 1u64
+        engine.user_clear()
+        assert engine.user_add(token_with_prefix("q", MAX_USER_WORDS)) == 0i64
+    }
+}
+
+test "personalization flag hides layers and blocks mutations until re-enabled" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert engine.user_add("Xkopr") == 0i64
+        assert engine.learn("", "hola", "mundo", 1u64) == 0i64
+        engine.set_personalization(false)
+        assert !engine.is_known("Xkopr")
+        assert engine.predict("Xk").len() == 0u64
+        assert engine.next_words("hola", "").len() == 0u64
+        assert engine.user_add("Ykopr") == -1i64
+        assert engine.learn("", "hola", "mundo", 1u64) == -1i64
+        assert engine.user_add("hola") == -1i64
+        engine.set_personalization(true)
+        assert engine.is_known("Xkopr")
+        let restored: Vec<str> = engine.next_words("hola", "")
+        assert restored.len() == 1u64 && restored[0] == "mundo"
+        engine.set_personalization(false)
+        engine.user_clear()
+        engine.learn_clear()
+        engine.set_personalization(true)
+        assert !engine.is_known("Xkopr")
+        assert engine.next_words("hola", "").len() == 0u64
+    }
+}
+
+test "local learning drives next_words bigram trigram merge and promotion" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert engine.next_words("hola", "").len() == 0u64
+        assert engine.learn("", "hola", "mundo", 1u64) == 0i64
+        let big: Vec<str> = engine.next_words("hola", "")
+        assert big.len() == 1u64 && big[0] == "mundo"
+        assert engine.learn("q", "hola", "mundo", 1u64) == 0i64
+        let tri: Vec<str> = engine.next_words("q", "hola")
+        assert tri.len() == 1u64 && tri[0] == "mundo"
+        let bigram_before: Vec<str> = engine.next_words("q", "perro")
+        assert bigram_before.len() == 2u64
+        assert bigram_before[0] == "es" && bigram_before[1] == "come"
+        assert engine.learn("q", "perro", "zzz", 1u64) == 0i64
+        let trigram_wins: Vec<str> = engine.next_words("q", "perro")
+        assert trigram_wins.len() == 1u64 && trigram_wins[0] == "zzz"
+        // Learned weight merges into the pack candidate with the same folded key and promotes it.
+        assert engine.learn("son", "recomendaciones", "los", 1u64) == 0i64
+        let merged: Vec<str> = engine.next_words("son", "recomendaciones")
+        assert merged.len() == 2u64
+        assert merged[0] == "los" && merged[1] == "muy"
+        // Repeated learn sums; a high delta outranks previous learned rows.
+        assert engine.learn("", "canto", "zzz", 1u64) == 0i64
+        assert engine.learn("", "canto", "aaa", 1u64) == 0i64
+        let tied: Vec<str> = engine.next_words("canto", "")
+        assert tied.len() == 2u64 && tied[0] == "aaa" && tied[1] == "zzz"
+        assert engine.learn("", "canto", "zzz", 1u64) == 0i64
+        let summed: Vec<str> = engine.next_words("canto", "")
+        assert summed.len() == 2u64 && summed[0] == "zzz" && summed[1] == "aaa"
+        assert engine.learn("", "canto", "mmm", MAX_LEARN_DELTA) == 0i64
+        let high: Vec<str> = engine.next_words("canto", "")
+        assert high.len() == 2u64 && high[0] == "mmm" && high[1] == "zzz"
+        assert bigram_weight(engine, "canto", "mmm") == MAX_LEARN_DELTA * LEARN_WEIGHT_UNIT
+    }
+}
+
+test "learned continuations enter contextual P filtered by prefix" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert engine.learn("", "hola", "mundo", 1u64) == 0i64
+        let with_ctx: Vec<SuggestExItem> = engine.suggest_ex_ctx("mu", "hola", "", 1u64, false)
+        let pref: Vec<str> = sx_kind_texts(with_ctx, SUGGEST_EX_P)
+        assert pref.len() >= 1u64 && pref[0] == "mundo"
+        let other_ctx: Vec<SuggestExItem> = engine.suggest_ex_ctx("mu", "perro", "", 1u64, false)
+        let other_pref: Vec<str> = sx_kind_texts(other_ctx, SUGGEST_EX_P)
+        assert !vec_contains_text(other_pref, "mundo")
+        let no_match: Vec<SuggestExItem> = engine.suggest_ex_ctx("zz", "hola", "", 1u64, false)
+        assert !vec_contains_text(sx_kind_texts(no_match, SUGGEST_EX_P), "mundo")
+    }
+}
+
+test "learning and user dictionary clear independently" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert engine.user_add("Xkopr") == 0i64
+        assert engine.learn("", "hola", "mundo", 1u64) == 0i64
+        engine.user_clear()
+        assert !engine.is_known("Xkopr")
+        let kept: Vec<str> = engine.next_words("hola", "")
+        assert kept.len() == 1u64 && kept[0] == "mundo"
+        assert engine.user_add("Xkopr") == 0i64
+        engine.learn_clear()
+        assert engine.next_words("hola", "").len() == 0u64
+        assert engine.is_known("Xkopr")
+        assert engine.user_add("Xkopr") == 0i64
+    }
+}
+
+test "learning validates tokens lengths delta and disabled state without mutating" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert engine.learn("", "", "mundo", 1u64) == -1i64
+        assert engine.learn("", "hola", "", 1u64) == -1i64
+        assert engine.learn("", "hola", "mundo1", 1u64) == -1i64
+        assert engine.learn("q1", "hola", "mundo", 1u64) == -1i64
+        assert engine.learn("", "hola", "mundo", 0u64) == -1i64
+        assert engine.learn("", "hola", "mundo", MAX_LEARN_DELTA + 1u64) == -1i64
+        let long: str = std.text.with_capacity(64u64)
+        for i in 0u64..33u64 { long.push("x") }
+        assert engine.learn("", "hola", long, 1u64) == -1i64
+        assert engine.learn(long, "hola", "mundo", 1u64) == -1i64
+        assert engine.next_words("hola", "").len() == 0u64
+        assert engine.learn("", "hola", "mundo", 1u64) == 0i64
+        let ok: Vec<str> = engine.next_words("hola", "")
+        assert ok.len() == 1u64 && ok[0] == "mundo"
+    }
+}
+
+test "learning prunes the lowest weight row deterministically at 10000 rows" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        for i in 0u64..MAX_LEARNED_ROWS {
+            assert engine.learn("q", "hola", token_with_prefix("q", i), 1u64) == 0i64
+        }
+        assert engine.learn("q", "hola", token_with_prefix("q", MAX_LEARNED_ROWS), 1u64) == 0i64
+        assert engine.learned.len() == MAX_LEARNED_ROWS
+        // All weights tie at 100, so the greatest tuple (the latest row) is evicted.
+        assert engine.learned[MAX_LEARNED_ROWS - 1u64].next_key
+            == token_with_prefix("q", MAX_LEARNED_ROWS)
+        assert engine.learned[MAX_LEARNED_ROWS - 2u64].next_key
+            == token_with_prefix("q", MAX_LEARNED_ROWS - 2u64)
+    }
+}
+
+test "learning saturates weight at MAX_LEARNED_WEIGHT" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        let calls: u64 = MAX_LEARNED_WEIGHT / (MAX_LEARN_DELTA * LEARN_WEIGHT_UNIT) + 1u64
+        for i in 0u64..calls {
+            assert engine.learn("", "hola", "mundo", MAX_LEARN_DELTA) == 0i64
+        }
+        assert engine.learned.len() == 1u64
+        assert engine.learned[0].weight == MAX_LEARNED_WEIGHT
+        let got: Vec<str> = engine.next_words("hola", "")
+        assert got.len() == 1u64 && got[0] == "mundo"
     }
 }
 

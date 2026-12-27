@@ -7,7 +7,10 @@ so the same binary can load any compatible pack without recompiling. Segmentatio
 Blood API and tests; the C ABI exposes prefix prediction, next-word prediction, autocorrection, the
 fused legacy `suggest` (prefix candidates plus optional correction) and the extended
 `teclado_blood_suggest_ex` (ranked corrections `C`, space-separated splits `S` and prefix completions
-`P`, with scores and an `auto` flag).
+`P`, with scores and an `auto` flag), the contextual `teclado_blood_suggest_ex_ctx` (two-word
+context for prefix ranking), the user dictionary (`teclado_blood_is_known`,
+`teclado_blood_user_add`, `teclado_blood_user_clear`) and local n-gram learning
+(`teclado_blood_learn`, `teclado_blood_learn_clear`, `teclado_blood_set_personalization`).
 
 ## Pack directory
 
@@ -23,7 +26,7 @@ packs/es/
 ```
 
 The pack `.zip` places these files at its root (`manifest.json`, `rules.json`, `lexicon.txt`,
-`ngrams.txt`); no directory prefix and no extra files are inside the 0.2.2 ES archive.
+`ngrams.txt`); no directory prefix and no extra files are inside the 0.2.3 ES archive.
 
 ### manifest.json
 
@@ -31,7 +34,7 @@ The pack `.zip` places these files at its root (`manifest.json`, `rules.json`, `
 {
   "schema_version": 1,
   "id": "es",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "layout": "qwerty_es",
   "license": "CC-BY-2.0-FR",
   "source": "Tatoeba spa_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
@@ -39,7 +42,7 @@ The pack `.zip` places these files at its root (`manifest.json`, `rules.json`, `
   "files": [
     {"path": "rules.json", "size": 2422, "sha256": "324cad9d62d3b93461b83e6291a429176efdb1a12ca0004b49b30d12b91714b5"},
     {"path": "lexicon.txt", "size": 302352, "sha256": "85030db7c4afa922c4ffe962415d1be2ec04772d26f554f04f1ec46a0cbcdbed"},
-    {"path": "ngrams.txt", "size": 447171, "sha256": "3dd6e5c44a122a22f4c43b44bae2cf6d185873201c3cd67c10f89cd214486ca9"}
+    {"path": "ngrams.txt", "size": 2096687, "sha256": "3d71f2cd94e038607ab4eb4c51c1e0ee43aecf6a3314501e0673e8ecbfac28f1"}
   ]
 }
 ```
@@ -59,7 +62,7 @@ Validation rules (`Engine.load`):
 **A file never contains its own `sha256`.** In particular `manifest.json` does not list itself in
 `files[]` (and the engine rejects `manifest.json` as a listed path). The size and SHA-256 of the pack
 `.zip` (and therefore of the archive that contains `manifest.json`) live outside the pack, in
-`build/packs/es-0.2.2.json` and in the embedded `catalog.json` of the app. This avoids a
+`build/packs/es-0.2.3.json` and in the embedded `catalog.json` of the app. This avoids a
 circular hash dependency.
 
 ### rules.json
@@ -70,7 +73,7 @@ All fields are required for schema 1. Arrays that carry replacement pairs use `{
 | --- | --- |
 | `schema_version` | Must be `1`. |
 | `word_chars` | Allowed word scalars. Upper forms are accepted through `upper`; every scalar in a lexicon token or n-gram token must pass `is_valid_token`. `=` (U+003D) is rejected because it is the reserved `suggest` wire header marker. ES uses `a-z` plus `ñ` and accented vowels (`áéíóúü`); EN uses `a-z` plus `'`; RU uses the full lowercase Cyrillic alphabet including `ё`, `ъ`, `ь` and `й`. |
-| `fold` | Scalar-to-string folding table applied one Unicode scalar at a time. Unmapped scalars pass through. Used for case folding and diacritic folding (ES 0.2.2 maps uppercase to lowercase and accents/umlaut to plain vowels but keeps `ñ`/`Ñ` folded to `ñ`, distinct from `n`; EN maps `A-Z` to `a-z` and `’` to `'`; RU maps uppercase Cyrillic `А-Я` and `Ё` to lowercase, keeping `ё` distinct from `е`). Each `from` must be exactly one scalar; `to` must be non-empty. |
+| `fold` | Scalar-to-string folding table applied one Unicode scalar at a time. Unmapped scalars pass through. Used for case folding and diacritic folding (ES 0.2.3 maps uppercase to lowercase and accents/umlaut to plain vowels but keeps `ñ`/`Ñ` folded to `ñ`, distinct from `n`; EN maps `A-Z` to `a-z` and `’` to `'`; RU maps uppercase Cyrillic `А-Я` and `Ё` to lowercase, keeping `ё` distinct from `е`). Each `from` must be exactly one scalar; `to` must be non-empty. |
 | `prefix_fold` | Optional list (default empty, so older packs remain valid) applied only when matching prefix candidates, after `fold`. ES maps `ñ` to `n` here so typing `manan` still reaches `mañana` while exact corrections keep `ñ` distinct. Same `{from, to}` shape and validation as `fold`. |
 | `upper` | Lowercase-to-uppercase scalar table. Defines case detection (`Lower`, `Capitalized`, `Upper`, `Mixed`) and the uppercase applied to suggestions/corrections. Each `from` and `to` must be one scalar; `to` cannot be `=` (reserved `suggest` header marker). |
 | `accept_capitalized` | If true, `is_known` also accepts the capitalized form of a lexicon word. |
@@ -94,7 +97,7 @@ word<TAB>frequency
   exact word the highest frequency wins. Entries are stored sorted by folded key, then word, and looked
   up with binary search.
 
-The ES pack `lexicon.txt` (0.2.2) has 25,509 unique words (302,352 bytes): the 1,100 manually curated
+The ES pack `lexicon.txt` (0.2.3) has 25,509 unique words (302,352 bytes): the 1,100 manually curated
 BloodBoard words, 3 curated supplement words (`transcripción`, `transcripciones`,
 `transcribir`; the Tatoeba export contains no `transcrip-` token), and 24,406 forms mined from the Tatoeba Spanish
 sentences export (`spa_sentences.tsv.bz2`, 444,524 sentences, 3,238,321 tokens; CC BY 2.0 FR). Keeping
@@ -156,23 +159,29 @@ context<TAB>next<TAB>weight
 - Candidates are ranked by weight descending, then lexicographic text, and truncated to
   `max_suggestions`.
 
-The ES pack `ngrams.txt` (0.2.2) contains 30,075 entries (447,171 bytes): the 75 curated entries plus
-30,000 entries mined from the same Tatoeba export (count `>= 3`, top 30,000 by weight; two-word and
-one-word folded contexts; 6,361 contexts already in the curated set were skipped). The EN pack (0.1.0) contains 30,049 entries (461,450 bytes): 49 curated
+The ES pack `ngrams.txt` (0.2.3) contains 135,081 entries (2,096,687 bytes): the 81 curated entries
+(the 75 earlier rows plus the 6 curated `hola`/`hola que` rows) plus 135,000 entries mined from the
+same Tatoeba export (count `>= 3`, top 135,000 by weight out of 224,569 candidates; two-word and
+one-word folded contexts; 6,378 contexts already in the curated set were skipped). The EN pack (0.1.0) contains 30,049 entries (461,450 bytes): 49 curated
 plus 30,000 mined (832,908 candidates with count `>= 3`). The RU pack (0.1.0) contains 30,043 entries
 (742,753 bytes): 43 curated plus 30,000 mined (450,420 candidates with count `>= 3`). Mined rows for
 contexts already present in the curated set are skipped so the curated next-word behavior is
-preserved. All three packs are generated by `scripts/build_pack_data.ts`; the total payload of every
-pack stays within the 2 MiB per-file and 4 MiB total caps (ES 751,945 B rules + lexicon + n-grams,
-EN 766,914 B, RU 1,254,399 B for lexicon + n-grams).
+preserved. All three packs are generated by `scripts/build_pack_data.ts`; that script writes only
+`lexicon.txt` and `ngrams.txt` (manifest, zip and `build/packs/<id>-<version>.json` are assembled
+separately) and refuses to write anything, exiting non-zero, when a payload would exceed 2 MiB or the
+pair would exceed 4 MiB. The total payload (rules + lexicon + n-grams) of every
+pack stays within the 2 MiB per-file and 4 MiB total caps (ES 2,401,461 B,
+EN 768,721 B, RU 1,256,632 B).
 
 ## Engine behaviour (Blood API)
 
-- `Engine.load(dir) -> Engine needs { std.sys.Fs } fails { EngineError }` returns an immutable engine
-  or one of `Io`, `BadJson`, `InvalidManifest`, `InvalidRules`, `BadLexicon`, `BadNgrams`,
-  `MissingFile`, `BadSize`, `BadHash`.
-- `Engine.is_known(engine, word)`: exact lexicon word, accepted capitalized/uppercase form, or a plural
-  stem present in the lexicon.
+- `Engine.load(dir) -> Engine needs { std.sys.Fs } fails { EngineError }` returns an engine with empty
+  personal layers, personalization enabled, or one of `Io`, `BadJson`, `InvalidManifest`,
+  `InvalidRules`, `BadLexicon`, `BadNgrams`, `MissingFile`, `BadSize`, `BadHash`. The pack data is
+  immutable after load; the personal layers documented below are mutable per engine.
+- `Engine.is_known(engine, word)`: exact lexicon word, accepted capitalized/uppercase form, a plural
+  stem present in the lexicon, or (when personalization is enabled) a folded key present in the user
+  dictionary.
 - `Engine.predict(engine, prefix)`: all lexicon words whose folded form starts with the folded prefix,
   with the prefix's case pattern applied (`Lower`, `Capitalized`, `Upper`; `Mixed` keeps the stored
   spelling). When the folded prefix is itself a lexicon key with maximum frequency `>= 500`, the exact
@@ -182,7 +191,7 @@ EN 766,914 B, RU 1,254,399 B for lexicon + n-grams).
   the remaining candidates by frequency. Ties use UTF-8 byte length ascending, then lexicographic order;
   prefixes without a prioritized exact word keep the same frequency-first ranking. Matching also
   compares the `prefix_fold`-folded prefix against each key's `prefix_fold` form, so ES `manan`
-  reaches `mañana` while `fold` keeps `ñ` distinct. With `packs/es` 0.2.2 this yields
+  reaches `mañana` while `fold` keeps `ñ` distinct. With `packs/es` 0.2.3 this yields
   `a` -> `a, al, año`, `va` -> `va, vale, vas`, `van` -> `van, vano`, `ah` -> `ah, ahí, ahora`,
   and keeps `rap` -> `rápido, rápida, rápidamente`; small packs without a frequent exact word (for
   example the mini-pack `ca`) keep frequency order.
@@ -207,7 +216,8 @@ EN 766,914 B, RU 1,254,399 B for lexicon + n-grams).
   `kind`, `text`, `score`, `auto`): deterministic extended suggestions ranked `C` then `S` then `P`,
   max 3 `C`, 3 `S` and 10 `P`; all scores are non-negative and larger is better (`C` score
   `(100 - min(rank_cost, 99)) * 10^12 + min(freq, 999999999) * 1000 + min(ctx, 999)`, `S` score
-  `max(0, 1_000_000 - round(cost * 1000))`, `P` score = folded max frequency). `auto` is true only
+  `max(0, 1_000_000 - round(cost * 1000))`, `P` score = folded max frequency in `suggest_ex` and in
+  `suggest_ex_ctx` without context (interpolated score documented under `suggest_ex_ctx`). `auto` is true only
   for the top `C` candidate when `want_autocorrect` is true. Empty input returns 10 `P` prefixes.
   - **C (corrections)**: skipped for empty/invalid/Mixed-case input, known surface forms (including
     accepted case/plural) and folded scalar length `< 4`; `max_edits` is capped to
@@ -218,11 +228,18 @@ EN 766,914 B, RU 1,254,399 B for lexicon + n-grams).
     Rank order is `rank_cost`, frequency descending, previous-word bigram weight descending, then
     lexicographic text; `ctx` is the bigram weight of `(fold(prev), candidate_key)` when `prev` is
     non-empty. Input case pattern (`Lower`/`Capitalized`/`Upper`) is applied to candidate surfaces.
-    `auto` requires the top candidate to have `dist <= 1 && rank_cost <= 1`; if the second has the
-    same `rank_cost`, the top must have `top.freq * 2 >= second.freq * 3`, or context must give
-    `top.ctx > 0 && top.ctx >= second.ctx * 2 && top.freq * 4 >= second.freq * 3`. Minimal pairs
-    therefore stay `auto = 0`, and context can break ties (`vion` with `prev = "un"` -> `avión`
-    auto, with `prev = "el"` -> auto 0). `want_autocorrect = 0` suppresses `C` only.
+    `auto` requires the top candidate to have `dist <= 1 && rank_cost <= 1`. A `rank_cost` 0
+    candidate (surface-only restoration) is `auto` only when the input carries no diacritics of its
+    own (`fold` + input case applied to the key reproduces the typed word), so missing accents are
+    restored but an existing accent is never moved (`vértio` -> `vertió` stays `auto = 0`). With a
+    `rank_cost` 1 top and more than one `C`, `auto` needs a unique candidate at the cheapest
+    `rank_cost`, or, against a second candidate at the same `rank_cost`, a wide margin on any
+    available signal: `top.freq >= second.freq * 10`, context
+    `top.ctx > 0 && top.ctx >= second.ctx * 2 && top.freq * 4 >= second.freq * 3`, or the top listed
+    among the `P` prefixes (`top` in `predict`) with `top.freq * 2 >= second.freq * 3`. Minimal
+    pairs therefore stay `auto = 0` (`maol` -> `mal`, `rova` -> `roja`), while context can break
+    ties (`vion` with `prev = "un"` -> `avión` auto, with `prev = "el"`/`"la"` -> auto 0).
+    `want_autocorrect = 0` suppresses `C` only.
   - **S (splits)**: only when the input is not a valid surface/known form, the whole folded key is
     absent from the lexicon, the case pattern is not `Mixed`, length is 5..24 scalars, and the token
     is valid. DP over folded scalar positions finds up to 4 best paths (`SPLIT_K = 4` per
@@ -232,15 +249,106 @@ EN 766,914 B, RU 1,254,399 B for lexicon + n-grams).
     3000th lexicon frequency) with at most 2 single-letter pieces; a 2-letter piece needs
     frequency `>= freq3000` or adjacent bigram support on the path. Paths with cost `> 45.0` are
     rejected; up to 3 splits within `best_cost + 2.0` are returned by cost then text. Case is
-    applied (`Lower`, `Capitalized` first piece, `Upper` all pieces). `S` is generated even when
-    `want_autocorrect = 0` and never sets `auto`. Examples: `holamundo` -> `hola mundo`,
-    `vamosalacasa` -> `vamos a la casa`, `porejemplo` -> `por ejemplo`; `CamelCase`, digits and
-    symbols are rejected.
-  - **P (prefixes)**: same ranked list as `predict`, truncated to 10, with the folded max frequency
-    as score.
+    applied (`Lower`, `Capitalized` first piece, `Upper` all pieces). Each piece uses the lexicon
+    surface whose cased form matches the typed slice for that piece when it exists, otherwise the
+    most frequent surface of the piece key, so typed accents and `ñ` survive (`buenosdias` ->
+    `buenos días`, `bañocasa` -> `baño casa`). `S` is generated even when `want_autocorrect = 0`
+    and never sets `auto`. Examples: `holamundo` -> `hola mundo`, `vamosalacasa` -> `vamos a la
+    casa`, `porejemplo` -> `por ejemplo`; `CamelCase`, digits and symbols are rejected.
+  - **P (prefixes)**: for `suggest_ex`, and for `suggest_ex_ctx` when the folded `prev1` is empty,
+    the same ranked list as `predict`, truncated to 10, with the folded max frequency as score.
+- `Engine.suggest_ex_ctx(engine, word, prev1, prev2, max_edits, want_autocorrect) -> Vec<SuggestExItem>`:
+  contextual variant of `suggest_ex`. `C` (corrections), `S` (splits) and `auto` keep the exact
+  `suggest_ex` rules using `prev1` as the previous word; `prev2` never affects them. With an empty
+  folded `prev1` (including both empty) the result is identical to `suggest_ex` for every kind, text,
+  score and flag. With non-empty `prev1`, `P` fuses frequency prefixes with n-gram continuations:
+  - Candidate sources: `predict_folded(word, fold(word))` (bounded by `max_suggestions`) plus the raw
+    `next` surfaces from the bigram context `fold(prev1)` (stored with empty previous key) and, when
+    folded `prev2` is non-empty, the trigram context `(fold(prev2), fold(prev1))`. Duplicate raw
+    surfaces in one context keep the maximum weight. Each continuation surface keeps its raw spelling
+    (`qué` vs `que`) and the input case pattern is applied with `apply_input_case` (`q` after `por` ->
+    `qué`; `Q` -> `QUÉ`; `Qu` -> `Qué`). Context candidates are filtered by `fold(prefix)` (vowel
+    accents fold, `ñ` stays distinct from `n`) and exact-text duplicates are removed.
+  - Score (deterministic interpolation, constants `CTX_LAMBDA_*` and `CTX_SCORE_SCALE`):
+    `p = (λ3·I3·p3 + λ2·I2·p2 + λ1·p1) / (λ3·I3 + λ2·I2 + λ1)` with `λ3 = 0.65`, `λ2 = 0.25`,
+    `λ1 = 0.10`; `p3 = w3 / T3` when the trigram context total `T3 > 0` (`I3 = 1`, else 0),
+    `p2 = w2 / T2` when the bigram total `T2 > 0` (`I2 = 1`, else 0), and
+    `p1 = lex_max_freq(fold(text)) / total_freq` (`total_freq` is the sum of lexicon frequencies).
+    Context totals are the sum of deduplicated raw-surface weights for that context. Missing orders
+    drop their weight and the remaining weights renormalize, so a missing trigram falls back to
+    bigram+unigram, unknown context falls back to unigram (without emptying the prefix list), and a
+    missing `P` frequency surface contributes 0. `score = round(1e9 * p)` (non-negative `i64`).
+  - Rank order is score desc, frequency desc, text ascending, truncated to 10 `P`. Contextual
+    candidates outside the frequency top-10 can enter the list. A `prev1` with no n-gram rows
+    renormalizes to the unigram term (frequency ranking); because that path skips the exact-word/
+    short-extension ordering applied by `predict`, an unknown `prev1` can reorder short prefixes
+    compared with `predict` without emptying the list. With `packs/es` 0.2.3:
+    `suggest_ex_ctx("t", "que", "", ...)` ranks `te`, `tú`, ... and includes `tal` (old top was
+    `también`); `q` after `por` ranks `qué` first; `q` after `hola` ranks `qué`, `que` (curated
+    `hola` rows); `Q` after `hola` ranks `QUÉ`, `QUE`; `t` after `("hola", "que")` ranks `tal`;
+    `l` after `(son, recomendaciones)` ranks `los`, `las`; `t` after `("a", "casa")` ranks
+    `temprano` versus `también` with only `casa`; `next_words("", "hola")` returns `qué`, `cómo`,
+    `soy`, `mi`, `a` and `next_words("hola", "que")` returns `tal`.
 - `Engine.segment(engine, text)`: DP over UTF-8 scalar boundaries that partitions `text` into known
   words (including plural rules), minimizing `1000 + 1_000_000 / (frequency + 1)` per segment; returns
   an empty vector when no partition exists. Available to Blood callers/tests; not exported in C ABI.
+
+### Personal dictionary and local learning
+
+Each engine keeps two opt-in personal layers in memory: a user dictionary (`user_words`, sorted by
+`(key, word)`, with a parallel index `user_prefix_order` sorted by `(prefix_key, key)`) and local
+n-grams (`learned`, sorted by `(prev, cur, next_key)`). Both start empty and are independent; nothing is
+persisted or shared between engines. `Engine.set_personalization(enabled)` toggles both layers at once:
+while disabled, reading entry points ignore both layers (`is_known`, `predict`, `next_words`,
+`suggest_ex`/`suggest_ex_ctx` ranking and scores use only the pack), `user_add`/`learn` return `-1`,
+the clear calls still work, and the stored data is restored when re-enabled.
+
+Limits and constants (`src/pack.blood`):
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `USER_WORD_FREQ` | `500` | Frequency assigned to every user-dictionary word. |
+| `MAX_USER_WORDS` | `2000` | Maximum user-dictionary entries; adding a new key beyond this returns `-1`. |
+| `MAX_USER_WORD_SCALARS` | `32` | Maximum Unicode scalars in a user-dictionary word. |
+| `MAX_USER_WORD_BYTES` | `128` | Maximum UTF-8 bytes in a user-dictionary word. |
+| `LEARN_WEIGHT_UNIT` | `100` | Weight added per `delta` unit (`increment = delta * 100`). |
+| `MAX_LEARNED_ROWS` | `10000` | Maximum learned rows; a new row prunes one existing row first. |
+| `MAX_LEARNED_WEIGHT` | `1_000_000_000_000` | Saturation ceiling for a learned row weight. |
+| `MAX_LEARN_DELTA` | `1_000_000` | Maximum accepted `delta` (valid range `1..=1_000_000`). |
+
+- `Engine.user_add(mut engine, word) -> i64`: returns `0` on add or no-op and `-1` on rejection. The
+  word must pass `rules.is_valid_token`, be non-empty, at most 32 scalars and 128 bytes, and
+  personalization must be enabled; otherwise `-1` with no mutation. A word already known by the pack
+  (including accepted case/plural forms) or whose folded key already exists in `user_words` is a no-op
+  returning `0` (the first stored surface is kept). A new key beyond `MAX_USER_WORDS` returns `-1`.
+  Accepted words store the surface verbatim, `key = fold(word)`, `prefix_key = prefix_fold(key)` and
+  `freq = USER_WORD_FREQ`; `user_total_freq` grows by `USER_WORD_FREQ`. User words participate in
+  `is_known` by folded key (case/accent-folded equality, any accepted surface), in `predict`/`suggest_ex`
+  prefix completion with the same ranking, exact-word priority/floor and short-prefix rules as pack
+  words, and in `lex_max_freq` when an exact key is frequent enough to trigger the priority path.
+- `Engine.user_clear(mut engine)`: empties `user_words`, `user_prefix_order` and `user_total_freq`;
+  learned rows are untouched.
+- `Engine.learn(mut engine, prev2, prev1, next, delta) -> i64`: records a local n-gram increment and
+  returns `0` on success or `-1` without mutating when personalization is disabled, `delta` is outside
+  `1..=1_000_000`, or a token fails validation (non-empty, at most 32 scalars / 128 bytes and
+  `rules.is_valid_token`). `prev1` and `next` are always required; `prev2` is validated only when
+  non-empty. An empty `prev2` stores a bigram row with empty `prev` (`prev = ""`, `cur = fold(prev1)`);
+  a non-empty `prev2` stores a trigram row (`prev = fold(prev2)`, `cur = fold(prev1)`). `next` is kept
+  verbatim and `next_key = fold(next)`. `increment = delta * LEARN_WEIGHT_UNIT`; an existing row with
+  the same `(prev, cur, next_key)` adds with saturation at `MAX_LEARNED_WEIGHT`, otherwise the new row
+  is inserted (saturated too) after pruning if `learned.len() >= MAX_LEARNED_ROWS`. Pruning drops one
+  row with the lowest weight; ties drop the greatest `(prev, cur, next_key)` tuple, making eviction
+  deterministic.
+- `Engine.learn_clear(mut engine)`: empties `learned`; the user dictionary is untouched.
+- Learned rows integrate with the pack as follows when personalization is enabled: `collect_next`
+  merges learned rows for the queried `(prev, cur)` context into the pack candidates, adding weight when
+  the folded `next_key` matches an existing surface and appending otherwise; `next_words` and the `P`
+  candidates of `suggest_ex_ctx` therefore rank learned/bigram/trigram continuations with the pack
+  (missing orders still back off as documented above, and a triple context with no rows falls back to
+  the bigram/one-word context). `bigram_weight` adds the learned bigram row `("", cur, next_key)` to
+  the pack bigram, feeding `C` ranking and `S` split costs. `predict_folded_ctx` includes user words
+  through `predict_folded` and adds `user_total_freq` to the unigram denominator only while
+  personalized.
 
 ## C API (`build/teclado_blood.h`)
 
@@ -262,6 +370,19 @@ extern int64_t teclado_blood_suggest_ex(uint64_t handle, const uint8_t *word_ptr
                                         const uint8_t *prev_ptr, size_t prev_len,
                                         uint32_t max_edits, int32_t want_autocorrect,
                                         uint8_t *out_ptr, size_t out_len);
+extern int64_t teclado_blood_suggest_ex_ctx(uint64_t handle, const uint8_t *word_ptr, size_t word_len,
+                                            const uint8_t *prev1_ptr, size_t prev1_len,
+                                            const uint8_t *prev2_ptr, size_t prev2_len,
+                                            uint32_t max_edits, int32_t want_autocorrect,
+                                            uint8_t *out_ptr, size_t out_len);
+extern int64_t teclado_blood_is_known(uint64_t handle, const uint8_t *word_ptr, size_t word_len);
+extern int64_t teclado_blood_user_add(uint64_t handle, const uint8_t *word_ptr, size_t word_len);
+extern int64_t teclado_blood_user_clear(uint64_t handle);
+extern int64_t teclado_blood_learn(uint64_t handle, const uint8_t *prev2_ptr, size_t prev2_len,
+                                   const uint8_t *prev1_ptr, size_t prev1_len,
+                                   const uint8_t *next_ptr, size_t next_len, uint32_t delta);
+extern int64_t teclado_blood_learn_clear(uint64_t handle);
+extern int64_t teclado_blood_set_personalization(uint64_t handle, uint32_t enabled);
 extern void teclado_blood_close(uint64_t handle);
 ```
 
@@ -270,7 +391,7 @@ Runtime helpers generated in the same header: `blood_thread_enter`, `blood_threa
 
 ### Conventions and return codes
 
-- All text inputs (`dir`, `prefix`, `prev`, `current`, `word`, `text`) are validated as **strict UTF-8**
+- All text inputs (`dir`, `prefix`, `prev`, `prev1`, `prev2`, `current`, `word`, `text`) are validated as **strict UTF-8**
   (overlongs, surrogates, truncated sequences, lone continuations and invalid bytes are rejected).
   Invalid UTF-8 or a NUL/relative/empty pack directory returns `-1` without trapping.
 - `teclado_blood_init(pack_dir, len, out_handle)`: loads a pack directory (absolute path), writes the
@@ -278,7 +399,9 @@ Runtime helpers generated in the same header: `blood_thread_enter`, `blood_threa
   `out_handle`, invalid arguments, missing/corrupt/incompatible pack (manifest, rules, lexicon, n-gram
   hashes/sizes/shape) or box allocation failure. On any `-1` path `*out_handle` is not written. The
   handle is an opaque raw token (its bits are not a pointer or a public id) and must be passed unchanged
-  to `predict`, `next_words`, `autocorrect`, `suggest`, `suggest_ex` and `close`; there is no masking or reconstruction in the ABI.
+  to `predict`, `next_words`, `autocorrect`, `suggest`, `suggest_ex`, `suggest_ex_ctx`, `is_known`,
+  `user_add`, `user_clear`, `learn`, `learn_clear`, `set_personalization` and `close`; there is no
+  masking or reconstruction in the ABI.
   A `NULL` `out_handle` returns `-1` without trapping.
 - `teclado_blood_predict(handle, prefix, out, out_len)`: writes candidate words as UTF-8 lines separated
   by `\n` (no trailing newline). Returns the number of bytes written (`> 0`), `0` when no candidate fits
@@ -310,22 +433,55 @@ Runtime helpers generated in the same header: `blood_thread_enter`, `blood_threa
   prev), and `-2` when the complete wire does not fit `out_len` (buffer untouched). Internal encoding
   is capped at 8,192 bytes at a complete-line boundary; packing truncates only whole lines. The old
   `suggest`/`predict`/`autocorrect`/`next_words` contracts are unchanged.
+- `teclado_blood_suggest_ex_ctx(handle, word, word_len, prev1, prev1_len, prev2, prev2_len,
+  max_edits, want_autocorrect, out, out_len)`: contextual extended suggestions with the same wire
+  (`kind\ttext\tscore\tauto\n`, `C`/`S`/`P`, max 3/3/10), ordering, 8,192-byte cap, return codes and
+  buffer rules as `suggest_ex`. `prev1` is the nearest previous word and `prev2` the older one; each
+  may be `(NULL, 0)` or an empty slice for no context, and `prev2` is ignored when `prev1` is empty.
+  Invalid UTF-8 in `word`, `prev1` or `prev2` returns `-1`; `-2` leaves `out` untouched; `C`/`S`/`auto`
+  keep the `prev1` semantics while `P` uses the bigram/trigram fusion above. The old
+  `teclado_blood_suggest_ex` contract and output are unchanged.
+- `teclado_blood_is_known(handle, word, word_len)`: returns `1` when `word` is known by the pack or,
+  while personalization is enabled, by the user dictionary; `0` for an empty or invalid token, a valid
+  token not in the lexicon, or a user word while personalization is disabled; `-1` for an
+  invalid/closed handle or invalid UTF-8. It never writes output and never traps.
+- `teclado_blood_user_add(handle, word, word_len)`: returns `0` after adding or accepting a no-op
+  (already known by the pack or already present by folded key); `-1` on invalid token/lengths over 32
+  scalars or 128 bytes, reaching the 2000-word cap for a new key, disabled personalization, invalid or
+  closed handle, or invalid UTF-8. Rejected calls leave the dictionary unchanged.
+- `teclado_blood_user_clear(handle)`: returns `0` after emptying the user dictionary (learned rows
+  stay), `-1` for an invalid/closed handle. It also works while personalization is disabled.
+- `teclado_blood_learn(handle, prev2, prev2_len, prev1, prev1_len, next, next_len, delta)`: returns `0`
+  on success; `-1` on invalid tokens/lengths, `delta` outside `1..=1_000_000`, disabled
+  personalization, invalid/closed handle, or invalid UTF-8 in any token. `prev2` may be an empty slice
+  `(NULL, 0)` or zero-length buffer for a bigram; `prev1` and `next` must be non-empty. Rejected calls
+  do not mutate learned rows.
+- `teclado_blood_learn_clear(handle)`: returns `0` after emptying learned rows (user words stay), `-1`
+  for an invalid/closed handle. It also works while personalization is disabled.
+- `teclado_blood_set_personalization(handle, enabled)`: `enabled != 0` enables both personal layers,
+  `0` disables them (reads ignore both layers and `user_add`/`learn` return `-1`; stored data is
+  retained for re-enabling). Returns `0` on success, `-1` for an invalid/closed handle.
 - Output buffers are caller-provided and are never written past `out_len`; there is no NUL terminator
   and no implicit size prefix. On `-2` the output buffer is untouched.
 - `teclado_blood_close(handle)`: releases the engine box using the raw handle. It is idempotent and
-  non-trapping for `0`, invalid, already-closed and double-closed handles. Calling
-  `predict`/`next_words`/`autocorrect`/`suggest`/`suggest_ex` after `close` returns `-1`.
+  non-trapping for `0`, invalid, already-closed and double-closed handles. Calling any other exported
+  function (`predict`, `next_words`, `autocorrect`, `suggest`, `suggest_ex`, `suggest_ex_ctx`,
+  `is_known`, `user_add`, `user_clear`, `learn`, `learn_clear`, `set_personalization`) after `close`
+  returns `-1` (except `close` itself, which stays a no-op).
 
 ### Threading and safety
 
 - Handles are raw `std.hot` thread-pinned opaque tokens passed unchanged across the C ABI. Use
   `teclado_blood_init` and every handle call on the **same OS thread**; foreign threads must call
-  `blood_thread_enter()` before calling the ABI and `blood_thread_leave()` before exiting. The engine
-  itself is immutable after load; the C ABI 0.1.0 is specified for serialized single-thread use (no
-  concurrent calls on the same handle).
+  `blood_thread_enter()` before calling the ABI and `blood_thread_leave()` before exiting. The pack
+  data is immutable after load, but the engine is no longer immutable after load: `user_add`,
+  `user_clear`, `learn`, `learn_clear` and `set_personalization` mutate the engine box. The C ABI is
+  specified for serialized single-thread use (no concurrent calls on the same handle, including a
+  reader racing a mutator); callers must synchronize externally if they touch one handle from several
+  threads.
 - Invalid handles, zero handles, stale/double-closed handles, a `NULL` `out_handle`, invalid UTF-8,
-  small buffers and bad pack directories are handled without traps; the trap helpers in the header stay
-  at `0` after these paths.
+  small buffers, invalid tokens/deltas, full user/learned caps, disabled personalization and bad pack
+  directories are handled without traps; the trap helpers in the header stay at `0` after these paths.
 
 ### Build commands
 
@@ -340,27 +496,39 @@ clang -std=c11 -Wall -Wextra -Werror driver.c libteclado_blood_host.so -o driver
 Android arm64 (from `teclado_blood_core/`):
 
 ```sh
-ANDROID_NDK_HOME=/opt/android-sdk/ndk/28.2.13676358 \
+ANDROID_NDK_HOME=<ndk-r28c-install> \
   blood --db <tmp-db> build teclado_blood_core --emit cdylib \
   --emit-header build/teclado_blood.h --target android-arm64 \
   -o build/libteclado_blood.so
 ```
 
-Resulting artifact properties (measured 2026-12-25 with Blood 0.0.21, `#ecd70744`):
+Resulting artifact properties (measured 2026-12-26 with Blood 0.0.21, `#ecd70744` for the
+arm64 build and default Blood 0.0.23 for the host build; sources revalidated under both
+toolchains: `load`/`check` ok, tests 55/55, `lint` 0 findings, eval 241/241, `bun
+scripts/validate_packs.ts` 3 packs ok):
 
-- `build/libteclado_blood.so`: 421,952 bytes, SHA-256
-  `125c11b8b203a922e221351bcc28d62fc173434228a4c11771cb8b40ec25bd6f`; ELF 64-bit LSB shared
+- Android arm64 `libteclado_blood.so`: 475,936 bytes, SHA-256
+  `b3f9e2686f40d021ecf852df23b3c3b1974cfda3d64aba9a2f1ed4258a15465a`; ELF 64-bit LSB shared
   object, ARM aarch64, dynamically linked, for Android 28, NDK r28c, stripped; SONAME
-  `libteclado_blood.so`; LOAD segments aligned `0x4000`; exported:
-  `teclado_blood_{init,predict,next_words,autocorrect,suggest,suggest_ex,close}` plus the runtime
-  helpers `blood_{thread_enter,thread_leave,last_trap_code,last_trap_msg,cdylib_last_trap}`.
-- `build/teclado_blood.h`: 2,575 bytes, SHA-256
-  `58cda49b792e500b937ecdc3ba25a340791f7e539d67688693a629d3899e9ed1`; generated header,
-  identical to the host header for the same source.
-- Reproducibility: rebuilding in a clean copy with the same output basenames
-  (`teclado_blood.h`, `libteclado_blood.so`) produced byte-identical files (same SHA-256); the
-  header include guard derives from the output file name, so a different basename changes only the
-  guard lines.
+  `libteclado_blood.so`; 4 LOAD segments aligned `0x4000`; 19 dynamic defined symbols: the 14
+  `teclado_blood_{init,predict,next_words,autocorrect,suggest,suggest_ex,suggest_ex_ctx,is_known,
+  user_add,user_clear,learn,learn_clear,set_personalization,close}` plus the runtime helpers
+  `blood_{thread_enter,thread_leave,last_trap_code,last_trap_msg,cdylib_last_trap}`.
+- Host x86_64 `libteclado_blood_host.so`: 531,872 bytes, SHA-256
+  `e68a0d70ef23f4372f70630e370c793fd463d4dbebd65ef41955ea635ab72b67`; same exported symbols and
+  header declarations.
+- `teclado_blood.h`: 3,444 bytes, SHA-256
+  `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f`; generated header, byte-identical
+  between the host and arm64 builds for the same source.
+- Reproducibility: rebuilding twice with the same output basenames
+  (`teclado_blood.h`, `libteclado_blood.so`, `libteclado_blood_host.so`) produced byte-identical
+  files for host and arm64 (same SHA-256, `cmp` exit 0 for libraries and headers); the header include
+  guard derives from the output file name, so a different basename changes only the guard lines.
+- C driver check: a temporary C11 driver (`clang -std=c11 -Wall -Wextra -Werror`) linked against
+  the host library exercises the six new ABI functions with positive, no-op, boundary, invalid UTF-8,
+  invalid/zero/closed handle, clear-separation and disable/re-enable cases; it reports
+  `driver: PASS (6 new ABI functions, trap code 0)` with `blood_last_trap_code()` and
+  `blood_cdylib_last_trap()` both `0`.
 
 ### Latency harness
 
@@ -370,6 +538,7 @@ the pack directory suffix (`/es`, `/en`, `/ru`): the ES table covers `predict` (
 `autocorrect` (`perrro`, `hola`), `next_words` (`son`, `recomendaciones`), `suggest` for
 `hol`/`perrro` with `want_autocorrect` 0 and 1, `suggest_ex` for `vion`, `vion` with `prev = un`,
 `holamundo` (want 1 and 0), `vamosalacasa`, `porejemplo` and the valid long word `recomendaciones`,
+`suggest_ex_ctx` for `q` with `prev1 = hola` and for `t` with `prev1 = que`, `prev2 = hola`,
 plus one-keystroke "pulse" comparisons between two-call `predict` + `autocorrect` and one-call
 `suggest`; the EN table mirrors this with `hel`,
 `hello`, `helllo`, `helllo m2` and `next_words(thank, you)`; the RU table mirrors it with Cyrillic
@@ -381,25 +550,27 @@ measurement, not an Android device measurement.
 
 ## Pack artifact and catalog entry
 
-`build/packs/es-0.2.2.zip` is built from the four pack files at archive root (no directory prefix,
+`build/packs/es-0.2.3.zip` is built from the four pack files at archive root (no directory prefix,
 entry order `manifest.json`, `rules.json`, `lexicon.txt`, `ngrams.txt`) with
-`zip -X` (253,027 bytes, SHA-256
-`54d4d16c769fd51f9895afe5a84631fa275f7042002494622bf887f271b820ee`).
+`zip -X` (727,687 bytes, SHA-256
+`cd5b68bc183f13e5ec8e71d0996a380953de4f8883dbaf94707397902652504b`).
 `build/packs/en-0.1.0.zip` (273,436 bytes, SHA-256
 `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb`) and
 `build/packs/ru-0.1.0.zip` (307,024 bytes, SHA-256
 `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746`) use the same layout and
-`zip -X` command. The historical `es-0.2.1.zip` and its JSON remain for reference; the catalog
-points at 0.2.2. Each `build/packs/<id>-<version>.json` is the catalog entry for that version and
-carries the zip size and SHA-256 (`schema_version`, `id`, `version`, `layout`, `file`, `size`,
-`sha256`, `license`, `source`, `attribution`). Rebuilding ES 0.2.2 from the same Tatoeba snapshot
-with `bun scripts/build_pack_data.ts es <spa_sentences.tsv> packs/es` reproduces the payload
-byte-for-byte (`lexicon.txt` 302,352 B, `ngrams.txt` 447,171 B, `manifest.json` 763 B), and
-re-running `zip -X` over the same files reproduces the archive SHA-256; because `zip -X` keeps
-source mtimes, any data edit still requires recomputing `manifest.json` hashes and both artifact
-fields.
+`zip -X` command. The historical `es-0.2.1.zip`/`es-0.2.2.zip` and their JSON remain for reference;
+the catalog points at 0.2.3. Each `build/packs/<id>-<version>.json` is the catalog entry for that
+version and carries the zip size and SHA-256 (`schema_version`, `id`, `version`, `layout`, `file`,
+`size`, `sha256`, `license`, `source`, `attribution`). Rebuilding ES 0.2.3 from the same Tatoeba
+snapshot with `bun scripts/build_pack_data.ts es <spa_sentences.tsv> packs/es` reproduces the payload
+byte-for-byte (`lexicon.txt` 302,352 B, `ngrams.txt` 2,096,687 B, `manifest.json` 764 B), and
+re-running `zip -X` over the same files and pinned mtimes (`touch -d 2026-01-01T00:00:00Z` with
+`TZ=UTC`) reproduces the archive SHA-256; because `zip -X` keeps source mtimes, any data edit still
+requires recomputing `manifest.json` hashes and both artifact fields. The builder writes only
+`lexicon.txt` and `ngrams.txt`; `manifest.json`, the zip and the `build/packs/*.json` artifact are
+generated separately.
 
-## Catalogo y publicacion
+## Catalog and publication
 
 `catalog.json` is the single catalog source (copied byte-for-byte to
 `teclado_blood_app/app/src/main/assets/catalog.json`):
@@ -411,12 +582,12 @@ fields.
     {
       "id": "es",
       "name": "Español",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "layout": "qwerty_es",
-      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.2.2/es-0.2.2.zip",
+      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip",
       "page": "https://github.com/primigenum/bloodboard",
-      "size": 253027,
-      "sha256": "54d4d16c769fd51f9895afe5a84631fa275f7042002494622bf887f271b820ee",
+      "size": 727687,
+      "sha256": "cd5b68bc183f13e5ec8e71d0996a380953de4f8883dbaf94707397902652504b",
       "license": "CC-BY-2.0-FR",
       "source": "Tatoeba spa_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
       "attribution": "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project"
@@ -455,10 +626,10 @@ fields.
   field, `id` matching `[a-z]{2,8}`, `sha256` as 64 lowercase hex characters, `size > 0` and `https`
   URLs for `url` and `page`. Pack order in the catalog is the installed-pack cycle order used by the
   keyboard language switch key and the deterministic active-pack fallback.
-- Release archives are named `<id>-<version>.zip` (`es-0.2.2.zip`, `en-0.1.0.zip`, `ru-0.1.0.zip`)
+- Release archives are named `<id>-<version>.zip` (`es-0.2.3.zip`, `en-0.1.0.zip`, `ru-0.1.0.zip`)
   and uploaded to GitHub Releases under the URL pattern
   `https://github.com/primigenum/bloodboard/releases/download/v<version>/<id>-<version>.zip`
-  (ES uses `v0.2.2`; EN/RU use `v0.1.0`). The `page` points at the project repository.
+  (ES uses `v0.2.3`; EN/RU use `v0.1.0`). The `page` points at the project repository.
 - The import path accepts only archives whose byte size and SHA-256 match a catalog entry (unknown
   hashes are rejected). The zip must contain exactly the four root entries
   `manifest.json`, `rules.json`, `lexicon.txt` and `ngrams.txt` (no directories, duplicates, paths,
@@ -484,12 +655,12 @@ fields.
   archive. Real and declared sizes must match, `manifest.json` must agree with the catalog entry
   (`id`, `version`, `layout`) and every payload file's size and SHA-256. Installation is staged and
   renamed atomically with backup/rollback.
-- The EN/RU release zips above are published in the `primigenum/bloodboard` GitHub
-  releases (`v0.1.0`); the `es-0.2.2.zip` release asset still requires explicit approval
-  and upload once the `v0.2.2` URL exists:
+- The EN/RU release zips (`v0.1.0`) and the ES release zip (`v0.2.3`) are not yet published:
+  both releases are pending explicit approval and upload to the `primigenum/bloodboard` GitHub
+  releases, and their catalog URLs return 404 until then. Once approved, upload them with:
 
 ```sh
-gh release upload v0.2.2 build/packs/es-0.2.2.zip --repo primigenum/bloodboard
+gh release upload v0.2.3 build/packs/es-0.2.3.zip --repo primigenum/bloodboard
 gh release upload v0.1.0 build/packs/en-0.1.0.zip build/packs/ru-0.1.0.zip --repo primigenum/bloodboard
 ```
 
@@ -500,8 +671,8 @@ gh release upload v0.1.0 build/packs/en-0.1.0.zip build/packs/ru-0.1.0.zip --rep
   whitespace/punctuation and `word_chars` lists the accepted scalars. There is no dictionary-based
   segmentation for unsegmented text; `Engine.segment` only partitions a string into known space-less
   words of the same pack and is available to Blood callers, not in the C ABI. `suggest_ex` exposes a
-  separate bounded split DP (`S` suggestions) over 2..4 known words for a glued token, never an
-  automatic split.
+  separate bounded split DP (`S` suggestions) over 2..4 known words for a glued token, restoring
+  lexicon accents/`ñ` per piece, never an automatic split.
 - Right-to-left scripts (Arabic, Hebrew) are out of scope: the engine performs no bidi handling and
   the Android keyboard does not insert bidi controls or reorder key labels; display would depend on
   the text field's own bidi support.
@@ -516,6 +687,8 @@ gh release upload v0.1.0 build/packs/en-0.1.0.zip build/packs/ru-0.1.0.zip --rep
   layout ids fall back to `qwerty_es`.
 - Pack payloads are capped at 2 MiB per file and 4 MiB total; frequencies below the mining top-N
   cutoff are not included.
+- The user dictionary and local learning layers live in engine memory only; the core does not persist
+  them, and each engine starts with both layers empty when loaded.
 
 ## Provenance and license
 

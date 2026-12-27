@@ -261,6 +261,167 @@ pub fn c_suggest_ex(
     wire_write_out(mut out, encoded)
 }
 
+/// Contextual extended suggestions: same wire and return codes as `teclado_blood_suggest_ex`,
+/// with two previous words (`prev1` nearest, `prev2` older); either may be empty or
+/// `(NULL, 0)`. `P` uses bigram/trigram context while `C`/`S`/`auto` keep the `prev1` rules.
+@export("teclado_blood_suggest_ex_ctx")
+pub fn c_suggest_ex_ctx(
+    handle: u64,
+    word: [u8],
+    prev1: [u8],
+    prev2: [u8],
+    max_edits: u32,
+    want_autocorrect: i32,
+    mut out: [u8]
+) -> i64 {
+    let word_str: str = match wire_strict_utf8(word) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let prev1_str: str = match wire_strict_utf8(prev1) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let prev2_str: str = match wire_strict_utf8(prev2) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let encoded: Vec<u8> = match std.hot.try_with_box<Engine, Vec<u8>>(
+        handle,
+        |engine: Engine| -> Vec<u8> {
+            let items: Vec<SuggestExItem> = engine.suggest_ex_ctx(
+                word_str,
+                prev1_str,
+                prev2_str,
+                max_edits.to_u64(),
+                want_autocorrect != 0i32,
+            )
+            encode_suggest_ex(items)
+        },
+    ) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    wire_write_out(mut out, encoded)
+}
+
+/// Word knowledge test: `1` when the word is known by the pack or, with
+/// personalization enabled, by the user dictionary; `0` otherwise (including empty
+/// or invalid tokens); `-1` for an invalid handle or invalid UTF-8.
+@export("teclado_blood_is_known")
+pub fn c_is_known(handle: u64, word: [u8]) -> i64 {
+    let word_str: str = match wire_strict_utf8(word) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    match std.hot.try_with_box<Engine, i64>(
+        handle,
+        |engine: Engine| -> i64 {
+            if engine.is_known(word_str) { 1i64 } else { 0i64 }
+        },
+    ) {
+        .Some(value) => value,
+        .None => -1i64,
+    }
+}
+
+/// Adds a word to the user dictionary: `0` on add or no-op (already known by the
+/// pack or already present by folded key); `-1` on invalid token, length over 32
+/// scalars/128 bytes, 2000-word cap, disabled personalization or invalid handle/UTF-8.
+@export("teclado_blood_user_add")
+pub fn c_user_add(handle: u64, word: [u8]) -> i64 {
+    let word_str: str = match wire_strict_utf8(word) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    match std.hot.try_with_box_mut<Engine, i64>(
+        handle,
+        |mut engine: Engine| -> i64 {
+            engine.user_add(word_str)
+        },
+    ) {
+        .Some(value) => value,
+        .None => -1i64,
+    }
+}
+
+/// Empties the user dictionary (learning rows are kept): `0` on success, `-1` invalid handle.
+@export("teclado_blood_user_clear")
+pub fn c_user_clear(handle: u64) -> i64 {
+    match std.hot.try_with_box_mut<Engine, i64>(
+        handle,
+        |mut engine: Engine| -> i64 {
+            engine.user_clear()
+            0i64
+        },
+    ) {
+        .Some(value) => value,
+        .None => -1i64,
+    }
+}
+
+/// Records a local learning increment for `next` after `(prev2, prev1)`; empty
+/// `prev2` stores a bigram, non-empty `prev2` a trigram. `delta` must be in
+/// `1..=1_000_000`. Returns `0` on success; `-1` on invalid tokens/lengths, invalid
+/// delta, disabled personalization, invalid handle or invalid UTF-8.
+@export("teclado_blood_learn")
+pub fn c_learn(handle: u64, prev2: [u8], prev1: [u8], next: [u8], delta: u32) -> i64 {
+    let prev2_str: str = match wire_strict_utf8(prev2) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let prev1_str: str = match wire_strict_utf8(prev1) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    let next_str: str = match wire_strict_utf8(next) {
+        .Some(value) => value,
+        .None => return -1i64,
+    }
+    match std.hot.try_with_box_mut<Engine, i64>(
+        handle,
+        |mut engine: Engine| -> i64 {
+            engine.learn(prev2_str, prev1_str, next_str, delta.to_u64())
+        },
+    ) {
+        .Some(value) => value,
+        .None => -1i64,
+    }
+}
+
+/// Empties local learning rows (the user dictionary is kept): `0` on success,
+/// `-1` invalid handle.
+@export("teclado_blood_learn_clear")
+pub fn c_learn_clear(handle: u64) -> i64 {
+    match std.hot.try_with_box_mut<Engine, i64>(
+        handle,
+        |mut engine: Engine| -> i64 {
+            engine.learn_clear()
+            0i64
+        },
+    ) {
+        .Some(value) => value,
+        .None => -1i64,
+    }
+}
+
+/// Enables (`enabled != 0`) or disables personal layers. While disabled, reading
+/// entry points ignore both layers and `user_add`/`learn` return `-1`; data stays in
+/// memory and clear calls still work. Returns `0` on success, `-1` invalid handle.
+@export("teclado_blood_set_personalization")
+pub fn c_set_personalization(handle: u64, enabled: u32) -> i64 {
+    match std.hot.try_with_box_mut<Engine, i64>(
+        handle,
+        |mut engine: Engine| -> i64 {
+            engine.set_personalization(enabled != 0u32)
+            0i64
+        },
+    ) {
+        .Some(value) => value,
+        .None => -1i64,
+    }
+}
+
 /// Releases the engine box; safe on `0` and on already-closed or invalid handles.
 @export("teclado_blood_close")
 pub fn c_close(handle: u64) {
