@@ -17,7 +17,7 @@
 
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const MAX_OUT_BYTES = 1 << 20;
 const INITIAL_OUT_BYTES = 65_536;
@@ -88,9 +88,12 @@ function cmpText(a: string, b: string): number {
 
 function main(): void {
     const opts = parseArgs();
-    const rulesPath = join(opts.pack, "rules.json");
-    const lexiconPath = join(opts.pack, "lexicon.txt");
-    const ngramsPath = join(opts.pack, "ngrams.txt");
+    // The C ABI requires an absolute pack directory, while outputs record the
+    // argument as given so a relative path keeps results free of host paths.
+    const packAbs = resolve(opts.pack);
+    const rulesPath = join(packAbs, "rules.json");
+    const lexiconPath = join(packAbs, "lexicon.txt");
+    const ngramsPath = join(packAbs, "ngrams.txt");
     for (const path of [rulesPath, lexiconPath, ngramsPath, opts.heldout, opts.lib]) {
         if (!existsSync(path)) fail(`missing file: ${path}`);
     }
@@ -265,7 +268,7 @@ function main(): void {
     });
     const encoder = new TextEncoder();
     const decoder = new TextDecoder();
-    const dirBytes = encoder.encode(opts.pack);
+    const dirBytes = encoder.encode(packAbs);
     const handleBuf = new BigUint64Array(1);
     const enterRc = lib.symbols.blood_thread_enter();
     if (enterRc !== 0) fail(`blood_thread_enter returned ${enterRc}`);

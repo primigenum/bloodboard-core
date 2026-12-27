@@ -1,0 +1,988 @@
+{
+  "schema_version": 1,
+  "seed": 20261225,
+  "language": "es",
+  "alphabet_size": 27,
+  "bits_per_keystroke": 4.754887502163468,
+  "lib_sha256": "d0895e2a8c4dc902f17f9f371e8583bc3fb36a5d6413f4f9fc285ad5d33b97a2",
+  "pack": {
+    "lexicon_sha256": "85030db7c4afa922c4ffe962415d1be2ec04772d26f554f04f1ec46a0cbcdbed",
+    "rules_sha256": "324cad9d62d3b93461b83e6291a429176efdb1a12ca0004b49b30d12b91714b5",
+    "ngrams_sha256": "3d71f2cd94e038607ab4eb4c51c1e0ee43aecf6a3314501e0673e8ecbfac28f1",
+    "lexicon_words": 25509
+  },
+  "definitions": {
+    "api": "teclado_blood_suggest_ex (context/contextCtx blocks use prev; contextCtx uses teclado_blood_suggest_ex_ctx)",
+    "autoCorrect": "auto fired and auto text equals the original word",
+    "autoFalse": "auto fired and auto text differs from the original word",
+    "validMarks": "for validStripped/validTildes, auto restoring marks with identical NFD-stripped letters is allowed",
+    "keystrokes_saved": "OSA distance on raw surfaces between input and accepted auto text, summed over correct autos",
+    "bits_saved": "keystrokes_saved * log2(alphabet_size)",
+    "bad_auto_keystrokes": "OSA distance on raw surfaces between input and wrong auto text, summed over autoBAD cases",
+    "contextual_block": "1-edit set with prev1=context and empty prev2 via suggest_ex_ctx"
+  },
+  "datasets": {
+    "oneEdit": {
+      "overall": {
+        "total": 500,
+        "cNonEmpty": 457,
+        "origTop1": 342,
+        "origTop3": 428,
+        "auto": 341,
+        "autoCorrect": 310,
+        "autoFalse": 31,
+        "autoFalseRatePct": 6.2,
+        "autoRatePct": 68.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 310,
+        "autoBitsSaved": 1474.0151,
+        "badAutoKeystrokes": 38
+      },
+      "perBase": {
+        "4": {
+          "total": 100,
+          "cNonEmpty": 74,
+          "origTop1": 43,
+          "origTop3": 67,
+          "auto": 43,
+          "autoCorrect": 32,
+          "autoFalse": 11,
+          "autoFalseRatePct": 11,
+          "autoRatePct": 43,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 32,
+          "autoBitsSaved": 152.1564,
+          "badAutoKeystrokes": 13
+        },
+        "5": {
+          "total": 100,
+          "cNonEmpty": 92,
+          "origTop1": 59,
+          "origTop3": 79,
+          "auto": 57,
+          "autoCorrect": 49,
+          "autoFalse": 8,
+          "autoFalseRatePct": 8,
+          "autoRatePct": 56.99999999999999,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 49,
+          "autoBitsSaved": 232.9895,
+          "badAutoKeystrokes": 8
+        },
+        "6": {
+          "total": 100,
+          "cNonEmpty": 94,
+          "origTop1": 68,
+          "origTop3": 88,
+          "auto": 68,
+          "autoCorrect": 61,
+          "autoFalse": 7,
+          "autoFalseRatePct": 7.000000000000001,
+          "autoRatePct": 68,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 61,
+          "autoBitsSaved": 290.0481,
+          "badAutoKeystrokes": 10
+        },
+        "7": {
+          "total": 100,
+          "cNonEmpty": 97,
+          "origTop1": 76,
+          "origTop3": 94,
+          "auto": 77,
+          "autoCorrect": 74,
+          "autoFalse": 3,
+          "autoFalseRatePct": 3,
+          "autoRatePct": 77,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 74,
+          "autoBitsSaved": 351.8617,
+          "badAutoKeystrokes": 5
+        },
+        "10": {
+          "total": 100,
+          "cNonEmpty": 100,
+          "origTop1": 96,
+          "origTop3": 100,
+          "auto": 96,
+          "autoCorrect": 94,
+          "autoFalse": 2,
+          "autoFalseRatePct": 2,
+          "autoRatePct": 96,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 94,
+          "autoBitsSaved": 446.9594,
+          "badAutoKeystrokes": 2
+        }
+      },
+      "badAutos": [
+        {
+          "input": "veqs",
+          "original": "veas",
+          "autoText": "ves"
+        },
+        {
+          "input": "ffto",
+          "original": "feto",
+          "autoText": "foto"
+        },
+        {
+          "input": "arwe",
+          "original": "arde",
+          "autoText": "arte"
+        },
+        {
+          "input": "daao",
+          "original": "dado",
+          "autoText": "dato"
+        },
+        {
+          "input": "pkar",
+          "original": "piar",
+          "autoText": "par"
+        },
+        {
+          "input": "lgeo",
+          "original": "lego",
+          "autoText": "leo"
+        },
+        {
+          "input": "vioté",
+          "original": "voté",
+          "autoText": "viste"
+        },
+        {
+          "input": "obro",
+          "original": "abro",
+          "autoText": "otro"
+        },
+        {
+          "input": "vesi",
+          "original": "veis",
+          "autoText": "ves"
+        },
+        {
+          "input": "ctan",
+          "original": "atan",
+          "autoText": "tan"
+        },
+        {
+          "input": "omas",
+          "original": "olas",
+          "autoText": "más"
+        },
+        {
+          "input": "tapes",
+          "original": "topes",
+          "autoText": "tales"
+        },
+        {
+          "input": "miqad",
+          "original": "mirad",
+          "autoText": "mitad"
+        },
+        {
+          "input": "ndas",
+          "original": "andas",
+          "autoText": "das"
+        },
+        {
+          "input": "taón",
+          "original": "tacón",
+          "autoText": "tan"
+        },
+        {
+          "input": "votal",
+          "original": "vocal",
+          "autoText": "total"
+        },
+        {
+          "input": "dijar",
+          "original": "lijar",
+          "autoText": "dejar"
+        },
+        {
+          "input": "paswa",
+          "original": "pasta",
+          "autoText": "pasa"
+        },
+        {
+          "input": "ltro",
+          "original": "litro",
+          "autoText": "otro"
+        },
+        {
+          "input": "bóeda",
+          "original": "bóveda",
+          "autoText": "boda"
+        },
+        {
+          "input": "eslav",
+          "original": "eslavo",
+          "autoText": "eslava"
+        },
+        {
+          "input": "usarn",
+          "original": "usaron",
+          "autoText": "usar"
+        },
+        {
+          "input": "siguse",
+          "original": "sigues",
+          "autoText": "sigue"
+        },
+        {
+          "input": "cueda",
+          "original": "cuerda",
+          "autoText": "queda"
+        },
+        {
+          "input": "pervio",
+          "original": "previo",
+          "autoText": "perdió"
+        },
+        {
+          "input": "exitor",
+          "original": "editor",
+          "autoText": "éxito"
+        },
+        {
+          "input": "ayudaér",
+          "original": "ayudaré",
+          "autoText": "ayudar"
+        },
+        {
+          "input": "parcia",
+          "original": "parcial",
+          "autoText": "parecía"
+        },
+        {
+          "input": "atoras",
+          "original": "autoras",
+          "autoText": "atrás"
+        },
+        {
+          "input": "desperaba",
+          "original": "despertaba",
+          "autoText": "esperaba"
+        }
+      ]
+    },
+    "twoEdit": {
+      "overall": {
+        "total": 300,
+        "cNonEmpty": 243,
+        "origTop1": 146,
+        "origTop3": 195,
+        "auto": 50,
+        "autoCorrect": 19,
+        "autoFalse": 31,
+        "autoFalseRatePct": 10.333333333333334,
+        "autoRatePct": 16.666666666666664,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 19,
+        "autoBitsSaved": 90.3429,
+        "badAutoKeystrokes": 33
+      },
+      "perBase": {
+        "6": {
+          "total": 100,
+          "cNonEmpty": 63,
+          "origTop1": 29,
+          "origTop3": 36,
+          "auto": 26,
+          "autoCorrect": 8,
+          "autoFalse": 18,
+          "autoFalseRatePct": 18,
+          "autoRatePct": 26,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 8,
+          "autoBitsSaved": 38.0391,
+          "badAutoKeystrokes": 19
+        },
+        "7": {
+          "total": 100,
+          "cNonEmpty": 80,
+          "origTop1": 44,
+          "origTop3": 62,
+          "auto": 18,
+          "autoCorrect": 6,
+          "autoFalse": 12,
+          "autoFalseRatePct": 12,
+          "autoRatePct": 18,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 6,
+          "autoBitsSaved": 28.5293,
+          "badAutoKeystrokes": 13
+        },
+        "10": {
+          "total": 100,
+          "cNonEmpty": 100,
+          "origTop1": 73,
+          "origTop3": 97,
+          "auto": 6,
+          "autoCorrect": 5,
+          "autoFalse": 1,
+          "autoFalseRatePct": 1,
+          "autoRatePct": 6,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 5,
+          "autoBitsSaved": 23.7744,
+          "badAutoKeystrokes": 1
+        }
+      },
+      "badAutos": [
+        {
+          "input": "sags",
+          "original": "salgas",
+          "autoText": "saga"
+        },
+        {
+          "input": "cíiva",
+          "original": "cínica",
+          "autoText": "chiva"
+        },
+        {
+          "input": "tóxis",
+          "original": "tóxica",
+          "autoText": "taxis"
+        },
+        {
+          "input": "ostfa",
+          "original": "estafa",
+          "autoText": "ostra"
+        },
+        {
+          "input": "cutro",
+          "original": "cuarto",
+          "autoText": "cuatro"
+        },
+        {
+          "input": "bbnca",
+          "original": "blanca",
+          "autoText": "banca"
+        },
+        {
+          "input": "medird",
+          "original": "medida",
+          "autoText": "medir"
+        },
+        {
+          "input": "lcogí",
+          "original": "escogí",
+          "autoText": "cogí"
+        },
+        {
+          "input": "qedio",
+          "original": "medios",
+          "autoText": "medio"
+        },
+        {
+          "input": "cabeña",
+          "original": "cabrea",
+          "autoText": "cabeza"
+        },
+        {
+          "input": "brsasa",
+          "original": "brasas",
+          "autoText": "brasa"
+        },
+        {
+          "input": "chocno",
+          "original": "chocan",
+          "autoText": "chocó"
+        },
+        {
+          "input": "seron",
+          "original": "sereno",
+          "autoText": "serán"
+        },
+        {
+          "input": "apagse",
+          "original": "apagas",
+          "autoText": "apague"
+        },
+        {
+          "input": "acmbes",
+          "original": "acaben",
+          "autoText": "acabes"
+        },
+        {
+          "input": "eanen",
+          "original": "canten",
+          "autoText": "ganen"
+        },
+        {
+          "input": "ples",
+          "original": "pieles",
+          "autoText": "les"
+        },
+        {
+          "input": "tentga",
+          "original": "tengan",
+          "autoText": "tenga"
+        },
+        {
+          "input": "mereeco",
+          "original": "merecer",
+          "autoText": "merezco"
+        },
+        {
+          "input": "murtes",
+          "original": "muertes",
+          "autoText": "martes"
+        },
+        {
+          "input": "tijena",
+          "original": "tijeras",
+          "autoText": "tijera"
+        },
+        {
+          "input": "escajsa",
+          "original": "escalas",
+          "autoText": "escasa"
+        },
+        {
+          "input": "krazón",
+          "original": "corazón",
+          "autoText": "razón"
+        },
+        {
+          "input": "qmitas",
+          "original": "ramitas",
+          "autoText": "quitas"
+        },
+        {
+          "input": "haybita",
+          "original": "habitan",
+          "autoText": "habita"
+        },
+        {
+          "input": "resuitan",
+          "original": "repitan",
+          "autoText": "resultan"
+        },
+        {
+          "input": "nñoble",
+          "original": "innoble",
+          "autoText": "noble"
+        },
+        {
+          "input": "sadrna",
+          "original": "sardina",
+          "autoText": "sarna"
+        },
+        {
+          "input": "aerrera",
+          "original": "arredra",
+          "autoText": "perrera"
+        },
+        {
+          "input": "lautimo",
+          "original": "autismo",
+          "autoText": "lastimó"
+        }
+      ]
+    },
+    "validExact": {
+      "overall": {
+        "total": 200,
+        "cNonEmpty": 0,
+        "origTop1": 0,
+        "origTop3": 0,
+        "auto": 0,
+        "autoCorrect": 0,
+        "autoFalse": 0,
+        "autoFalseRatePct": 0,
+        "autoRatePct": 0,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 0,
+        "autoBitsSaved": 0,
+        "badAutoKeystrokes": 0
+      },
+      "badAutos": []
+    },
+    "validStripped": {
+      "overall": {
+        "total": 200,
+        "cNonEmpty": 34,
+        "origTop1": 33,
+        "origTop3": 33,
+        "auto": 34,
+        "autoCorrect": 33,
+        "autoFalse": 0,
+        "autoFalseRatePct": 0,
+        "autoRatePct": 17,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 34,
+        "autoBitsSaved": 161.6662,
+        "badAutoKeystrokes": 0
+      },
+      "badAutos": []
+    },
+    "validTildes": {
+      "overall": {
+        "total": 200,
+        "cNonEmpty": 32,
+        "origTop1": 32,
+        "origTop3": 32,
+        "auto": 32,
+        "autoCorrect": 32,
+        "autoFalse": 0,
+        "autoFalseRatePct": 0,
+        "autoRatePct": 16,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 33,
+        "autoBitsSaved": 156.9113,
+        "badAutoKeystrokes": 0
+      },
+      "badAutos": []
+    },
+    "context": {
+      "el": {
+        "total": 500,
+        "cNonEmpty": 457,
+        "origTop1": 342,
+        "origTop3": 428,
+        "auto": 370,
+        "autoCorrect": 315,
+        "autoFalse": 55,
+        "autoFalseRatePct": 11,
+        "autoRatePct": 74,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 315,
+        "autoBitsSaved": 1497.7896,
+        "badAutoKeystrokes": 69
+      },
+      "la": {
+        "total": 500,
+        "cNonEmpty": 457,
+        "origTop1": 342,
+        "origTop3": 428,
+        "auto": 355,
+        "autoCorrect": 312,
+        "autoFalse": 43,
+        "autoFalseRatePct": 8.6,
+        "autoRatePct": 71,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 312,
+        "autoBitsSaved": 1483.5249,
+        "badAutoKeystrokes": 52
+      },
+      "un": {
+        "total": 500,
+        "cNonEmpty": 457,
+        "origTop1": 342,
+        "origTop3": 428,
+        "auto": 355,
+        "autoCorrect": 312,
+        "autoFalse": 43,
+        "autoFalseRatePct": 8.6,
+        "autoRatePct": 71,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 312,
+        "autoBitsSaved": 1483.5249,
+        "badAutoKeystrokes": 52
+      },
+      "una": {
+        "total": 500,
+        "cNonEmpty": 457,
+        "origTop1": 342,
+        "origTop3": 428,
+        "auto": 354,
+        "autoCorrect": 313,
+        "autoFalse": 41,
+        "autoFalseRatePct": 8.200000000000001,
+        "autoRatePct": 70.8,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 313,
+        "autoBitsSaved": 1488.2798,
+        "badAutoKeystrokes": 50
+      },
+      "de": {
+        "total": 500,
+        "cNonEmpty": 457,
+        "origTop1": 342,
+        "origTop3": 428,
+        "auto": 366,
+        "autoCorrect": 315,
+        "autoFalse": 51,
+        "autoFalseRatePct": 10.2,
+        "autoRatePct": 73.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 315,
+        "autoBitsSaved": 1497.7896,
+        "badAutoKeystrokes": 62
+      },
+      "que": {
+        "total": 500,
+        "cNonEmpty": 457,
+        "origTop1": 342,
+        "origTop3": 428,
+        "auto": 364,
+        "autoCorrect": 317,
+        "autoFalse": 47,
+        "autoFalseRatePct": 9.4,
+        "autoRatePct": 72.8,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 317,
+        "autoBitsSaved": 1507.2993,
+        "badAutoKeystrokes": 59
+      }
+    },
+    "contextCtx": {
+      "el": {
+        "total": 500,
+        "cNonEmpty": 475,
+        "origTop1": 342,
+        "origTop3": 432,
+        "auto": 370,
+        "autoCorrect": 315,
+        "autoFalse": 55,
+        "autoFalseRatePct": 11,
+        "autoRatePct": 74,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 315,
+        "autoBitsSaved": 1497.7896,
+        "badAutoKeystrokes": 69
+      },
+      "la": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 343,
+        "origTop3": 431,
+        "auto": 355,
+        "autoCorrect": 312,
+        "autoFalse": 43,
+        "autoFalseRatePct": 8.6,
+        "autoRatePct": 71,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 312,
+        "autoBitsSaved": 1483.5249,
+        "badAutoKeystrokes": 52
+      },
+      "un": {
+        "total": 500,
+        "cNonEmpty": 468,
+        "origTop1": 344,
+        "origTop3": 431,
+        "auto": 355,
+        "autoCorrect": 312,
+        "autoFalse": 43,
+        "autoFalseRatePct": 8.6,
+        "autoRatePct": 71,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 312,
+        "autoBitsSaved": 1483.5249,
+        "badAutoKeystrokes": 52
+      },
+      "una": {
+        "total": 500,
+        "cNonEmpty": 466,
+        "origTop1": 342,
+        "origTop3": 428,
+        "auto": 354,
+        "autoCorrect": 313,
+        "autoFalse": 41,
+        "autoFalseRatePct": 8.200000000000001,
+        "autoRatePct": 70.8,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 313,
+        "autoBitsSaved": 1488.2798,
+        "badAutoKeystrokes": 50
+      },
+      "de": {
+        "total": 500,
+        "cNonEmpty": 474,
+        "origTop1": 343,
+        "origTop3": 433,
+        "auto": 366,
+        "autoCorrect": 315,
+        "autoFalse": 51,
+        "autoFalseRatePct": 10.2,
+        "autoRatePct": 73.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 315,
+        "autoBitsSaved": 1497.7896,
+        "badAutoKeystrokes": 62
+      },
+      "que": {
+        "total": 500,
+        "cNonEmpty": 475,
+        "origTop1": 342,
+        "origTop3": 431,
+        "auto": 364,
+        "autoCorrect": 317,
+        "autoFalse": 47,
+        "autoFalseRatePct": 9.4,
+        "autoRatePct": 72.8,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 317,
+        "autoBitsSaved": 1507.2993,
+        "badAutoKeystrokes": 59
+      }
+    },
+    "splits": {
+      "total": 200,
+      "exact": 199,
+      "sGenerated": 200,
+      "noAuto": 200,
+      "neverAuto": 200,
+      "noneKnown": 200,
+      "failures": [
+        {
+          "input": "planesperoarte",
+          "expected": "plan espero arte",
+          "first": "planes pero arte",
+          "count": 1,
+          "exact": false,
+          "anyAuto": false,
+          "knows": false,
+          "sAuto": false
+        }
+      ]
+    },
+    "case_counts": {
+      "oneEdit": 500,
+      "twoEdit": 300,
+      "validExact": 200,
+      "validStripped": 200,
+      "validTildes": 200,
+      "splits": 200,
+      "contextVariant": 3000,
+      "contextCtxVariant": 3000,
+      "unique_cases": 1600,
+      "generated_assertions": 7600
+    }
+  },
+  "fixed": {
+    "buenosdias": [
+      {
+        "kind": "S",
+        "text": "buenos días",
+        "auto": false
+      }
+    ],
+    "holamundo": [
+      {
+        "kind": "S",
+        "text": "hola mundo",
+        "auto": false
+      }
+    ],
+    "vamosalacasa": [
+      {
+        "kind": "S",
+        "text": "vamos a la casa",
+        "auto": false
+      }
+    ],
+    "porejemplo": [
+      {
+        "kind": "S",
+        "text": "por ejemplo",
+        "auto": false
+      }
+    ],
+    "megustaelteclado": [
+      {
+        "kind": "S",
+        "text": "me gusta el teclado",
+        "auto": false
+      }
+    ],
+    "porfavor": [
+      {
+        "kind": "P",
+        "text": "porfavor",
+        "auto": false
+      }
+    ],
+    "cancion": [
+      {
+        "kind": "C",
+        "text": "canción",
+        "auto": true
+      },
+      {
+        "kind": "C",
+        "text": "sanción",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "acción",
+        "auto": false
+      },
+      {
+        "kind": "P",
+        "text": "canción",
+        "auto": false
+      },
+      {
+        "kind": "P",
+        "text": "canciones",
+        "auto": false
+      }
+    ],
+    "nino": [
+      {
+        "kind": "C",
+        "text": "niño",
+        "auto": true
+      },
+      {
+        "kind": "C",
+        "text": "vino",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "sino",
+        "auto": false
+      },
+      {
+        "kind": "P",
+        "text": "niños",
+        "auto": false
+      },
+      {
+        "kind": "P",
+        "text": "niño",
+        "auto": false
+      }
+    ],
+    "musica": [
+      {
+        "kind": "C",
+        "text": "música",
+        "auto": true
+      },
+      {
+        "kind": "C",
+        "text": "músico",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "musical",
+        "auto": false
+      },
+      {
+        "kind": "P",
+        "text": "música",
+        "auto": false
+      }
+    ],
+    "pinguino": [
+      {
+        "kind": "C",
+        "text": "pingüino",
+        "auto": true
+      },
+      {
+        "kind": "C",
+        "text": "pingüinos",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "ninguno",
+        "auto": false
+      },
+      {
+        "kind": "P",
+        "text": "pingüinos",
+        "auto": false
+      },
+      {
+        "kind": "P",
+        "text": "pingüino",
+        "auto": false
+      }
+    ],
+    "vion": [
+      {
+        "kind": "C",
+        "text": "avión",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "vino",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "vio",
+        "auto": false
+      }
+    ],
+    "cancion_top1": "canción",
+    "cancion_auto": true,
+    "nino_top1": "niño",
+    "nino_auto": true,
+    "musica_top1": "música",
+    "musica_auto": true,
+    "pinguino_top1": "pingüino",
+    "pinguino_auto": true,
+    "vionByPrev": {
+      "": [
+        {
+          "text": "avión",
+          "auto": false
+        },
+        {
+          "text": "vino",
+          "auto": false
+        },
+        {
+          "text": "vio",
+          "auto": false
+        }
+      ],
+      "un": [
+        {
+          "text": "avión",
+          "auto": true
+        },
+        {
+          "text": "vino",
+          "auto": false
+        },
+        {
+          "text": "vio",
+          "auto": false
+        }
+      ],
+      "el": [
+        {
+          "text": "avión",
+          "auto": false
+        },
+        {
+          "text": "vino",
+          "auto": false
+        },
+        {
+          "text": "vio",
+          "auto": false
+        }
+      ],
+      "la": [
+        {
+          "text": "avión",
+          "auto": false
+        },
+        {
+          "text": "vino",
+          "auto": false
+        },
+        {
+          "text": "vio",
+          "auto": false
+        }
+      ]
+    }
+  }
+}

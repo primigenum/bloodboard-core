@@ -1,13 +1,19 @@
 // Deterministic train/heldout split for next-word evaluation on Tatoeba exports.
 //
 // Usage (from teclado_blood_core/):
-//   bun scripts/prepare_nextword_eval.ts <es|en|ru> <sentences.tsv> <output_dir> [--heldout-permille N]
+//   bun scripts/prepare_nextword_eval.ts <es|en|ru> <sentences.tsv> <output_dir>
+//     [--heldout-permille N] [--decontaminate-shingles]
 //
 // The split is a pure function of the normalized sentence text: sha256(sentence)
 // first 32 bits modulo 1000 below the threshold goes to heldout. No timestamps or
 // randomness are written, so two runs produce byte-identical outputs. Exact
 // duplicate sentences are collapsed before splitting so one sentence can never
 // appear in both train and heldout.
+//
+// With --decontaminate-shingles, heldout sentences sharing any 5-token lowercase
+// shingle with a train sentence are dropped (same shingle definition as
+// audit_nextword_leak.ts); train is unchanged, so the audit must show zero shared
+// shingles for the decontaminated heldout.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -15,6 +21,7 @@ import { join, resolve } from "node:path";
 const LANG_CODES: Record<string, string> = { es: "spa", en: "eng", ru: "rus" };
 const DEFAULT_HELDOUT_PERMILLE = 9;
 const MAX_SENTENCES = 3_000_000;
+const DECONTAMINATE_SHINGLE_TOKENS = 5;
 
 interface RulesJson {
     word_chars: string;
@@ -34,10 +41,11 @@ function sha256Hex(text: string): string {
     return new Bun.CryptoHasher("sha256").update(text).digest("hex");
 }
 
-function parseArgs(): { lang: string; input: string; outDir: string; permille: number } {
+function parseArgs(): { lang: string; input: string; outDir: string; permille: number; decontaminate: boolean } {
     const args = Bun.argv.slice(2);
     const positional: string[] = [];
     let permille = DEFAULT_HELDOUT_PERMILLE;
+    let decontaminate = false;
     for (let i = 0; i < args.length; i++) {
         const arg = args[i];
         if (arg === "--heldout-permille") {
@@ -45,6 +53,8 @@ function parseArgs(): { lang: string; input: string; outDir: string; permille: n
             if (!value || !/^\d+$/.test(value)) fail("--heldout-permille requires an integer 0..1000");
             permille = Number.parseInt(value, 10);
             if (permille < 0 || permille > 1000) fail("--heldout-permille must be 0..1000");
+        } else if (arg === "--decontaminate-shingles") {
+            decontaminate = true;
         } else if (arg.startsWith("--")) {
             fail(`unknown option: ${arg}`);
         } else {
@@ -52,15 +62,17 @@ function parseArgs(): { lang: string; input: string; outDir: string; permille: n
         }
     }
     if (positional.length !== 3) {
-        fail("usage: bun scripts/prepare_nextword_eval.ts <es|en|ru> <sentences.tsv> <output_dir> [--heldout-permille N]");
+        fail(
+            "usage: bun scripts/prepare_nextword_eval.ts <es|en|ru> <sentences.tsv> <output_dir> [--heldout-permille N] [--decontaminate-shingles]",
+        );
     }
     const [lang, input, outDir] = positional;
     if (!LANG_CODES[lang]) fail(`unknown language id: ${lang} (expected es, en or ru)`);
-    return { lang, input, outDir, permille };
+    return { lang, input, outDir, permille, decontaminate };
 }
 
 function main(): void {
-    const { lang, input, outDir, permille } = parseArgs();
+    const { lang, input, outDir, permille, decontaminate } = parseArgs();
     if (!existsSync(input)) fail(`missing corpus file: ${input}`);
     const rulesPath = join(import.meta.dir, "..", "packs", lang, "rules.json");
     if (!existsSync(rulesPath)) fail(`missing rules file: ${rulesPath}`);
@@ -186,10 +198,89 @@ function main(): void {
     }
     if (train.length === 0 || heldout.length === 0) fail("split produced an empty partition");
 
-    mkdirSync(outDir, { recursive: true });
     const formatRows = (list: typeof rows): string => list.map((r) => `${r.id}\t${r.code}\t${r.sentence}`).join("\n") + "\n";
+    const rawHeldoutText = formatRows(heldout);
+    let keptHeldout = heldout;
+    let decontamination: {
+        shingle_tokens: number;
+        method: string;
+        raw_heldout_lines: number;
+        raw_heldout_sha256: string;
+        dropped_lines: number;
+        kept_lines: number;
+        shared_shingles_with_train: number;
+        dropped_sentences_with_shared_shingle: number;
+    } | null = null;
+    if (decontaminate) {
+        // Same 5-token lowercase shingle definition as audit_nextword_leak.ts:
+        // EN folds the curly apostrophe to "'" before tokenizing and every
+        // token loses leading/trailing apostrophes.
+        const normalizeApostrophes = lang === "en";
+        const auditTokens = (sentence: string): string[] => {
+            const rawTokens: string[] = [];
+            let current = "";
+            for (const raw of sentence) {
+                const ch = normalizeApostrophes && raw === "\u2019" ? "'" : raw;
+                if (isWordChar(ch)) {
+                    current += ch;
+                } else if (current.length > 0) {
+                    rawTokens.push(current);
+                    current = "";
+                }
+            }
+            if (current.length > 0) rawTokens.push(current);
+            const out: string[] = [];
+            for (const token of rawTokens) {
+                let clean = token;
+                while (clean.startsWith("'")) clean = clean.slice(1);
+                while (clean.endsWith("'")) clean = clean.slice(0, -1);
+                if (clean.length > 0) out.push(clean.toLowerCase());
+            }
+            return out;
+        };
+        const shingleOf = (tokens: string[], start: number): string =>
+            tokens.slice(start, start + DECONTAMINATE_SHINGLE_TOKENS).join("\u0001");
+        const heldoutShingles = new Set<string>();
+        for (const row of heldout) {
+            const tokens = auditTokens(row.sentence);
+            for (let i = 0; i + DECONTAMINATE_SHINGLE_TOKENS <= tokens.length; i++) heldoutShingles.add(shingleOf(tokens, i));
+        }
+        const sharedShingles = new Set<string>();
+        for (const row of train) {
+            const tokens = auditTokens(row.sentence);
+            for (let i = 0; i + DECONTAMINATE_SHINGLE_TOKENS <= tokens.length; i++) {
+                const shingle = shingleOf(tokens, i);
+                if (heldoutShingles.has(shingle)) sharedShingles.add(shingle);
+            }
+        }
+        const hasSharedShingle = (tokens: string[]): boolean => {
+            for (let i = 0; i + DECONTAMINATE_SHINGLE_TOKENS <= tokens.length; i++) {
+                if (sharedShingles.has(shingleOf(tokens, i))) return true;
+            }
+            return false;
+        };
+        let dropped = 0;
+        keptHeldout = [];
+        for (const row of heldout) {
+            if (hasSharedShingle(auditTokens(row.sentence))) dropped += 1;
+            else keptHeldout.push(row);
+        }
+        decontamination = {
+            shingle_tokens: DECONTAMINATE_SHINGLE_TOKENS,
+            method: "drop heldout sentences sharing any lowercased token shingle with a train sentence; train is unchanged",
+            raw_heldout_lines: heldout.length,
+            raw_heldout_sha256: sha256Hex(rawHeldoutText),
+            dropped_lines: dropped,
+            kept_lines: keptHeldout.length,
+            shared_shingles_with_train: sharedShingles.size,
+            dropped_sentences_with_shared_shingle: dropped,
+        };
+        if (keptHeldout.length === 0) fail("decontamination removed every heldout sentence");
+    }
+
+    mkdirSync(outDir, { recursive: true });
     const trainText = formatRows(train);
-    const heldoutText = formatRows(heldout);
+    const heldoutText = formatRows(keptHeldout);
     writeFileSync(join(outDir, "train.tsv"), trainText, "utf8");
     writeFileSync(join(outDir, "heldout.tsv"), heldoutText, "utf8");
 
@@ -220,7 +311,7 @@ function main(): void {
             train: { file: "train.tsv", lines: train.length, bytes: Buffer.byteLength(trainText, "utf8"), sha256: sha256Hex(trainText) },
             heldout: {
                 file: "heldout.tsv",
-                lines: heldout.length,
+                lines: keptHeldout.length,
                 bytes: Buffer.byteLength(heldoutText, "utf8"),
                 sha256: sha256Hex(heldoutText),
             },
@@ -228,6 +319,7 @@ function main(): void {
         overlap: {
             duplicate_sentences_between_train_and_heldout: 0,
         },
+        ...(decontamination ? { decontamination } : {}),
     };
     writeFileSync(join(outDir, "split.json"), JSON.stringify(split, null, 2) + "\n", "utf8");
 
@@ -243,8 +335,14 @@ function main(): void {
     md.push("| Partition | Lines | Bytes | SHA-256 |");
     md.push("| --- | ---: | ---: | --- |");
     md.push(`| train.tsv | ${train.length} | ${split.outputs.train.bytes} | ${split.outputs.train.sha256} |`);
-    md.push(`| heldout.tsv | ${heldout.length} | ${split.outputs.heldout.bytes} | ${split.outputs.heldout.sha256} |`);
+    md.push(`| heldout.tsv | ${keptHeldout.length} | ${split.outputs.heldout.bytes} | ${split.outputs.heldout.sha256} |`);
     md.push("");
+    if (decontamination) {
+        md.push(
+            `- Decontamination: ${decontamination.method} (${decontamination.shingle_tokens}-token shingles); raw heldout ${decontamination.raw_heldout_lines} lines sha256 ${decontamination.raw_heldout_sha256}; dropped ${decontamination.dropped_lines} lines; kept ${decontamination.kept_lines}; shared shingles with train before filtering ${decontamination.shared_shingles_with_train}`,
+        );
+        md.push("");
+    }
     md.push(`Audit: ${JSON.stringify(split.audit)}`);
     md.push("");
     writeFileSync(join(outDir, "split.md"), md.join("\n"), "utf8");
@@ -253,7 +351,8 @@ function main(): void {
     console.log(`input: ${input} sha256=${inputSha} bytes=${split.input.bytes}`);
     console.log(`audit: ${JSON.stringify(split.audit)}`);
     console.log(`train: ${train.length} lines, ${split.outputs.train.bytes} bytes, sha256=${split.outputs.train.sha256}`);
-    console.log(`heldout: ${heldout.length} lines, ${split.outputs.heldout.bytes} bytes, sha256=${split.outputs.heldout.sha256}`);
+    console.log(`heldout: ${keptHeldout.length} lines, ${split.outputs.heldout.bytes} bytes, sha256=${split.outputs.heldout.sha256}`);
+    if (decontamination) console.log(`decontamination: ${JSON.stringify(decontamination)}`);
     console.log(`output: ${resolve(outDir)}`);
 }
 

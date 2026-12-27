@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "label": "k25b-interp-decontam",
+  "language": "en",
+  "pack": {
+    "dir": "packs/en",
+    "lexicon_words": 26207,
+    "ngram_rows": 30049,
+    "one_word_contexts": 2063,
+    "two_word_contexts": 4881,
+    "distinct_next_tokens": 2886,
+    "next_tokens_in_lexicon": 2886,
+    "max_suggestions": 10,
+    "max_candidates_per_context": 1177,
+    "contexts_over_top_limit": 440,
+    "average_unique_candidates_per_context": 4.327332949308755,
+    "average_returned_candidates_per_present_context": 2.4641417050691246,
+    "lexicon_sha256": "d70fb4862f25ff8f35481bc6dcdd43812fe5ec15b9f8b442916e4a6ff8ccf089",
+    "ngrams_sha256": "09a0e0b0fb5c699ef3bd5ad4593efff997542506d350c1237c5c5a63110d4c4a",
+    "rules_sha256": "eebc33469e22c10bf2fa2411f493b6332faaa5e9b15f4354cddea2cb2856311a"
+  },
+  "heldout": {
+    "file": "heldout.tsv",
+    "sha256": "0f7cb60401a6aad1e8c87f5cf251e7af704a68c151f1ee07c28cdf7de898fe35",
+    "sentences": 10061,
+    "tokens": 65697,
+    "truncated_by_limit": false
+  },
+  "harness": {
+    "lib": "libteclado_blood_host.so",
+    "lib_sha256": "d0895e2a8c4dc902f17f9f371e8583bc3fb36a5d6413f4f9fc285ad5d33b97a2",
+    "api": "teclado_blood_next_words",
+    "matching": "exact lowercase token surface equality",
+    "units": {
+      "bigram": "for i>=1: next_words(prev=t[i-1], current=\"\") predicts t[i]",
+      "trigram": "for i>=2: next_words(prev=t[i-2], current=t[i-1]) predicts t[i]; engine backoff to fold(t[i-1])"
+    }
+  },
+  "modes": {
+    "bigram": {
+      "pairs": 55636,
+      "top1": 10.144510748436264,
+      "top3": 18.01890862031778,
+      "recall_at_5": 22.054065712847795,
+      "recall_at_10": 28.26946581350205,
+      "mrr": 0.15310558882166975,
+      "conditional_on_candidates": {
+        "pairs": 55636,
+        "top1": 10.144510748436264,
+        "top3": 18.01890862031778,
+        "recall_at_5": 22.054065712847795,
+        "recall_at_10": 28.26946581350205,
+        "mrr": 0.15310558882166975
+      },
+      "empty_pairs": 0,
+      "empty_rate_pct": 0,
+      "error_pairs": 0,
+      "avg_candidates_nonempty": 8.386296642461716,
+      "unique_targets": 8806,
+      "target_in_lexicon_pairs": 53425,
+      "target_in_lexicon_pct": 96.02595441800274,
+      "context_present_pairs": 45608,
+      "context_present_pct": 81.9756991875764,
+      "trigram_context_hit_pairs": 0,
+      "fallback_pairs": 0,
+      "no_context_pairs": 10028,
+      "empty_unique_contexts": 0,
+      "empty_contexts_sample": []
+    },
+    "trigram": {
+      "pairs": 45575,
+      "top1": 11.607240811848602,
+      "top3": 19.545803620405923,
+      "recall_at_5": 23.91003839824465,
+      "recall_at_10": 30.16566099835436,
+      "mrr": 0.16885139618106978,
+      "conditional_on_candidates": {
+        "pairs": 45575,
+        "top1": 11.607240811848602,
+        "top3": 19.545803620405923,
+        "recall_at_5": 23.91003839824465,
+        "recall_at_10": 30.16566099835436,
+        "mrr": 0.16885139618106978
+      },
+      "empty_pairs": 0,
+      "empty_rate_pct": 0,
+      "error_pairs": 0,
+      "avg_candidates_nonempty": 8.586681294569392,
+      "unique_targets": 8062,
+      "target_in_lexicon_pairs": 43584,
+      "target_in_lexicon_pct": 95.63137685134394,
+      "context_present_pairs": 37494,
+      "context_present_pct": 82.2687877125617,
+      "trigram_context_hit_pairs": 14173,
+      "fallback_pairs": 23321,
+      "no_context_pairs": 8081,
+      "empty_unique_contexts": 0,
+      "empty_contexts_sample": []
+    }
+  }
+}

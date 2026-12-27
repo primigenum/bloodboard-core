@@ -1,9 +1,17 @@
 # Eval baseline — teclado_blood_core / packs es 0.2.3, en 0.1.0 y ru 0.1.0
 
-Fecha: 2026-12-26
+Fecha: 2026-12-27
 Motor: Blood 0.0.23 (`#304e45c1`, store vintage `#ce5d0f30`) medido en esta revalidacion:
-load/check ok, tests 55/55 (45 base + 10 K14), lint 0, eval 241/241, mismos packs y ABI
-(la ejecucion original del mismo dia con la toolchain previa dio los mismos totales de eval).
+load/check ok, tests 58/58 (45 base + 10 K14 + 3 K22a), lint 0, eval 285/285, mismos packs y ABI
+(la ejecucion original del 2026-12-26 con la toolchain previa dio 241/241; K21a anadio 13 casos ES
+de split tolerante a una errata y K22a 15 casos ES de correccion contextual corta y 16 de frases).
+Con Blood 0.0.21 (`#ecd70744`, store vintage `#84dcf744`, NDK r28c) se revalido el motor K22
+completo: load/check ok, tests 58/58, lint 0, eval 285/285 (ES 182, EN 55, RU 48), exit 0, igual
+que con la toolchain por defecto 0.0.23.
+Nota (2026-12-28): este documento es el snapshot K22; las fuentes actuales (K25b, con
+`Engine.next_words` interpolado y fallback unigrama) dan load/check ok, tests 63/63 (45 base +
+10 K14 + 3 K22a + 5 K25b), lint 0 y eval 285/285 con los mismos packs y el C ABI sin cambios.
+Contrato, metricas y comandos de `next_words` en [`predictions_k25b.md`](predictions_k25b.md).
 Paquete `teclado_blood_core` 0.1.0.
 Packs:
 - `packs/es` 0.2.3 (`layout=qwerty_es`, `license=CC-BY-2.0-FR`), 25.509 palabras, 135.081 n-gramas.
@@ -39,9 +47,10 @@ prefix: 20/20
 next_words: 18/18
 autocorrect: 24/24
 segment: 5/5
-suggest_ex: 58/58
-suggest_ex_ctx: 13/13
-total: 138/138
+suggest_ex: 71/71
+suggest_ex_ctx: 28/28
+phrases: 16/16
+total: 182/182
 pack: en 0.1.0 layout=qwerty_en words=26207 ngrams=30049
 prefix: 14/14
 next_words: 11/11
@@ -59,13 +68,17 @@ total: 48/48
 status: PASS
 ```
 
-Metricas: 241/241 casos (100.0%) en la ejecucion del 2026-12-26, exit code 0. Los 236 casos previos
-(ES 133, EN 55, RU 48) se mantienen; se anaden 5 casos ES de datos 0.2.3 (K12c): 2 `next_words` y 3
-`suggest_ex_ctx` para `hola`/`hola que`.
+Metricas: 285/285 casos (100.0%) en la ejecucion del 2026-12-27, exit code 0. Los 254 casos previos
+(ES 151, EN 55, RU 48) se mantienen y son 236 casos base (ES 133, EN 55, RU 48) mas 5 casos ES de
+datos 0.2.3 (K12c): 2 `next_words` y 3 `suggest_ex_ctx` para `hola`/`hola que`; y 13 casos ES de split
+tolerante a una errata (K21a): `holanque`/`Holanque`/`HOLANQUE`, `holque`, `holsque`, `holaquw`,
+`holaqeu`, `holaque` exacto y negativos `holaqu`/`holaq`/`HolaNque`/`holanque1`; se anaden 15 casos
+ES de `suggest_ex_ctx` para correccion contextual de palabras cortas y 16 de simulacion de frases
+(K22a, ver abajo).
 
 ## Que cubre cada bloque
 
-### ES 0.2.3 (138)
+### ES 0.2.3 (182)
 
 - `prefix` (20): ranking de prefijo y preservacion de mayusculas (`hol`/`Hol`/`HOL`, `perr`, `Gobier`),
   alcance de `mañana` mediante el plegado del pack, orden `canción` antes de `canciones`, limite de 10
@@ -88,7 +101,7 @@ Metricas: 241/241 casos (100.0%) en la ejecucion del 2026-12-26, exit code 0. Lo
   rechazo cuando el limite no alcanza (`max_edits=0/1`, palabra desconocida).
 - `segment` (5): concatenaciones (`sonrecomendaciones`, `holaperro`), plurales (`luces`, `casas`) y
   texto no segmentable vacio.
-- `suggest_ex` (58): correcciones `C` con ranking y `auto` (`vion`/`vión` -> `avión`, `cancion` ->
+- `suggest_ex` (71): correcciones `C` con ranking y `auto` (`vion`/`vión` -> `avión`, `cancion` ->
   `canción`, `musica` -> `música`, `nino` -> `niño`, `pinguino` -> `pingüino`, `manana` ->
   `mañana`, `accion` -> `acción`, `sabia` -> `sabía`, `gobirno` -> `gobierno`, `perrro` -> `perro`,
   `demas` -> `demás`, `omas` -> `más`); margen de confianza: `maol` -> `mal` y `rova` -> `roja`
@@ -101,14 +114,32 @@ Metricas: 241/241 casos (100.0%) en la ejecucion del 2026-12-26, exit code 0. Lo
   (`Buenosdias`, `BAÑOCASA`), `porfavor` sin `S`, `HolaMundo` y `hola1` sin `C`/`S`,
   `want_autocorrect=0` conserva `S`; negativos validos (`hola`, `casa`, `porque`, `sino`, `demás`,
   `dámelo`, `decírselo`, `ala`, `año`, `vino`, `avión`), cortos (`ano`, `el`, `él`) y
-  `pena`/`peña` sin `C`/`S`.
-- `suggest_ex_ctx` (13): sin contexto coincide con `suggest_ex`; bigrama `t` tras `que` promueve
+  `pena`/`peña` sin `C`/`S`. Fallback de split a una errata (K21a): `holanque` -> `hola que`
+  (tambien con `want=0`), `Holanque` -> `Hola que`, `HOLANQUE` -> `HOLA QUE`, `holque`/`holsque`/
+  `holaquw`/`holaqeu` -> `hola que` (insercion, sustitucion y transposicion), siempre sin `auto`;
+  `holaque` exacto sin regresion; negativos sin `S`: `holaqu`, `holaq`, `HolaNque` y `holanque1`.
+- `suggest_ex_ctx` (28): sin contexto coincide con `suggest_ex`; bigrama `t` tras `que` promueve
   `te` como primera `P` e incluye `tal` (fuera del top-10 de frecuencia); superficie cruda acentuada
   `q` tras `por` -> `qué` y `Q` -> `QUÉ`; trigrama `t` tras `a`/`casa` -> `temprano` frente a
   `también` con solo `casa`; `prev2` desconocido cae al bigrama; `C`/`S`/`auto` conservan las reglas
   `prev1` (auto `avión` con `un`); entrada vacia con contexto devuelve 10 `P`. Los 3 casos de 0.2.3
   usan los curados `hola`/`hola que`: `q` tras `hola` -> `qué` con `que` en el top 3, `Q` tras
   `hola` -> `QUÉ` con `QUE` en el top 3, y trigrama `t` tras `(hola, que)` -> `tal`.
+  Los 15 casos de K22a cubren la correccion contextual de palabras cortas (<4 escalares):
+  `tsl` tras `(hola, que)` -> top `C` `tal` con `auto=false` (tambien con `Hola` y con
+  `want_autocorrect=1`), `max_edits=0` sin `C`, `Tsl` -> `Tal`, `TsL` y `tsl1` sin `C`, `qe` tras
+  `(hola, por)` -> top `C` `que`, `mu` tras `(hola, es)` -> top `C` `muy`, `boy` tras `(hola, yo)` ->
+  `C` `soy` y `voy` (el bigrama real `yo soy` pesa mas que `yo voy`; `voy` es top `C` tras `me`),
+  `boy` tras `me` -> top `C` `voy`, `tsl`/`qe` sin contexto sin `C`, `suggest_ex` legacy sin `C`,
+  19 palabras conocidas (`que`, `por`, ..., `si`, `mas`) tras `hola` y trigramas `si`/`mas` sin `C`,
+  y contextos desconocidos (`zzz`, `zzq`) sin `C`.
+- `phrases` (16): simulacion de tecleo palabra a palabra llamando `suggest_ex_ctx` con el historial
+  corregido: 14 frases positivas con errata (`Hola que tsl`, `no entiendo por qe`, `eso es mu raro`,
+  `me boy a casa`, `Hola qeu tal`, `hola cmo estas`, `el perrro es grande`, `yo tambein quiero`,
+  `yo quieor comer`, `el gobirno es bueno`, `yo ablaba mucho`, `yo qiero comer`,
+  `el perrro es mu grande`, `hola qeu tal yo tambein qiero`) exigen la `C` esperada como top y que
+  las palabras correctas no devuelvan `C`, y aplican las correcciones para comparar la frase final; 2
+  negativas (`hola si que tal` con palabras conocidas y `tsl que tal` sin contexto) mantienen el texto.
 
 ### EN 0.1.0 (55)
 
@@ -162,9 +193,16 @@ Metricas: 241/241 casos (100.0%) en la ejecucion del 2026-12-26, exit code 0. Lo
   bigram 4.19%, trigram 0.81%. JSON detallado en la evidencia K12c (`tb-k12/core-pack/leak`).
 - Regresion K11a (`k11_harness.ts`, seed 20261225): oneEdit autoBAD 31/500 (6.2% <= 10%),
   validExact auto 0, validStripped badAuto 0, splits exactos 199/200, `porfavor` sin split.
-- Latencia host (`eval/latency_report.md`, 2026-12-26, lib host `e2684bb...`): `suggest_ex_ctx`
-  p95 34.85 us (`q` tras `hola`) y 2.720 ms (`t` tras `hola que`), delta +2.08 ms vs `suggest_ex`
-  sin contexto (p95 0.644 ms), bajo el criterio de 5 ms; sin dispositivo arm64.
+- Latencia fallback K21a (snapshot historico K21a, `eval/latency_bench.c`, host x86_64,
+  2026-12-27, lib host K21, Blood 0.0.23; no re-medida para K22): `suggest_ex holanque` p50
+  619.483 us / p95 644.179 us / p99 697.058 us;
+  `suggest_ex_ctx holanque prev1 hola` p50 682.501 us / p95 964.720 us / p99 1154.247 us
+  (N=20000, 2000 warmups); referencia exacta: `suggest_ex holamundo` p95 513.755 us y
+  `suggest_ex porejemplo` p95 462.418 us; sin dispositivo arm64.
+- Latencia host (snapshot historico 2026-12-26, `eval/latency_report.md`, lib host previo a
+  K14; no re-medida para K22): `suggest_ex_ctx` p95 34.85 us (`q` tras `hola`) y 2.720 ms (`t`
+  tras `hola que`), delta +2.08 ms vs `suggest_ex` sin contexto (p95 0.644 ms), bajo el criterio
+  de 5 ms; sin dispositivo arm64.
 
 La baseline es una foto del estado actual de los datos; editar `packs/*` exige recalcular hashes del
 manifiesto, reconstruir el zip y volver a ejecutar este runner. No incluye pruebas en dispositivo
@@ -184,7 +222,10 @@ ejecuta prediccion real).
   tildes propias, unico candidato al coste minimo, `freq >= 10x` del segundo, `ctx` fuerte o prefijo
   en `P` con 1.5x), `prev` opcional para desempatar por bigrama, y splits `S` con DP de unigramas +
   bigramas que restauran la superficie con tildes/`ñ` del lexico, umbral de coste 45 y margen 2;
-  nunca autosegmenta. El contrato completo esta en `PACK_FORMAT.md`.
+  si el split exacto no produce candidatos, un fallback de 2 piezas admite una edicion (insercion,
+  borrado, sustitucion o transposicion adyacente) en una pieza con pieza minima 3, longitud 5..16,
+  penalizacion fija 8 y `auto=false`; nunca autosegmenta. El contrato completo esta en
+  `PACK_FORMAT.md`.
 - EN 0.1.0: 26.207 formas (305.464 B) y 30.049 n-gramas (461.450 B); 207 palabras curadas + 26.000
   minadas de Tatoeba `eng_sentences.tsv` (2.043.615 frases, 15.780.247 tokens, tope 26.000, 5.176
   formas omitidas tras el tope, blocklist de faltas de apostrofo) y 49 n-gramas curados + 30.000
@@ -204,14 +245,25 @@ ejecuta prediccion real).
   n-gramas curados nuevos (`hola` -> `qué`/`cómo`/`soy`/`mi`/`a` y `hola que` -> `tal`); con 0.2.2
   faltaban esas filas y `hola` solo tenia filas minadas. `que` bigrama sigue promoviendo `te`/`tú` y
   colocando `tal` en el top 10 de `t`.
+- K22a anade a `suggest_ex_ctx` la correccion contextual `C` de palabras cortas (2-3 escalares)
+  cuando hay `prev1` no vacio: solo tokens validos no mixtos, distancia escalar exactamente 1 a una
+  clave del lexico (p. ej. `mu` -> `muy` aunque `mu` tenga frecuencia baja; las palabras conocidas,
+  claves de usuario, plurales por regla y claves con frecuencia `>= freq3000` quedan protegidas),
+  candidatas que continuan el bigrama `(prev1, w)` o el trigrama `(prev2, prev1, w)` (peso agregado
+  del n-grama), orden por peso contextual y luego frecuencia del lexico, y margen de 1.5x sobre el
+  segundo candidato o nada; siempre `auto=false` aunque `want_autocorrect=1`, y sin contexto se
+  mantiene el comportamiento previo (sin `C` para <4 y `suggest_ex` legacy intacto). Con los datos
+  reales `boy` tras `yo` devuelve `C` `soy` antes que `voy` porque `yo soy` pesa 414 frente a
+  `yo voy` 62; `voy` es top `C` tras `me` (`me voy` 477 frente a `me doy` 40).
 - La correccion usa distancia Damerau-Levenshtein acotada sobre formas plegadas y el orden
   coste/frecuencia/lexicografico documentado en `PACK_FORMAT.md`; las erratas de 2 ediciones pueden
   quedar fuera si `max_edits` no lo permite o si otra palabra empata con mas frecuencia.
 - `teclado_blood_next_words` devuelve candidatos tal cual aparecen en `ngrams.txt` (pueden no estar en
   el lexico, p. ej. `útiles`), segun el formato documentado.
-- La latencia host (2026-12-26, lib host `e2684bb...`) se mantiene por debajo de 5 ms p95 para los
-  tres packs: peor p95 ES 2.720 ms (`suggest_ex_ctx` `t` con `prev1=que`, `prev2=hola`; `q` tras
-  `hola` 0.035 ms), peor p95 RU 2.323 ms (`autocorrect приветт m2`): ver `eval/latency_report.md`;
-  no se ha medido en dispositivo arm64.
+- La latencia host medida el 2026-12-26 (snapshot historico, lib host previo a K14; no re-medida
+  para K22) se mantiene por debajo de 5 ms p95 para los tres packs: peor p95 ES 2.720 ms
+  (`suggest_ex_ctx` `t` con `prev1=que`, `prev2=hola`; `q` tras `hola` 0.035 ms), peor p95 RU
+  2.323 ms (`autocorrect приветт m2`): ver `eval/latency_report.md`; no se ha medido en
+  dispositivo arm64.
 - Fuera de alcance: idiomas sin espacios (CJK), escritura bidi (RTL), normalizacion NFC/NFD del
   `fold` (ver `PACK_FORMAT.md`).

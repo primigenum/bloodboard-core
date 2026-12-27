@@ -70,10 +70,11 @@ test "real pack next_words uses context then backs off to the current or previou
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/es")?
         let pair: Vec<str> = engine.next_words("son", "recomendaciones")
-        assert pair.len() == 5u64
+        assert pair.len() == 6u64
         assert pair[0] == "muy"
         assert vec_contains_text(pair, "los")
         assert vec_contains_text(pair, "las")
+        assert vec_contains_text(pair, "útiles")
         let back: Vec<str> = engine.next_words("zzz", "recomendaciones")
         assert back.len() == 5u64
         assert back[0] == "muy"
@@ -83,7 +84,8 @@ test "real pack next_words uses context then backs off to the current or previou
         assert one.len() == 6u64
         assert one[0] == "los"
         let none: Vec<str> = engine.next_words("zzz", "qqq")
-        assert none.len() == 0u64
+        assert none.len() == 10u64
+        assert none[0] == "de" && none[1] == "la"
     }
 }
 

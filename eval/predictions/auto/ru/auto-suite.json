@@ -1,0 +1,718 @@
+{
+  "schema_version": 1,
+  "seed": 20261225,
+  "language": "ru",
+  "alphabet_size": 33,
+  "bits_per_keystroke": 5.044394119358453,
+  "lib_sha256": "268628c1d0fd484678010caa9b24b5826a91a54ff4051cd2e52c420df654612f",
+  "pack": {
+    "lexicon_sha256": "320023c090d7c3c6d20e26963888596ceaca9cbc4084e186ddaa5e341b0cd801",
+    "rules_sha256": "b26d160e8de6d6c9aff83e468fa49ff1b4f6d3d3d10a28b881d53b1179ff0162",
+    "ngrams_sha256": "1d5c11b9e9312dc0456170edd4a5d284131d03bfdbc2cb72fd250fbcc937cf07",
+    "lexicon_words": 26152
+  },
+  "definitions": {
+    "api": "teclado_blood_suggest_ex (context/contextCtx blocks use prev; contextCtx uses teclado_blood_suggest_ex_ctx)",
+    "autoCorrect": "auto fired and auto text equals the original word",
+    "autoFalse": "auto fired and auto text differs from the original word",
+    "validMarks": "for validStripped/validTildes, auto restoring marks with identical NFD-stripped letters is allowed",
+    "keystrokes_saved": "OSA distance on raw surfaces between input and accepted auto text, summed over correct autos",
+    "bits_saved": "keystrokes_saved * log2(alphabet_size)",
+    "bad_auto_keystrokes": "OSA distance on raw surfaces between input and wrong auto text, summed over autoBAD cases",
+    "contextual_block": "1-edit set with prev1=context and empty prev2 via suggest_ex_ctx"
+  },
+  "datasets": {
+    "oneEdit": {
+      "overall": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 371,
+        "autoCorrect": 353,
+        "autoFalse": 18,
+        "autoFalseRatePct": 3.5999999999999996,
+        "autoRatePct": 74.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 353,
+        "autoBitsSaved": 1780.6711,
+        "badAutoKeystrokes": 18
+      },
+      "perBase": {
+        "4": {
+          "total": 100,
+          "cNonEmpty": 78,
+          "origTop1": 57,
+          "origTop3": 76,
+          "auto": 50,
+          "autoCorrect": 46,
+          "autoFalse": 4,
+          "autoFalseRatePct": 4,
+          "autoRatePct": 50,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 46,
+          "autoBitsSaved": 232.0421,
+          "badAutoKeystrokes": 4
+        },
+        "5": {
+          "total": 100,
+          "cNonEmpty": 97,
+          "origTop1": 74,
+          "origTop3": 94,
+          "auto": 74,
+          "autoCorrect": 68,
+          "autoFalse": 6,
+          "autoFalseRatePct": 6,
+          "autoRatePct": 74,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 68,
+          "autoBitsSaved": 343.0188,
+          "badAutoKeystrokes": 6
+        },
+        "6": {
+          "total": 100,
+          "cNonEmpty": 96,
+          "origTop1": 74,
+          "origTop3": 92,
+          "auto": 77,
+          "autoCorrect": 71,
+          "autoFalse": 6,
+          "autoFalseRatePct": 6,
+          "autoRatePct": 77,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 71,
+          "autoBitsSaved": 358.152,
+          "badAutoKeystrokes": 6
+        },
+        "7": {
+          "total": 100,
+          "cNonEmpty": 100,
+          "origTop1": 83,
+          "origTop3": 99,
+          "auto": 81,
+          "autoCorrect": 79,
+          "autoFalse": 2,
+          "autoFalseRatePct": 2,
+          "autoRatePct": 81,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 79,
+          "autoBitsSaved": 398.5071,
+          "badAutoKeystrokes": 2
+        },
+        "10": {
+          "total": 100,
+          "cNonEmpty": 100,
+          "origTop1": 95,
+          "origTop3": 99,
+          "auto": 89,
+          "autoCorrect": 89,
+          "autoFalse": 0,
+          "autoFalseRatePct": 0,
+          "autoRatePct": 89,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 89,
+          "autoBitsSaved": 448.9511,
+          "badAutoKeystrokes": 0
+        }
+      },
+      "badAutos": [
+        {
+          "input": "сонб",
+          "original": "сноб",
+          "autoText": "сон"
+        },
+        {
+          "input": "уроо",
+          "original": "урон",
+          "autoText": "урок"
+        },
+        {
+          "input": "вало",
+          "original": "вали",
+          "autoText": "мало"
+        },
+        {
+          "input": "ксот",
+          "original": "скот",
+          "autoText": "кот"
+        },
+        {
+          "input": "собо",
+          "original": "собор",
+          "autoText": "собой"
+        },
+        {
+          "input": "доти",
+          "original": "дойти",
+          "autoText": "дети"
+        },
+        {
+          "input": "спро",
+          "original": "спрос",
+          "autoText": "про"
+        },
+        {
+          "input": "аогло",
+          "original": "англо",
+          "autoText": "могло"
+        },
+        {
+          "input": "дочк",
+          "original": "дочку",
+          "autoText": "дочь"
+        },
+        {
+          "input": "вруки",
+          "original": "внуки",
+          "autoText": "руки"
+        },
+        {
+          "input": "ыопрос",
+          "original": "допрос",
+          "autoText": "вопрос"
+        },
+        {
+          "input": "укнул",
+          "original": "пукнул",
+          "autoText": "уснул"
+        },
+        {
+          "input": "дружб",
+          "original": "дружбе",
+          "autoText": "дружба"
+        },
+        {
+          "input": "поъдём",
+          "original": "подъём",
+          "autoText": "пойдём"
+        },
+        {
+          "input": "уасов",
+          "original": "ужасов",
+          "autoText": "часов"
+        },
+        {
+          "input": "сроим",
+          "original": "строим",
+          "autoText": "своим"
+        },
+        {
+          "input": "братьящ",
+          "original": "братьям",
+          "autoText": "братья"
+        },
+        {
+          "input": "поещал",
+          "original": "посещал",
+          "autoText": "поехал"
+        }
+      ]
+    },
+    "twoEdit": {
+      "overall": {
+        "total": 300,
+        "cNonEmpty": 239,
+        "origTop1": 176,
+        "origTop3": 204,
+        "auto": 50,
+        "autoCorrect": 26,
+        "autoFalse": 24,
+        "autoFalseRatePct": 8,
+        "autoRatePct": 16.666666666666664,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 26,
+        "autoBitsSaved": 131.1542,
+        "badAutoKeystrokes": 24
+      },
+      "perBase": {
+        "6": {
+          "total": 100,
+          "cNonEmpty": 59,
+          "origTop1": 36,
+          "origTop3": 43,
+          "auto": 21,
+          "autoCorrect": 7,
+          "autoFalse": 14,
+          "autoFalseRatePct": 14.000000000000002,
+          "autoRatePct": 21,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 7,
+          "autoBitsSaved": 35.3108,
+          "badAutoKeystrokes": 14
+        },
+        "7": {
+          "total": 100,
+          "cNonEmpty": 80,
+          "origTop1": 53,
+          "origTop3": 64,
+          "auto": 15,
+          "autoCorrect": 8,
+          "autoFalse": 7,
+          "autoFalseRatePct": 7.000000000000001,
+          "autoRatePct": 15,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 8,
+          "autoBitsSaved": 40.3552,
+          "badAutoKeystrokes": 7
+        },
+        "10": {
+          "total": 100,
+          "cNonEmpty": 100,
+          "origTop1": 87,
+          "origTop3": 97,
+          "auto": 14,
+          "autoCorrect": 11,
+          "autoFalse": 3,
+          "autoFalseRatePct": 3,
+          "autoRatePct": 14.000000000000002,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 11,
+          "autoBitsSaved": 55.4883,
+          "badAutoKeystrokes": 3
+        }
+      },
+      "badAutos": [
+        {
+          "input": "блакн",
+          "original": "бланки",
+          "autoText": "бланк"
+        },
+        {
+          "input": "намкё",
+          "original": "намёки",
+          "autoText": "намёк"
+        },
+        {
+          "input": "дили",
+          "original": "ходили",
+          "autoText": "или"
+        },
+        {
+          "input": "деляи",
+          "original": "делали",
+          "autoText": "дели"
+        },
+        {
+          "input": "грсти",
+          "original": "грести",
+          "autoText": "гости"
+        },
+        {
+          "input": "книоку",
+          "original": "кнопку",
+          "autoText": "книжку"
+        },
+        {
+          "input": "щречь",
+          "original": "перечь",
+          "autoText": "речь"
+        },
+        {
+          "input": "вербй",
+          "original": "версий",
+          "autoText": "верой"
+        },
+        {
+          "input": "кнами",
+          "original": "окнами",
+          "autoText": "нами"
+        },
+        {
+          "input": "оерю",
+          "original": "поверю",
+          "autoText": "верю"
+        },
+        {
+          "input": "мщсор",
+          "original": "мусора",
+          "autoText": "мусор"
+        },
+        {
+          "input": "стро",
+          "original": "строку",
+          "autoText": "утро"
+        },
+        {
+          "input": "одеджа",
+          "original": "одежде",
+          "autoText": "одежда"
+        },
+        {
+          "input": "штокм",
+          "original": "шторма",
+          "autoText": "шторм"
+        },
+        {
+          "input": "дрожабт",
+          "original": "дрожать",
+          "autoText": "дрожат"
+        },
+        {
+          "input": "подвис",
+          "original": "подпись",
+          "autoText": "подвиг"
+        },
+        {
+          "input": "собые",
+          "original": "событие",
+          "autoText": "особые"
+        },
+        {
+          "input": "туонут",
+          "original": "утонуть",
+          "autoText": "тронут"
+        },
+        {
+          "input": "успеав",
+          "original": "успеваю",
+          "autoText": "успев"
+        },
+        {
+          "input": "жёплого",
+          "original": "жёлтого",
+          "autoText": "тёплого"
+        },
+        {
+          "input": "сложено",
+          "original": "сложное",
+          "autoText": "сложно"
+        },
+        {
+          "input": "началньику",
+          "original": "начальника",
+          "autoText": "начальнику"
+        },
+        {
+          "input": "хрбрость",
+          "original": "храбростью",
+          "autoText": "храбрость"
+        },
+        {
+          "input": "предлагю",
+          "original": "предлагают",
+          "autoText": "предлагаю"
+        }
+      ]
+    },
+    "validExact": {
+      "overall": {
+        "total": 200,
+        "cNonEmpty": 0,
+        "origTop1": 0,
+        "origTop3": 0,
+        "auto": 0,
+        "autoCorrect": 0,
+        "autoFalse": 0,
+        "autoFalseRatePct": 0,
+        "autoRatePct": 0,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 0,
+        "autoBitsSaved": 0,
+        "badAutoKeystrokes": 0
+      },
+      "badAutos": []
+    },
+    "validStripped": {
+      "overall": {
+        "total": 200,
+        "cNonEmpty": 18,
+        "origTop1": 12,
+        "origTop3": 18,
+        "auto": 8,
+        "autoCorrect": 7,
+        "autoFalse": 1,
+        "autoFalseRatePct": 0.5,
+        "autoRatePct": 4,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 7,
+        "autoBitsSaved": 35.3108,
+        "badAutoKeystrokes": 1
+      },
+      "badAutos": [
+        {
+          "input": "считаите",
+          "original": "считайте",
+          "autoText": "считаете"
+        }
+      ]
+    },
+    "validTildes": null,
+    "context": {
+      "и": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 378,
+        "autoCorrect": 354,
+        "autoFalse": 24,
+        "autoFalseRatePct": 4.8,
+        "autoRatePct": 75.6,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 354,
+        "autoBitsSaved": 1785.7155,
+        "badAutoKeystrokes": 24
+      },
+      "в": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 376,
+        "autoCorrect": 355,
+        "autoFalse": 21,
+        "autoFalseRatePct": 4.2,
+        "autoRatePct": 75.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 355,
+        "autoBitsSaved": 1790.7599,
+        "badAutoKeystrokes": 21
+      },
+      "не": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 379,
+        "autoCorrect": 355,
+        "autoFalse": 24,
+        "autoFalseRatePct": 4.8,
+        "autoRatePct": 75.8,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 355,
+        "autoBitsSaved": 1790.7599,
+        "badAutoKeystrokes": 24
+      },
+      "на": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 377,
+        "autoCorrect": 353,
+        "autoFalse": 24,
+        "autoFalseRatePct": 4.8,
+        "autoRatePct": 75.4,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 353,
+        "autoBitsSaved": 1780.6711,
+        "badAutoKeystrokes": 24
+      },
+      "я": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 372,
+        "autoCorrect": 353,
+        "autoFalse": 19,
+        "autoFalseRatePct": 3.8,
+        "autoRatePct": 74.4,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 353,
+        "autoBitsSaved": 1780.6711,
+        "badAutoKeystrokes": 19
+      },
+      "что": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 371,
+        "autoCorrect": 353,
+        "autoFalse": 18,
+        "autoFalseRatePct": 3.5999999999999996,
+        "autoRatePct": 74.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 353,
+        "autoBitsSaved": 1780.6711,
+        "badAutoKeystrokes": 18
+      }
+    },
+    "contextCtx": {
+      "и": {
+        "total": 500,
+        "cNonEmpty": 481,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 378,
+        "autoCorrect": 354,
+        "autoFalse": 24,
+        "autoFalseRatePct": 4.8,
+        "autoRatePct": 75.6,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 354,
+        "autoBitsSaved": 1785.7155,
+        "badAutoKeystrokes": 24
+      },
+      "в": {
+        "total": 500,
+        "cNonEmpty": 483,
+        "origTop1": 385,
+        "origTop3": 462,
+        "auto": 376,
+        "autoCorrect": 355,
+        "autoFalse": 21,
+        "autoFalseRatePct": 4.2,
+        "autoRatePct": 75.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 355,
+        "autoBitsSaved": 1790.7599,
+        "badAutoKeystrokes": 21
+      },
+      "не": {
+        "total": 500,
+        "cNonEmpty": 486,
+        "origTop1": 386,
+        "origTop3": 464,
+        "auto": 379,
+        "autoCorrect": 355,
+        "autoFalse": 24,
+        "autoFalseRatePct": 4.8,
+        "autoRatePct": 75.8,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 355,
+        "autoBitsSaved": 1790.7599,
+        "badAutoKeystrokes": 24
+      },
+      "на": {
+        "total": 500,
+        "cNonEmpty": 479,
+        "origTop1": 383,
+        "origTop3": 461,
+        "auto": 377,
+        "autoCorrect": 353,
+        "autoFalse": 24,
+        "autoFalseRatePct": 4.8,
+        "autoRatePct": 75.4,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 353,
+        "autoBitsSaved": 1780.6711,
+        "badAutoKeystrokes": 24
+      },
+      "я": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 372,
+        "autoCorrect": 353,
+        "autoFalse": 19,
+        "autoFalseRatePct": 3.8,
+        "autoRatePct": 74.4,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 353,
+        "autoBitsSaved": 1780.6711,
+        "badAutoKeystrokes": 19
+      },
+      "что": {
+        "total": 500,
+        "cNonEmpty": 471,
+        "origTop1": 383,
+        "origTop3": 460,
+        "auto": 371,
+        "autoCorrect": 353,
+        "autoFalse": 18,
+        "autoFalseRatePct": 3.5999999999999996,
+        "autoRatePct": 74.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 353,
+        "autoBitsSaved": 1780.6711,
+        "badAutoKeystrokes": 18
+      }
+    },
+    "splits": {
+      "total": 200,
+      "exact": 200,
+      "sGenerated": 200,
+      "noAuto": 198,
+      "neverAuto": 200,
+      "noneKnown": 200,
+      "failures": []
+    },
+    "case_counts": {
+      "oneEdit": 500,
+      "twoEdit": 300,
+      "validExact": 200,
+      "validStripped": 200,
+      "validTildes": 0,
+      "splits": 200,
+      "contextVariant": 3000,
+      "contextCtxVariant": 3000,
+      "unique_cases": 1400,
+      "generated_assertions": 7400
+    }
+  },
+  "fixed": {
+    "приветт": [
+      {
+        "kind": "C",
+        "text": "привет",
+        "auto": true
+      },
+      {
+        "kind": "C",
+        "text": "привести",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "придет",
+        "auto": false
+      }
+    ],
+    "пажалуйста": [
+      {
+        "kind": "C",
+        "text": "пожалуйста",
+        "auto": true
+      },
+      {
+        "kind": "S",
+        "text": "пожалуй ста",
+        "auto": false
+      }
+    ],
+    "всее": [
+      {
+        "kind": "C",
+        "text": "все",
+        "auto": true
+      },
+      {
+        "kind": "C",
+        "text": "всем",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "всех",
+        "auto": false
+      }
+    ],
+    "всёе": [
+      {
+        "kind": "C",
+        "text": "всё",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "все",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "всём",
+        "auto": false
+      }
+    ],
+    "привет": [
+      {
+        "kind": "P",
+        "text": "привет",
+        "auto": false
+      }
+    ]
+  }
+}
