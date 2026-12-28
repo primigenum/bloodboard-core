@@ -303,3 +303,29 @@ replay (solo replay 4, solo recorded 1 en ES).
 
 Evidencia de corridas, hashes, doble corrida `cmp`, `git diff --check` y gates:
 `$CACHE/tb-k25/h/evidence.txt`.
+
+## Extension K30: trazas v2 y analizador offline
+
+- El parser de `scripts/replay_traces_lib.ts` acepta `bloodboard-traces-v1` y
+  `bloodboard-traces-v2` (cabecera v2 con `app`, `app_code`, `android_api`,
+  `abi`; acciones v1 sin cambio mas `RESULT` y `HOST`; `STOP.reason`
+  `field_end`/`disabled`); las metricas v1 de `replay_traces.ts` no cambian.
+- `scripts/analyze_traces.ts --traces <file> --out <dir> [--format auto|v1|v2] [--json]`
+  escribe `summary.json` (schema_version 1) y `report.md` deterministas con
+  contadores, percentiles enteros en ms (nearest-rank) y enums blanqueados:
+  acciones, segmentos START..STOP (con implicitos y un corte adicional ante
+  retroceso de `t`, que no se reinicia por campo), intervalos LETTER->LETTER,
+  BOUNDARY/SELECTION->siguiente, CHIP->COMMIT, CHIP->HOST, latencias `RESULT`
+  por `outcome`/`request` y huecos de `request_id`, decisiones/fallos `HOST`,
+  chips sin `HOST`/`COMMIT` y anomalias (seleccion que colapsa composicion,
+  topes, `STOP` ausente en v2). Privacidad: nunca escribe ni imprime texto
+  crudo de la traza; los errores solo indican linea/indice y tipo; una prueba
+  negativa con centinelas vive en `scripts/analyze_traces.test.ts`.
+- Fixture sintetica v2: `eval/predictions/traces-synthetic/v2/es/traces.jsonl`
+  (varios campos `STOP field_end` sin reinicio de `t`, segmento implicito,
+  reactivacion con `t` menor, `RESULT` ok/stale/error/cancelled, `HOST`
+  Replace/Insert/Ignore con `ok=false`, `STOP disabled`, topes de snapshot).
+- Fixtures v1 existentes (`eval/predictions/traces-synthetic/{es,en,ru}/`) y
+  resultados versionados en `eval/predictions/traces-k25h/` siguen siendo la
+  referencia de replay; `bun scripts/validate_packs.ts` y
+  `bun test scripts/analyze_traces.test.ts` son los gates Bun del core.

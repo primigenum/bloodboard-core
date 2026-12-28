@@ -31,7 +31,6 @@ import {
     extractEpisodes,
     falsePositiveProxy,
     parseTrace,
-    TRACE_FORMAT,
     type EngineAdapter,
     type ModeEvaluation,
     type ParseStats,
@@ -384,7 +383,7 @@ function main(): void {
             label: opts.label,
             language: opts.lang,
             mode: engine !== null ? "replay" : "recorded",
-            trace_format: TRACE_FORMAT,
+            trace_format: parsed.header.format,
             pack: {
                 dir: basename(packAbs),
                 id: manifest.id,

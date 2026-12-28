@@ -41,8 +41,11 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 - `scripts/validate_packs.ts`: Bun-only validator (manifests, payloads, catalog, zips).
 - `scripts/build_pack_data.ts`: deterministic Tatoeba + curated pack builder.
 - `scripts/<lang>_curated_{lexicon,ngrams}.txt`: curated snapshots used by the builder.
-- `scripts/replay_traces.ts` + `scripts/replay_traces_lib.ts`: offline
-  `bloodboard-traces-v1` trace replay harness (Bun only).
+- `scripts/replay_traces.ts` + `scripts/replay_traces_lib.ts`: offline trace
+  replay harness for `bloodboard-traces-v1`/`v2` (Bun only).
+- `scripts/analyze_traces.ts` + `scripts/analyze_traces_lib.ts` (+
+  `scripts/analyze_traces.test.ts`): offline privacy-safe trace analyzer
+  (counters, percentiles, enums; Bun only).
 - `scripts/eval_personalization.ts` + `scripts/eval_personalization_lib.ts`:
   offline deterministic personalization evaluator (clean vs learned history,
   disjoint heldout split, negative personalization-off check; Bun only).
@@ -102,18 +105,33 @@ bun scripts/auto_suite.ts --lib <libteclado_blood_host.so> --pack <pack_dir> --l
 bun scripts/train_nextword_reranker.ts --pack <dir> --train <train.tsv> --out <dir>  # deterministic B0 reranker training + int8 export
 bun scripts/eval_nextword_reranker.ts --pack <dir> --heldout <heldout.tsv> --out <dir>  # heldout reranker eval vs baseline
 bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> --pack-train <dir> --pack-shipped <dir> --curated-dir <scripts_dir> --lang es --out <dir>  # train/heldout leakage audit
-bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>  # offline replay of bloodboard-traces-v1 typing traces (add --recorded for recorded chips only, no engine)
+bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>  # offline replay of bloodboard-traces-v1/v2 typing traces (add --recorded for recorded chips only, no engine)
+bun scripts/analyze_traces.ts --traces <traces.jsonl> --out <dir> [--format auto|v1|v2] [--json]  # offline summary.json + report.md, no engine
+bun test scripts/analyze_traces.test.ts                # analyzer/parser tests (incl. privacy negative test)
 ```
 
 `scripts/nextword_reranker_lib.ts` is the shared library module (no CLI) imported
 by the reranker training and evaluation scripts. `scripts/replay_traces_lib.ts`
-is the no-CLI module imported by `replay_traces.ts`. Trace replay outputs
+is the no-CLI module imported by `replay_traces.ts` and `analyze_traces_lib.ts`.
+Replay accepts `bloodboard-traces-v1` and `bloodboard-traces-v2`, and its
+`metrics.json` reports the real trace `format` (`trace_format`). Trace replay outputs
 (`metrics.json`, `report.md`) are deterministic and privacy-safe: only counters,
 ratios, whitelisted labels, the user-supplied `--label` (emitted verbatim),
 input path basenames (`pack.dir`, `trace.file`, `harness.lib`) and SHA-256
 hashes, never raw trace text; run it on real traces with
-`--out` outside the repo. Synthetic fixtures live under
-`eval/predictions/traces-synthetic/`, versioned synthetic results under
+`--out` outside the repo. `analyze_traces.ts` shares the same parser and emits
+`summary.json`/`report.md` with counters, nearest-rank integer-ms percentiles
+and whitelisted enums (actions, START/STOP segments with implicit ranges,
+LETTER/BOUNDARY/SELECTION/CHIP timings, RESULT latency by outcome/request,
+HOST decisions/failures, STOP reasons, caps and anomalies); raw trace text
+never appears in outputs or errors. Segments are START..STOP fields (events
+outside them form implicit segments) and a `t` decrease additionally cuts a new
+segment as a trace-reactivation safeguard. In replay, v2 metadata events
+(`RESULT`/`HOST`) are ignored by the episode state machine so they never cancel
+a pending chip or split an episode (`CHIP` -> `HOST chip_apply` -> `COMMIT`
+resolves like `CHIP` -> `COMMIT`; an `Ignore` chip without `COMMIT` stays
+unaccepted). Synthetic fixtures live under `eval/predictions/traces-synthetic/`
+(`es`, `en`, `ru`, and `v2/es` for `bloodboard-traces-v2`), versioned synthetic results under
 `eval/predictions/traces-k25h/` and the definitions/results in
 `eval/predictions_k25h.md`.
 
