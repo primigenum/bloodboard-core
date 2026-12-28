@@ -1,0 +1,542 @@
+{
+  "schema_version": 1,
+  "label": "baseline",
+  "language": "ru",
+  "mode": "replay",
+  "trace_format": "bloodboard-traces-v1",
+  "pack": {
+    "dir": "ru",
+    "id": "ru",
+    "version": "0.1.0",
+    "manifest_sha256": "cf531f3b846227292495fe3dc7a652b6cd96703d747156c8e905ea06a7b96cd4",
+    "rules_sha256": "b26d160e8de6d6c9aff83e468fa49ff1b4f6d3d3d10a28b881d53b1179ff0162",
+    "lexicon_sha256": "320023c090d7c3c6d20e26963888596ceaca9cbc4084e186ddaa5e341b0cd801",
+    "ngrams_sha256": "1d5c11b9e9312dc0456170edd4a5d284131d03bfdbc2cb72fd250fbcc937cf07",
+    "word_chars_count": 33
+  },
+  "harness": {
+    "lib": "libteclado_blood_host.so",
+    "lib_sha256": "268628c1d0fd484678010caa9b24b5826a91a54ff4051cd2e52c420df654612f",
+    "api": "teclado_blood_suggest_ex_ctx + teclado_blood_next_words"
+  },
+  "trace": {
+    "file": "traces.jsonl",
+    "sha256": "3f2d7e3767fb3ba146c5948c86b5b925151d1a3f4f9f63e7f62161ba39df46f5",
+    "header": {
+      "format": "bloodboard-traces-v1",
+      "app": "0.1.26-blood",
+      "app_code": 27,
+      "android_api": 35,
+      "abi": "arm64-v8a"
+    },
+    "counts": {
+      "trace_lines": 17,
+      "blank_lines": 1,
+      "corrupt_lines": 0,
+      "invalid_events": 0,
+      "unknown_actions": 0,
+      "ignored_lines": 0,
+      "events": 15,
+      "fields": {
+        "segments": 1,
+        "segments_with_stop": 1,
+        "implicit_segments": 0,
+        "boundary_orphans": 0,
+        "harness_commits": 0,
+        "direct_commits": 0,
+        "add_word_taps": 0,
+        "backspaces_total": 0
+      },
+      "events_by_action": {
+        "START": 1,
+        "LETTER": 9,
+        "BOUNDARY": 2,
+        "CHIP": 1,
+        "COMMIT": 1,
+        "STOP": 1
+      },
+      "events_by_request": {
+        "None": 1,
+        "ForWord": 9,
+        "ForNextWord": 5
+      },
+      "packs_seen": [
+        "ru 0.1.0"
+      ],
+      "engines_seen": [
+        "READY"
+      ],
+      "words": {
+        "episodes_total": 3,
+        "episodes_usable": 3,
+        "excluded_inactive": 0,
+        "excluded_truncated": 0,
+        "excluded_incomplete": 0,
+        "excluded_empty_final": 0,
+        "zero_letter_words": 1,
+        "altered_by_boundary_words": 0
+      }
+    },
+    "trace_lines": 17
+  },
+  "evaluation": {
+    "recorded": {
+      "overall": {
+        "words": 3,
+        "top1_reached_words": 1,
+        "top1_reached_pct": 33.33,
+        "top3_reached_words": 1,
+        "top3_reached_pct": 33.33,
+        "mean_letters_top1_reached": 0,
+        "mean_letters_top3_reached": 0,
+        "mean_letters_top1_all": 3,
+        "mean_letters_top3_all": 3,
+        "saved_top1_total": 3,
+        "saved_top3_total": 3,
+        "mean_saved_top1_reached": 3,
+        "mean_saved_top3_reached": 3,
+        "saved_top1_per_word_all": 1,
+        "saved_top3_per_word_all": 1,
+        "no_hit_words": 2,
+        "empty_candidate_words": 2
+      },
+      "buckets": {
+        "0": {
+          "pairs": 2,
+          "top1_hits": 1,
+          "top1_pct": 50,
+          "top3_hits": 1,
+          "top3_pct": 50,
+          "recall_at_5_pct": 50,
+          "recall_at_10_pct": 50,
+          "mrr": 0.5,
+          "empty_pairs": 1,
+          "empty_pct": 50,
+          "no_hit_pairs": 1,
+          "avg_candidates": 0.5,
+          "conditional": {
+            "pairs": 1,
+            "top1_pct": 100,
+            "top3_pct": 100,
+            "recall_at_5_pct": 100,
+            "recall_at_10_pct": 100,
+            "mrr": 1
+          }
+        },
+        "1": {
+          "pairs": 2,
+          "top1_hits": 0,
+          "top1_pct": 0,
+          "top3_hits": 0,
+          "top3_pct": 0,
+          "recall_at_5_pct": 0,
+          "recall_at_10_pct": 0,
+          "mrr": 0,
+          "empty_pairs": 2,
+          "empty_pct": 100,
+          "no_hit_pairs": 2,
+          "avg_candidates": 0,
+          "conditional": {
+            "pairs": 0,
+            "top1_pct": 0,
+            "top3_pct": 0,
+            "recall_at_5_pct": 0,
+            "recall_at_10_pct": 0,
+            "mrr": 0
+          }
+        },
+        "2": {
+          "pairs": 2,
+          "top1_hits": 0,
+          "top1_pct": 0,
+          "top3_hits": 0,
+          "top3_pct": 0,
+          "recall_at_5_pct": 0,
+          "recall_at_10_pct": 0,
+          "mrr": 0,
+          "empty_pairs": 2,
+          "empty_pct": 100,
+          "no_hit_pairs": 2,
+          "avg_candidates": 0,
+          "conditional": {
+            "pairs": 0,
+            "top1_pct": 0,
+            "top3_pct": 0,
+            "recall_at_5_pct": 0,
+            "recall_at_10_pct": 0,
+            "mrr": 0
+          }
+        },
+        "3+": {
+          "pairs": 5,
+          "top1_hits": 0,
+          "top1_pct": 0,
+          "top3_hits": 0,
+          "top3_pct": 0,
+          "recall_at_5_pct": 0,
+          "recall_at_10_pct": 0,
+          "mrr": 0,
+          "empty_pairs": 5,
+          "empty_pct": 100,
+          "no_hit_pairs": 5,
+          "avg_candidates": 0,
+          "conditional": {
+            "pairs": 0,
+            "top1_pct": 0,
+            "top3_pct": 0,
+            "recall_at_5_pct": 0,
+            "recall_at_10_pct": 0,
+            "mrr": 0
+          }
+        }
+      },
+      "by_request": {
+        "ForWord": {
+          "pairs": 9,
+          "top1_hits": 0,
+          "top1_pct": 0,
+          "top3_hits": 0,
+          "top3_pct": 0,
+          "recall_at_5_pct": 0,
+          "recall_at_10_pct": 0,
+          "mrr": 0,
+          "empty_pairs": 9,
+          "empty_pct": 100,
+          "no_hit_pairs": 9,
+          "avg_candidates": 0,
+          "conditional": {
+            "pairs": 0,
+            "top1_pct": 0,
+            "top3_pct": 0,
+            "recall_at_5_pct": 0,
+            "recall_at_10_pct": 0,
+            "mrr": 0
+          }
+        },
+        "ForNextWord": {
+          "pairs": 2,
+          "top1_hits": 1,
+          "top1_pct": 50,
+          "top3_hits": 1,
+          "top3_pct": 50,
+          "recall_at_5_pct": 50,
+          "recall_at_10_pct": 50,
+          "mrr": 0.5,
+          "empty_pairs": 1,
+          "empty_pct": 50,
+          "no_hit_pairs": 1,
+          "avg_candidates": 0.5,
+          "conditional": {
+            "pairs": 1,
+            "top1_pct": 100,
+            "top3_pct": 100,
+            "recall_at_5_pct": 100,
+            "recall_at_10_pct": 100,
+            "mrr": 1
+          }
+        }
+      },
+      "by_pack": {
+        "ru 0.1.0": {
+          "words": 3,
+          "top1_reached_words": 1,
+          "top1_reached_pct": 33.33,
+          "top3_reached_words": 1,
+          "top3_reached_pct": 33.33,
+          "mean_letters_top1_reached": 0,
+          "mean_letters_top3_reached": 0,
+          "mean_letters_top1_all": 3,
+          "mean_letters_top3_all": 3,
+          "saved_top1_total": 3,
+          "saved_top3_total": 3,
+          "mean_saved_top1_reached": 3,
+          "mean_saved_top3_reached": 3,
+          "saved_top1_per_word_all": 1,
+          "saved_top3_per_word_all": 1,
+          "no_hit_words": 2,
+          "empty_candidate_words": 2
+        }
+      },
+      "by_settings": {
+        "suggestions=true;autocorrect=true": {
+          "words": 3,
+          "top1_reached_words": 1,
+          "top1_reached_pct": 33.33,
+          "top3_reached_words": 1,
+          "top3_reached_pct": 33.33,
+          "mean_letters_top1_reached": 0,
+          "mean_letters_top3_reached": 0,
+          "mean_letters_top1_all": 3,
+          "mean_letters_top3_all": 3,
+          "saved_top1_total": 3,
+          "saved_top3_total": 3,
+          "mean_saved_top1_reached": 3,
+          "mean_saved_top3_reached": 3,
+          "saved_top1_per_word_all": 1,
+          "saved_top3_per_word_all": 1,
+          "no_hit_words": 2,
+          "empty_candidate_words": 2
+        }
+      }
+    },
+    "replay": {
+      "overall": {
+        "words": 3,
+        "top1_reached_words": 3,
+        "top1_reached_pct": 100,
+        "top3_reached_words": 3,
+        "top3_reached_pct": 100,
+        "mean_letters_top1_reached": 1.333,
+        "mean_letters_top3_reached": 1.333,
+        "mean_letters_top1_all": 1.333,
+        "mean_letters_top3_all": 1.333,
+        "saved_top1_total": 8,
+        "saved_top3_total": 8,
+        "mean_saved_top1_reached": 2.667,
+        "mean_saved_top3_reached": 2.667,
+        "saved_top1_per_word_all": 2.667,
+        "saved_top3_per_word_all": 2.667,
+        "no_hit_words": 0,
+        "empty_candidate_words": 0
+      },
+      "buckets": {
+        "0": {
+          "pairs": 2,
+          "top1_hits": 1,
+          "top1_pct": 50,
+          "top3_hits": 1,
+          "top3_pct": 50,
+          "recall_at_5_pct": 50,
+          "recall_at_10_pct": 50,
+          "mrr": 0.5,
+          "empty_pairs": 0,
+          "empty_pct": 0,
+          "no_hit_pairs": 1,
+          "avg_candidates": 3,
+          "conditional": {
+            "pairs": 2,
+            "top1_pct": 50,
+            "top3_pct": 50,
+            "recall_at_5_pct": 50,
+            "recall_at_10_pct": 50,
+            "mrr": 0.5
+          }
+        },
+        "1": {
+          "pairs": 2,
+          "top1_hits": 0,
+          "top1_pct": 0,
+          "top3_hits": 0,
+          "top3_pct": 0,
+          "recall_at_5_pct": 100,
+          "recall_at_10_pct": 100,
+          "mrr": 0.2,
+          "empty_pairs": 0,
+          "empty_pct": 0,
+          "no_hit_pairs": 0,
+          "avg_candidates": 10,
+          "conditional": {
+            "pairs": 2,
+            "top1_pct": 0,
+            "top3_pct": 0,
+            "recall_at_5_pct": 100,
+            "recall_at_10_pct": 100,
+            "mrr": 0.2
+          }
+        },
+        "2": {
+          "pairs": 2,
+          "top1_hits": 2,
+          "top1_pct": 100,
+          "top3_hits": 2,
+          "top3_pct": 100,
+          "recall_at_5_pct": 100,
+          "recall_at_10_pct": 100,
+          "mrr": 1,
+          "empty_pairs": 0,
+          "empty_pct": 0,
+          "no_hit_pairs": 0,
+          "avg_candidates": 10,
+          "conditional": {
+            "pairs": 2,
+            "top1_pct": 100,
+            "top3_pct": 100,
+            "recall_at_5_pct": 100,
+            "recall_at_10_pct": 100,
+            "mrr": 1
+          }
+        },
+        "3+": {
+          "pairs": 5,
+          "top1_hits": 4,
+          "top1_pct": 80,
+          "top3_hits": 5,
+          "top3_pct": 100,
+          "recall_at_5_pct": 100,
+          "recall_at_10_pct": 100,
+          "mrr": 0.75,
+          "empty_pairs": 0,
+          "empty_pct": 0,
+          "no_hit_pairs": 0,
+          "avg_candidates": 7.8,
+          "conditional": {
+            "pairs": 5,
+            "top1_pct": 80,
+            "top3_pct": 100,
+            "recall_at_5_pct": 100,
+            "recall_at_10_pct": 100,
+            "mrr": 0.75
+          }
+        }
+      },
+      "by_request": {
+        "ForWord": {
+          "pairs": 9,
+          "top1_hits": 6,
+          "top1_pct": 66.67,
+          "top3_hits": 7,
+          "top3_pct": 77.78,
+          "recall_at_5_pct": 100,
+          "recall_at_10_pct": 100,
+          "mrr": 0.6833,
+          "empty_pairs": 0,
+          "empty_pct": 0,
+          "no_hit_pairs": 0,
+          "avg_candidates": 8.778,
+          "conditional": {
+            "pairs": 9,
+            "top1_pct": 66.67,
+            "top3_pct": 77.78,
+            "recall_at_5_pct": 100,
+            "recall_at_10_pct": 100,
+            "mrr": 0.6833
+          }
+        },
+        "ForNextWord": {
+          "pairs": 2,
+          "top1_hits": 1,
+          "top1_pct": 50,
+          "top3_hits": 1,
+          "top3_pct": 50,
+          "recall_at_5_pct": 50,
+          "recall_at_10_pct": 50,
+          "mrr": 0.5,
+          "empty_pairs": 0,
+          "empty_pct": 0,
+          "no_hit_pairs": 1,
+          "avg_candidates": 3,
+          "conditional": {
+            "pairs": 2,
+            "top1_pct": 50,
+            "top3_pct": 50,
+            "recall_at_5_pct": 50,
+            "recall_at_10_pct": 50,
+            "mrr": 0.5
+          }
+        }
+      },
+      "by_pack": {
+        "ru 0.1.0": {
+          "words": 3,
+          "top1_reached_words": 3,
+          "top1_reached_pct": 100,
+          "top3_reached_words": 3,
+          "top3_reached_pct": 100,
+          "mean_letters_top1_reached": 1.333,
+          "mean_letters_top3_reached": 1.333,
+          "mean_letters_top1_all": 1.333,
+          "mean_letters_top3_all": 1.333,
+          "saved_top1_total": 8,
+          "saved_top3_total": 8,
+          "mean_saved_top1_reached": 2.667,
+          "mean_saved_top3_reached": 2.667,
+          "saved_top1_per_word_all": 2.667,
+          "saved_top3_per_word_all": 2.667,
+          "no_hit_words": 0,
+          "empty_candidate_words": 0
+        }
+      },
+      "by_settings": {
+        "suggestions=true;autocorrect=true": {
+          "words": 3,
+          "top1_reached_words": 3,
+          "top1_reached_pct": 100,
+          "top3_reached_words": 3,
+          "top3_reached_pct": 100,
+          "mean_letters_top1_reached": 1.333,
+          "mean_letters_top3_reached": 1.333,
+          "mean_letters_top1_all": 1.333,
+          "mean_letters_top3_all": 1.333,
+          "saved_top1_total": 8,
+          "saved_top3_total": 8,
+          "mean_saved_top1_reached": 2.667,
+          "mean_saved_top3_reached": 2.667,
+          "saved_top1_per_word_all": 2.667,
+          "saved_top3_per_word_all": 2.667,
+          "no_hit_words": 0,
+          "empty_candidate_words": 0
+        }
+      }
+    }
+  },
+  "recorded_vs_replay": {
+    "words_compared": 3,
+    "top1_both_reached": 1,
+    "top1_agree_letters": 1,
+    "top1_diverge_letters": 0,
+    "top1_replay_only": 2,
+    "top1_recorded_only": 0,
+    "top1_neither": 0,
+    "top3_both_reached": 1,
+    "top3_agree_letters": 1,
+    "top3_diverge_letters": 0,
+    "shared_recorded_snapshots": 1,
+    "snapshot_top1_same": 1,
+    "snapshot_top3_set_same": 0,
+    "snapshot_visible_list_same": 0
+  },
+  "chips": {
+    "taps": 1,
+    "accepted": 1,
+    "ignored": 0,
+    "acceptance_pct": 100,
+    "by_kind": {
+      "NEXT_WORD": {
+        "taps": 1,
+        "accepted": 1,
+        "ignored": 0,
+        "acceptance_pct": 100
+      }
+    },
+    "taps_at_0_letters": 1,
+    "add_word_taps": 0
+  },
+  "alterations": {
+    "words_with_typed": 2,
+    "altered_words": 0,
+    "altered_pct": 0,
+    "by_chip_correction": 0,
+    "by_chip_split": 0,
+    "by_chip_prefix": 0,
+    "by_boundary_autocorrect": 0,
+    "unexplained": 0,
+    "next_word_0_letter_accepts": 1,
+    "unchanged_words": 2
+  },
+  "false_positives": {
+    "recorded_boundary_autocorrect_words": 0,
+    "recorded_boundary_autocorrect_pct": 0,
+    "replay_checked_unchanged_words": 1,
+    "replay_auto_would_change_words": 0,
+    "replay_auto_would_change_pct": 0
+  },
+  "backspaces": {
+    "backspaces_total": 0,
+    "backspaces_in_completed_words": 0,
+    "backspaces_in_incomplete_words": 0,
+    "backspaces_outside_words": 0,
+    "words_with_backspace": 0,
+    "words_with_backspace_pct": 0,
+    "mean_backspaces_per_word": 0
+  }
+}
