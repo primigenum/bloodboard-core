@@ -41,7 +41,10 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 - `scripts/validate_packs.ts`: Bun-only validator (manifests, payloads, catalog, zips).
 - `scripts/build_pack_data.ts`: deterministic Tatoeba + curated pack builder.
 - `scripts/<lang>_curated_{lexicon,ngrams}.txt`: curated snapshots used by the builder.
-- `eval/`: `run_eval.blood`, `report.md`, `latency_bench.c`, `latency_report.md`.
+- `scripts/replay_traces.ts` + `scripts/replay_traces_lib.ts`: offline
+  `bloodboard-traces-v1` trace replay harness (Bun only).
+- `eval/`: `run_eval.blood`, `report.md`, `latency_bench.c`, `latency_report.md`,
+  `predictions_k25h.md`, synthetic trace fixtures and versioned trace results.
 - `PACK_FORMAT.md`: format specification, limits, C ABI, build commands, provenance.
 - `LICENSE`, `NOTICE`, `licenses/Tatoeba-CC-BY-2.0-FR.txt`.
 
@@ -93,10 +96,20 @@ bun scripts/eval_nextword.ts --pack <pack_dir> --heldout <heldout.tsv> --lib <li
 bun scripts/train_nextword_reranker.ts --pack <dir> --train <train.tsv> --out <dir>  # deterministic B0 reranker training + int8 export
 bun scripts/eval_nextword_reranker.ts --pack <dir> --heldout <heldout.tsv> --out <dir>  # heldout reranker eval vs baseline
 bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> --pack-train <dir> --pack-shipped <dir> --curated-dir <scripts_dir> --lang es --out <dir>  # train/heldout leakage audit
+bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>  # offline replay of bloodboard-traces-v1 typing traces (add --recorded for recorded chips only, no engine)
 ```
 
 `scripts/nextword_reranker_lib.ts` is the shared library module (no CLI) imported
-by the reranker training and evaluation scripts.
+by the reranker training and evaluation scripts. `scripts/replay_traces_lib.ts`
+is the no-CLI module imported by `replay_traces.ts`. Trace replay outputs
+(`metrics.json`, `report.md`) are deterministic and privacy-safe: only counters,
+ratios, whitelisted labels, the user-supplied `--label` (emitted verbatim),
+input path basenames (`pack.dir`, `trace.file`, `harness.lib`) and SHA-256
+hashes, never raw trace text; run it on real traces with
+`--out` outside the repo. Synthetic fixtures live under
+`eval/predictions/traces-synthetic/`, versioned synthetic results under
+`eval/predictions/traces-k25h/` and the definitions/results in
+`eval/predictions_k25h.md`.
 
 Release zips are distributed as assets of `primigenum/bloodboard` once approved
 (ES planned under tag `v0.2.3`; EN and RU under tag `v0.1.0`) because the catalog

@@ -19,7 +19,7 @@ passed at load time. The C ABI (`teclado_blood.h`) is consumed by the app throug
 | `package.blood` | Blood package definition (`teclado_blood_core` 0.1.0) |
 | `src/` | Engine sources and tests (`rules`, `pack`, `engine`, `cabi` + `*_tests.blood`) |
 | `packs/{es,en,ru}/` | Pack sources: `manifest.json`, `rules.json`, `lexicon.txt`, `ngrams.txt` |
-| `scripts/` | `validate_packs.ts`, `build_pack_data.ts`, curated snapshots and offline next-word/reranker scripts |
+| `scripts/` | `validate_packs.ts`, `build_pack_data.ts`, curated snapshots and offline next-word/reranker/trace-replay scripts |
 | `eval/` | Evaluation runner, report and host latency benchmark (source + reports) |
 | `catalog.json` | Pack catalog embedded in the app (same file as the app's `catalog.json`) |
 | `PACK_FORMAT.md` | Pack format, validation limits, C ABI, build and provenance |
@@ -332,6 +332,35 @@ bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> -
   parsing mirroring `Engine.next_words`, feature extraction and the float/int8
   model codec; imported by `train_nextword_reranker.ts` and
   `eval_nextword_reranker.ts`.
+
+## Typing-trace replay
+
+`scripts/replay_traces.ts` reads a `bloodboard-traces-v1` JSONL export (header
+plus one event per line, as written by the app's `TypingTrace.kt`),
+reconstructs words and per-prefix requests, and reports
+per-word letters-to-top1/top3, saved keystrokes, prefix buckets, chips
+accepted/ignored, alterations, backspaces and a false-positive proxy. By default
+it replays the app's engine calls (`suggest_ex_ctx` for `ForWord`, `next_words`
+for `ForNextWord` zero-letter states) against a host library and compares with
+the recorded chips; `--recorded` uses only the chips present in the trace (no
+engine). Outputs are deterministic and privacy-safe: `metrics.json` and
+`report.md` contain only counters, ratios, whitelisted labels, the user-supplied
+`--label` (emitted verbatim), input path basenames (`pack.dir`, `trace.file`,
+`harness.lib`) and SHA-256 hashes — never raw trace text — so real traces can be
+evaluated with `--out` pointing outside the repository. Details,
+definitions and synthetic results are in
+[`eval/predictions_k25h.md`](eval/predictions_k25h.md); the synthetic fixture
+lives under `eval/predictions/traces-synthetic/` and the versioned results under
+`eval/predictions/traces-k25h/`. Run from this directory:
+
+```sh
+bun scripts/replay_traces.ts --traces eval/predictions/traces-synthetic/es/traces.jsonl --pack packs/es --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>
+bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --out <dir> --recorded
+```
+
+`scripts/replay_traces_lib.ts` is the shared library module (no CLI) with the
+trace parser, episode extraction, app chip-building mirror and metrics; it is
+imported by `replay_traces.ts`.
 
 ## Licenses and provenance
 
