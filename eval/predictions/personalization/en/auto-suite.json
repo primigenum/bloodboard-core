@@ -1,0 +1,788 @@
+{
+  "schema_version": 1,
+  "seed": 20261225,
+  "language": "en",
+  "alphabet_size": 26,
+  "bits_per_keystroke": 4.700439718141092,
+  "lib_sha256": "b2de77345fc841f7a8d5b54e3f4f328385d9178bd686317b38a3e5262d6cc1a4",
+  "pack": {
+    "lexicon_sha256": "d70fb4862f25ff8f35481bc6dcdd43812fe5ec15b9f8b442916e4a6ff8ccf089",
+    "rules_sha256": "eebc33469e22c10bf2fa2411f493b6332faaa5e9b15f4354cddea2cb2856311a",
+    "ngrams_sha256": "09a0e0b0fb5c699ef3bd5ad4593efff997542506d350c1237c5c5a63110d4c4a",
+    "lexicon_words": 26207
+  },
+  "definitions": {
+    "api": "teclado_blood_suggest_ex (context/contextCtx blocks use prev; contextCtx uses teclado_blood_suggest_ex_ctx)",
+    "autoCorrect": "auto fired and auto text equals the original word",
+    "autoFalse": "auto fired and auto text differs from the original word",
+    "validMarks": "for validStripped/validTildes, auto restoring marks with identical NFD-stripped letters is allowed",
+    "keystrokes_saved": "OSA distance on raw surfaces between input and accepted auto text, summed over correct autos",
+    "bits_saved": "keystrokes_saved * log2(alphabet_size)",
+    "bad_auto_keystrokes": "OSA distance on raw surfaces between input and wrong auto text, summed over autoBAD cases",
+    "contextual_block": "1-edit set with prev1=context and empty prev2 via suggest_ex_ctx"
+  },
+  "datasets": {
+    "oneEdit": {
+      "overall": {
+        "total": 500,
+        "cNonEmpty": 460,
+        "origTop1": 356,
+        "origTop3": 433,
+        "auto": 351,
+        "autoCorrect": 318,
+        "autoFalse": 33,
+        "autoFalseRatePct": 6.6000000000000005,
+        "autoRatePct": 70.19999999999999,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 318,
+        "autoBitsSaved": 1494.7398,
+        "badAutoKeystrokes": 33
+      },
+      "perBase": {
+        "4": {
+          "total": 100,
+          "cNonEmpty": 74,
+          "origTop1": 45,
+          "origTop3": 65,
+          "auto": 42,
+          "autoCorrect": 31,
+          "autoFalse": 11,
+          "autoFalseRatePct": 11,
+          "autoRatePct": 42,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 31,
+          "autoBitsSaved": 145.7136,
+          "badAutoKeystrokes": 11
+        },
+        "5": {
+          "total": 100,
+          "cNonEmpty": 93,
+          "origTop1": 60,
+          "origTop3": 83,
+          "auto": 61,
+          "autoCorrect": 50,
+          "autoFalse": 11,
+          "autoFalseRatePct": 11,
+          "autoRatePct": 61,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 50,
+          "autoBitsSaved": 235.022,
+          "badAutoKeystrokes": 11
+        },
+        "6": {
+          "total": 100,
+          "cNonEmpty": 97,
+          "origTop1": 76,
+          "origTop3": 91,
+          "auto": 76,
+          "autoCorrect": 68,
+          "autoFalse": 8,
+          "autoFalseRatePct": 8,
+          "autoRatePct": 76,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 68,
+          "autoBitsSaved": 319.6299,
+          "badAutoKeystrokes": 8
+        },
+        "7": {
+          "total": 100,
+          "cNonEmpty": 98,
+          "origTop1": 80,
+          "origTop3": 96,
+          "auto": 78,
+          "autoCorrect": 75,
+          "autoFalse": 3,
+          "autoFalseRatePct": 3,
+          "autoRatePct": 78,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 75,
+          "autoBitsSaved": 352.533,
+          "badAutoKeystrokes": 3
+        },
+        "10": {
+          "total": 100,
+          "cNonEmpty": 98,
+          "origTop1": 95,
+          "origTop3": 98,
+          "auto": 94,
+          "autoCorrect": 94,
+          "autoFalse": 0,
+          "autoFalseRatePct": 0,
+          "autoRatePct": 94,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 94,
+          "autoBitsSaved": 441.8413,
+          "badAutoKeystrokes": 0
+        }
+      },
+      "badAutos": [
+        {
+          "input": "hlow",
+          "original": "blow",
+          "autoText": "how"
+        },
+        {
+          "input": "toft",
+          "original": "tost",
+          "autoText": "soft"
+        },
+        {
+          "input": "oaws",
+          "original": "oaks",
+          "autoText": "laws"
+        },
+        {
+          "input": "byus",
+          "original": "buys",
+          "autoText": "bus"
+        },
+        {
+          "input": "pulo",
+          "original": "pulp",
+          "autoText": "pull"
+        },
+        {
+          "input": "cuse",
+          "original": "cues",
+          "autoText": "use"
+        },
+        {
+          "input": "sork",
+          "original": "cork",
+          "autoText": "work"
+        },
+        {
+          "input": "wrie",
+          "original": "wire",
+          "autoText": "write"
+        },
+        {
+          "input": "flod",
+          "original": "fold",
+          "autoText": "food"
+        },
+        {
+          "input": "shei",
+          "original": "shew",
+          "autoText": "she"
+        },
+        {
+          "input": "hwet",
+          "original": "whet",
+          "autoText": "wet"
+        },
+        {
+          "input": "riqer",
+          "original": "rider",
+          "autoText": "river"
+        },
+        {
+          "input": "aears",
+          "original": "tears",
+          "autoText": "years"
+        },
+        {
+          "input": "textt",
+          "original": "texts",
+          "autoText": "text"
+        },
+        {
+          "input": "eeach",
+          "original": "teach",
+          "autoText": "each"
+        },
+        {
+          "input": "aset",
+          "original": "asset",
+          "autoText": "set"
+        },
+        {
+          "input": "cana",
+          "original": "canal",
+          "autoText": "can"
+        },
+        {
+          "input": "qause",
+          "original": "pause",
+          "autoText": "cause"
+        },
+        {
+          "input": "coln",
+          "original": "colon",
+          "autoText": "cold"
+        },
+        {
+          "input": "hrow",
+          "original": "throw",
+          "autoText": "how"
+        },
+        {
+          "input": "clapm",
+          "original": "clamp",
+          "autoText": "claim"
+        },
+        {
+          "input": "whal",
+          "original": "whale",
+          "autoText": "what"
+        },
+        {
+          "input": "droes",
+          "original": "drones",
+          "autoText": "does"
+        },
+        {
+          "input": "chils",
+          "original": "chills",
+          "autoText": "child"
+        },
+        {
+          "input": "settfe",
+          "original": "settee",
+          "autoText": "settle"
+        },
+        {
+          "input": "pirece",
+          "original": "pierce",
+          "autoText": "piece"
+        },
+        {
+          "input": "tickee",
+          "original": "ticked",
+          "autoText": "ticket"
+        },
+        {
+          "input": "eparly",
+          "original": "pearly",
+          "autoText": "early"
+        },
+        {
+          "input": "soure",
+          "original": "source",
+          "autoText": "sure"
+        },
+        {
+          "input": "ratle",
+          "original": "rattle",
+          "autoText": "rate"
+        }
+      ]
+    },
+    "twoEdit": {
+      "overall": {
+        "total": 300,
+        "cNonEmpty": 237,
+        "origTop1": 166,
+        "origTop3": 202,
+        "auto": 55,
+        "autoCorrect": 30,
+        "autoFalse": 25,
+        "autoFalseRatePct": 8.333333333333332,
+        "autoRatePct": 18.333333333333332,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 30,
+        "autoBitsSaved": 141.0132,
+        "badAutoKeystrokes": 25
+      },
+      "perBase": {
+        "6": {
+          "total": 100,
+          "cNonEmpty": 56,
+          "origTop1": 25,
+          "origTop3": 32,
+          "auto": 24,
+          "autoCorrect": 6,
+          "autoFalse": 18,
+          "autoFalseRatePct": 18,
+          "autoRatePct": 24,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 6,
+          "autoBitsSaved": 28.2026,
+          "badAutoKeystrokes": 18
+        },
+        "7": {
+          "total": 100,
+          "cNonEmpty": 82,
+          "origTop1": 55,
+          "origTop3": 72,
+          "auto": 16,
+          "autoCorrect": 11,
+          "autoFalse": 5,
+          "autoFalseRatePct": 5,
+          "autoRatePct": 16,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 11,
+          "autoBitsSaved": 51.7048,
+          "badAutoKeystrokes": 5
+        },
+        "10": {
+          "total": 100,
+          "cNonEmpty": 99,
+          "origTop1": 86,
+          "origTop3": 98,
+          "auto": 15,
+          "autoCorrect": 13,
+          "autoFalse": 2,
+          "autoFalseRatePct": 2,
+          "autoRatePct": 15,
+          "autoDistGt1": 0,
+          "autoKeystrokesSaved": 13,
+          "autoBitsSaved": 61.1057,
+          "badAutoKeystrokes": 2
+        }
+      },
+      "badAutos": [
+        {
+          "input": "jpiped",
+          "original": "lipped",
+          "autoText": "piped"
+        },
+        {
+          "input": "betre",
+          "original": "better",
+          "autoText": "metre"
+        },
+        {
+          "input": "ivnner",
+          "original": "dinner",
+          "autoText": "inner"
+        },
+        {
+          "input": "itlted",
+          "original": "titled",
+          "autoText": "tilted"
+        },
+        {
+          "input": "hller",
+          "original": "miller",
+          "autoText": "ller"
+        },
+        {
+          "input": "hetaed",
+          "original": "headed",
+          "autoText": "heated"
+        },
+        {
+          "input": "clos",
+          "original": "closes",
+          "autoText": "close"
+        },
+        {
+          "input": "smiter",
+          "original": "mister",
+          "autoText": "smite"
+        },
+        {
+          "input": "feend",
+          "original": "fenced",
+          "autoText": "feed"
+        },
+        {
+          "input": "thor",
+          "original": "thorny",
+          "autoText": "thou"
+        },
+        {
+          "input": "luig",
+          "original": "luring",
+          "autoText": "lung"
+        },
+        {
+          "input": "soflt",
+          "original": "softly",
+          "autoText": "soft"
+        },
+        {
+          "input": "smded",
+          "original": "smiled",
+          "autoText": "sided"
+        },
+        {
+          "input": "awns",
+          "original": "prawns",
+          "autoText": "owns"
+        },
+        {
+          "input": "crizs",
+          "original": "crises",
+          "autoText": "cries"
+        },
+        {
+          "input": "crgies",
+          "original": "crates",
+          "autoText": "cries"
+        },
+        {
+          "input": "lvugh",
+          "original": "laughs",
+          "autoText": "laugh"
+        },
+        {
+          "input": "altre",
+          "original": "alters",
+          "autoText": "alter"
+        },
+        {
+          "input": "devisce",
+          "original": "devices",
+          "autoText": "device"
+        },
+        {
+          "input": "tarifhf",
+          "original": "tariffs",
+          "autoText": "tariff"
+        },
+        {
+          "input": "nwance",
+          "original": "enhance",
+          "autoText": "nuance"
+        },
+        {
+          "input": "defec",
+          "original": "defence",
+          "autoText": "defect"
+        },
+        {
+          "input": "revivb",
+          "original": "revival",
+          "autoText": "revive"
+        },
+        {
+          "input": "phenoena",
+          "original": "phenomenal",
+          "autoText": "phenomena"
+        },
+        {
+          "input": "elevatuon",
+          "original": "elevations",
+          "autoText": "elevation"
+        }
+      ]
+    },
+    "validExact": {
+      "overall": {
+        "total": 200,
+        "cNonEmpty": 0,
+        "origTop1": 0,
+        "origTop3": 0,
+        "auto": 0,
+        "autoCorrect": 0,
+        "autoFalse": 0,
+        "autoFalseRatePct": 0,
+        "autoRatePct": 0,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 0,
+        "autoBitsSaved": 0,
+        "badAutoKeystrokes": 0
+      },
+      "badAutos": []
+    },
+    "validStripped": {
+      "overall": {
+        "total": 200,
+        "cNonEmpty": 0,
+        "origTop1": 0,
+        "origTop3": 0,
+        "auto": 0,
+        "autoCorrect": 0,
+        "autoFalse": 0,
+        "autoFalseRatePct": 0,
+        "autoRatePct": 0,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 0,
+        "autoBitsSaved": 0,
+        "badAutoKeystrokes": 0
+      },
+      "badAutos": []
+    },
+    "validTildes": null,
+    "context": {
+      "the": {
+        "total": 500,
+        "cNonEmpty": 460,
+        "origTop1": 356,
+        "origTop3": 433,
+        "auto": 366,
+        "autoCorrect": 325,
+        "autoFalse": 41,
+        "autoFalseRatePct": 8.200000000000001,
+        "autoRatePct": 73.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 325,
+        "autoBitsSaved": 1527.6429,
+        "badAutoKeystrokes": 41
+      },
+      "a": {
+        "total": 500,
+        "cNonEmpty": 460,
+        "origTop1": 356,
+        "origTop3": 433,
+        "auto": 369,
+        "autoCorrect": 325,
+        "autoFalse": 44,
+        "autoFalseRatePct": 8.799999999999999,
+        "autoRatePct": 73.8,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 325,
+        "autoBitsSaved": 1527.6429,
+        "badAutoKeystrokes": 44
+      },
+      "an": {
+        "total": 500,
+        "cNonEmpty": 460,
+        "origTop1": 356,
+        "origTop3": 433,
+        "auto": 351,
+        "autoCorrect": 318,
+        "autoFalse": 33,
+        "autoFalseRatePct": 6.6000000000000005,
+        "autoRatePct": 70.19999999999999,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 318,
+        "autoBitsSaved": 1494.7398,
+        "badAutoKeystrokes": 33
+      },
+      "of": {
+        "total": 500,
+        "cNonEmpty": 460,
+        "origTop1": 356,
+        "origTop3": 433,
+        "auto": 355,
+        "autoCorrect": 319,
+        "autoFalse": 36,
+        "autoFalseRatePct": 7.199999999999999,
+        "autoRatePct": 71,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 319,
+        "autoBitsSaved": 1499.4403,
+        "badAutoKeystrokes": 36
+      },
+      "to": {
+        "total": 500,
+        "cNonEmpty": 460,
+        "origTop1": 356,
+        "origTop3": 433,
+        "auto": 365,
+        "autoCorrect": 320,
+        "autoFalse": 45,
+        "autoFalseRatePct": 9,
+        "autoRatePct": 73,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 320,
+        "autoBitsSaved": 1504.1407,
+        "badAutoKeystrokes": 45
+      },
+      "and": {
+        "total": 500,
+        "cNonEmpty": 460,
+        "origTop1": 356,
+        "origTop3": 433,
+        "auto": 355,
+        "autoCorrect": 320,
+        "autoFalse": 35,
+        "autoFalseRatePct": 7.000000000000001,
+        "autoRatePct": 71,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 320,
+        "autoBitsSaved": 1504.1407,
+        "badAutoKeystrokes": 35
+      }
+    },
+    "contextCtx": {
+      "the": {
+        "total": 500,
+        "cNonEmpty": 475,
+        "origTop1": 358,
+        "origTop3": 438,
+        "auto": 366,
+        "autoCorrect": 325,
+        "autoFalse": 41,
+        "autoFalseRatePct": 8.200000000000001,
+        "autoRatePct": 73.2,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 325,
+        "autoBitsSaved": 1527.6429,
+        "badAutoKeystrokes": 41
+      },
+      "a": {
+        "total": 500,
+        "cNonEmpty": 470,
+        "origTop1": 357,
+        "origTop3": 435,
+        "auto": 369,
+        "autoCorrect": 325,
+        "autoFalse": 44,
+        "autoFalseRatePct": 8.799999999999999,
+        "autoRatePct": 73.8,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 325,
+        "autoBitsSaved": 1527.6429,
+        "badAutoKeystrokes": 44
+      },
+      "an": {
+        "total": 500,
+        "cNonEmpty": 464,
+        "origTop1": 356,
+        "origTop3": 433,
+        "auto": 351,
+        "autoCorrect": 318,
+        "autoFalse": 33,
+        "autoFalseRatePct": 6.6000000000000005,
+        "autoRatePct": 70.19999999999999,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 318,
+        "autoBitsSaved": 1494.7398,
+        "badAutoKeystrokes": 33
+      },
+      "of": {
+        "total": 500,
+        "cNonEmpty": 469,
+        "origTop1": 356,
+        "origTop3": 434,
+        "auto": 355,
+        "autoCorrect": 319,
+        "autoFalse": 36,
+        "autoFalseRatePct": 7.199999999999999,
+        "autoRatePct": 71,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 319,
+        "autoBitsSaved": 1499.4403,
+        "badAutoKeystrokes": 36
+      },
+      "to": {
+        "total": 500,
+        "cNonEmpty": 476,
+        "origTop1": 356,
+        "origTop3": 435,
+        "auto": 365,
+        "autoCorrect": 320,
+        "autoFalse": 45,
+        "autoFalseRatePct": 9,
+        "autoRatePct": 73,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 320,
+        "autoBitsSaved": 1504.1407,
+        "badAutoKeystrokes": 45
+      },
+      "and": {
+        "total": 500,
+        "cNonEmpty": 472,
+        "origTop1": 356,
+        "origTop3": 434,
+        "auto": 355,
+        "autoCorrect": 320,
+        "autoFalse": 35,
+        "autoFalseRatePct": 7.000000000000001,
+        "autoRatePct": 71,
+        "autoDistGt1": 0,
+        "autoKeystrokesSaved": 320,
+        "autoBitsSaved": 1504.1407,
+        "badAutoKeystrokes": 35
+      }
+    },
+    "splits": {
+      "total": 200,
+      "exact": 200,
+      "sGenerated": 200,
+      "noAuto": 198,
+      "neverAuto": 200,
+      "noneKnown": 200,
+      "failures": []
+    },
+    "case_counts": {
+      "oneEdit": 500,
+      "twoEdit": 300,
+      "validExact": 200,
+      "validStripped": 200,
+      "validTildes": 0,
+      "splits": 200,
+      "contextVariant": 3000,
+      "contextCtxVariant": 3000,
+      "unique_cases": 1400,
+      "generated_assertions": 7400
+    }
+  },
+  "fixed": {
+    "helllo": [
+      {
+        "kind": "C",
+        "text": "hello",
+        "auto": true
+      }
+    ],
+    "wrold": [
+      {
+        "kind": "C",
+        "text": "world",
+        "auto": true
+      }
+    ],
+    "dont": [
+      {
+        "kind": "C",
+        "text": "don't",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "done",
+        "auto": false
+      },
+      {
+        "kind": "C",
+        "text": "donut",
+        "auto": false
+      }
+    ],
+    "doesnt": [
+      {
+        "kind": "C",
+        "text": "doesn't",
+        "auto": true
+      },
+      {
+        "kind": "S",
+        "text": "do sent",
+        "auto": false
+      }
+    ],
+    "hello": [
+      {
+        "kind": "P",
+        "text": "hello",
+        "auto": false
+      }
+    ]
+  },
+  "personalization": {
+    "history_file": "heldout.tsv",
+    "history_sha256": "0f7cb60401a6aad1e8c87f5cf251e7af704a68c151f1ee07c28cdf7de898fe35",
+    "split": {
+      "history_permille": 500,
+      "rule": "top32bits(sha256(\"blood-personalization-v1:\" + id + \":\" + sentence)) mod 1000 < history_permille",
+      "input_sentences": 10061,
+      "duplicate_normalized_dropped": 1,
+      "kept_sentences": 10060,
+      "history_sentences": 5036,
+      "evaluation_sentences": 5024,
+      "history_tokens": 32890,
+      "evaluation_tokens": 32803,
+      "history_unique_normalized": 5036,
+      "evaluation_unique_normalized": 5024,
+      "history_duplicate_normalized": 0,
+      "evaluation_duplicate_normalized": 0,
+      "overlap_normalized": 0,
+      "disjoint": true,
+      "history_sha256": "f7d8199ec914f404e2554c10a8686bbfe1e880c0db11f769b43dec55e50b0c33",
+      "evaluation_sha256": "7bdb14c9c47de43def8e096876410ea6e950c915ca24c16690df8885d1c8b5b3"
+    },
+    "feed": {
+      "sentences": 5036,
+      "bigram_calls": 27854,
+      "trigram_calls": 22818,
+      "calls": 50672,
+      "accepted": 50672,
+      "rejected": 0
+    }
+  }
+}

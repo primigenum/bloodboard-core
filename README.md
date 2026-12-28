@@ -19,7 +19,7 @@ passed at load time. The C ABI (`teclado_blood.h`) is consumed by the app throug
 | `package.blood` | Blood package definition (`teclado_blood_core` 0.1.0) |
 | `src/` | Engine sources and tests (`rules`, `pack`, `engine`, `cabi` + `*_tests.blood`) |
 | `packs/{es,en,ru}/` | Pack sources: `manifest.json`, `rules.json`, `lexicon.txt`, `ngrams.txt` |
-| `scripts/` | `validate_packs.ts`, `build_pack_data.ts`, curated snapshots and offline next-word/reranker/trace-replay scripts |
+| `scripts/` | `validate_packs.ts`, `build_pack_data.ts`, curated snapshots and offline next-word/reranker/trace-replay/personalization scripts |
 | `eval/` | Evaluation runner, report and host latency benchmark (source + reports) |
 | `catalog.json` | Pack catalog embedded in the app (same file as the app's `catalog.json`) |
 | `PACK_FORMAT.md` | Pack format, validation limits, C ABI, build and provenance |
@@ -104,7 +104,9 @@ prebuilt was produced with 0.0.21 + NDK r28c): `load`/`check` ok, tests 63/63 (4
 base + 10 K14 + 3 K22a + 5 K25b), `lint` 0, eval 285/285, exit code 0:
 
 - Blood gates: `load`, `check`, tests **63/63** (45 base + 10 K14 + 3 K22a + 5 K25b)
-  and `lint` 0.
+  and `lint` 0. K25d re-ran the gates on 2026-12-28 with Blood 0.0.23: tests
+  **65/65** (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), `lint` 0, eval 285/285 and
+  `validate_packs.ts` 3 packs ok; see [`eval/predictions_k25d.md`](eval/predictions_k25d.md).
 - Eval: **285/285** cases (ES **182/182** with `prefix` 20/20, `next_words` 18/18,
   `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71, `suggest_ex_ctx` 28/28
   and `phrases` 16/16; EN 55, RU 48), exit code 0. K21a adds 13 `suggest_ex` cases
@@ -176,6 +178,23 @@ base + 10 K14 + 3 K22a + 5 K25b), `lint` 0, eval 285/285, exit code 0:
   `autoBAD` and valid-case counts are unchanged. Host `next_words` p95 is
   1.02x/1.18x/1.39x the K25a baseline (p99 <= 1.9 us). Metrics, ceiling analysis
   and commands: [`eval/predictions_k25b.md`](eval/predictions_k25b.md).
+- K25d engine changes (personalization calibration, measured with simulated
+  history): `collect_next` (the `P` candidates of `suggest_ex_ctx` and the short
+  contextual `C` chips) now merges learned rows under the same bounded budget as
+  `merge_learned_next` (at most `NEXT_MAX_ROWS` rows by weight desc then
+  `next_key` asc, effective weight `min(weight, remaining)`, budget = pack context
+  total or `MAX_LEARNED_WEIGHT` when the context has no pack rows), so learned rows
+  cannot dominate the pack context. `bigram_weight` adds a learned bigram row only
+  when that pair exists in the pack, capped by the pack weight
+  (`min(learned, pack)`), so it amplifies a pack context but cannot invent one.
+  Two Blood tests added (`history feeding policy replays deterministically`,
+  `contextual P bounds learned rows and mass`), total 65/65; the C ABI, header and
+  `LearnedNgram` layout are unchanged (19 exported symbols). Personalized
+  `next_words` with a 500-per-mille history improves EN top1 (+0.22 points) and
+  slightly lowers ES (-0.57) and RU (-0.12); `autoBAD` stays at the clean baseline
+  in all groups ES/EN/RU. Metrics, split hashes, `autoBAD` comparison and commands:
+  [`eval/predictions_k25d.md`](eval/predictions_k25d.md); versioned results in
+  `eval/predictions/personalization/{es,en,ru}/`.
 - K12c pack ES 0.2.3: 135,081 n-grams (81 curated + 135,000 mined) with curated
   `hola` and `hola que` rows; `suggest_ex_ctx` `q` after `hola` ranks `qué`,
   `que` (`Q`: `QUÉ`, `QUE`), `t` after `hola que` ranks `tal`, and `next_words`
@@ -224,7 +243,10 @@ repository's `build/`):
   `a01efc97c8c51e08421675293db004dc505f9524b6b2a5160a33668e436650c5`.
 - Host x86_64 `libteclado_blood_host.so` (Blood 0.0.23, `#304e45c1`): 595168
   bytes, SHA-256
-  `d0895e2a8c4dc902f17f9f371e8583bc3fb36a5d6413f4f9fc285ad5d33b97a2`.
+  `d0895e2a8c4dc902f17f9f371e8583bc3fb36a5d6413f4f9fc285ad5d33b97a2` (K25b).
+  The K25d host build (Blood 0.0.23, same header and ABI) is 596512 bytes, SHA-256
+  `b2de77345fc841f7a8d5b54e3f4f328385d9178bd686317b38a3e5262d6cc1a4`; no arm64 build
+  was produced for K25d.
 - Generated header `teclado_blood.h`: 3444 bytes, SHA-256
   `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f` (unchanged
   since K22; includes `teclado_blood_suggest_ex`, `teclado_blood_suggest_ex_ctx`
@@ -282,8 +304,11 @@ Offline Bun-only tooling in `scripts/` for the next-word experiments; it reads
 Tatoeba exports (CC BY 2.0 FR) and a host library built from this package, and
 is not needed to validate or install packs. Outputs are deterministic (no
 timestamps or randomness). Baselines and current results are recorded in
-[`eval/predictions_baseline.md`](eval/predictions_baseline.md) (K25a) and
-[`eval/predictions_k25b.md`](eval/predictions_k25b.md) (K25b). Run from this directory:
+[`eval/predictions_baseline.md`](eval/predictions_baseline.md) (K25a),
+[`eval/predictions_k25b.md`](eval/predictions_k25b.md) (K25b) and
+[`eval/predictions_k25d.md`](eval/predictions_k25d.md) (K25d personalization
+evaluation, with versioned results in `eval/predictions/personalization/{es,en,ru}/`).
+Run from this directory:
 
 - `scripts/prepare_nextword_eval.ts`: deterministic train/heldout split by
   hashing normalized sentences; exact duplicates are collapsed before splitting
@@ -300,6 +325,34 @@ bun scripts/prepare_nextword_eval.ts es spa_sentences.tsv <output_dir>
 ```sh
 bun scripts/eval_nextword.ts --pack <pack_dir> --heldout <heldout.tsv> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>
 ```
+
+- `scripts/eval_personalization.ts`: offline deterministic personalization
+  evaluation over the C ABI (`teclado_blood_next_words`), with the same bigram and
+  trigram units as `eval_nextword.ts`. It splits the versioned `heldout.tsv` by
+  `top32bits(sha256("blood-personalization-v1:" + id + ":" + sentence)) mod 1000 <
+  history_permille` (default 500, duplicates of the normalized token stream collapsed
+  first and disjointness verified), feeds the history stream with `learn("", prev,
+  cur, 1)` and `learn(prev2, prev, cur, 1)` while personalization is enabled, and
+  reports clean, personalized and disabled-after-history arms plus the negative
+  check; optional `--history-permille` (1..999):
+
+```sh
+bun scripts/eval_personalization.ts --pack <pack_dir> --heldout <heldout.tsv> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir> [--history-permille 1..999]
+```
+
+- `scripts/auto_suite.ts`: deterministic autocorrect/valid-case suite over
+  `suggest_ex`/`suggest_ex_ctx`; optional `--history <heldout.tsv>` (with
+  `--history-permille 1..999`, default 500) feeds the same simulated history before
+  the cases and records the split in a `personalization` block (output unchanged
+  without the flag):
+
+```sh
+bun scripts/auto_suite.ts --lib <libteclado_blood_host.so> --pack <pack_dir> --lang es --out <dir> [--history <heldout.tsv>] [--history-permille 1..999]
+```
+
+- `scripts/eval_personalization_lib.ts`: shared library module (no CLI) with the
+  heldout tokenizer, split/hash and disjointness check, and history feed used by
+  `eval_personalization.ts` and `auto_suite.ts`.
 
 - `scripts/train_nextword_reranker.ts`: offline deterministic training and int8
   export of the B0 next-word re-ranker from a train-only pack and TSV; optional

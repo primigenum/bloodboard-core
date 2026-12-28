@@ -1,0 +1,319 @@
+{
+  "schema_version": 1,
+  "label": "k25d",
+  "language": "ru",
+  "pack": {
+    "dir": "packs/ru",
+    "id": "ru",
+    "version": "0.1.0",
+    "manifest_sha256": "cf531f3b846227292495fe3dc7a652b6cd96703d747156c8e905ea06a7b96cd4",
+    "rules_sha256": "b26d160e8de6d6c9aff83e468fa49ff1b4f6d3d3d10a28b881d53b1179ff0162",
+    "lexicon_sha256": "320023c090d7c3c6d20e26963888596ceaca9cbc4084e186ddaa5e341b0cd801",
+    "ngrams_sha256": "1d5c11b9e9312dc0456170edd4a5d284131d03bfdbc2cb72fd250fbcc937cf07"
+  },
+  "heldout": {
+    "file": "heldout.tsv",
+    "sha256": "5b1f052defacd59e9502ae3dc1305a3ec1c15e33e4cf56a056fa68acbd1a2196",
+    "sentences": 8879,
+    "tokens": 45781
+  },
+  "split": {
+    "history_permille": 500,
+    "rule": "top32bits(sha256(\"blood-personalization-v1:\" + id + \":\" + sentence)) mod 1000 < history_permille",
+    "input_sentences": 8879,
+    "duplicate_normalized_dropped": 2,
+    "kept_sentences": 8877,
+    "history_sentences": 4444,
+    "evaluation_sentences": 4433,
+    "history_tokens": 23146,
+    "evaluation_tokens": 22629,
+    "history_unique_normalized": 4444,
+    "evaluation_unique_normalized": 4433,
+    "history_duplicate_normalized": 0,
+    "evaluation_duplicate_normalized": 0,
+    "overlap_normalized": 0,
+    "disjoint": true,
+    "history_sha256": "dd82e67277b79724e9de04bd56bfa9d86835d509364ef9f46b59b2c0a987a7c8",
+    "evaluation_sha256": "8345d6fc06f66c4b49d1515abd8dd45b2611cd3559a217cebfb18cf7bcfedfa5"
+  },
+  "feed": {
+    "sentences": 4444,
+    "bigram_calls": 18702,
+    "trigram_calls": 14258,
+    "calls": 32960,
+    "accepted": 32960,
+    "rejected": 0,
+    "policy": "for i>=1 learn(\"\", t[i-1], t[i], 1); for i>=2 learn(t[i-2], t[i-1], t[i], 1)"
+  },
+  "harness": {
+    "lib": "libteclado_blood_host.so",
+    "lib_sha256": "b2de77345fc841f7a8d5b54e3f4f328385d9178bd686317b38a3e5262d6cc1a4",
+    "api": "teclado_blood_next_words",
+    "matching": "exact lowercase token surface equality",
+    "units": {
+      "bigram": "for i>=1: next_words(prev=t[i-1], current=\"\") predicts t[i]",
+      "trigram": "for i>=2: next_words(prev=t[i-2], current=t[i-1]) predicts t[i]; engine backoff to fold(t[i-1])"
+    },
+    "params": {
+      "history_permille": 500,
+      "history_learning_delta": 1
+    }
+  },
+  "arms": {
+    "clean": {
+      "bigram": {
+        "pairs": 18196,
+        "top1": 9.293251264014069,
+        "top3": 15.778193009452627,
+        "recall_at_5": 19.207518135854034,
+        "recall_at_10": 23.3512859969224,
+        "mrr": 0.13458583257440154,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 18196,
+          "top1": 9.293251264014069,
+          "top3": 15.778193009452627,
+          "recall_at_5": 19.207518135854034,
+          "recall_at_10": 23.3512859969224,
+          "mrr": 0.13458583257440154
+        }
+      },
+      "trigram": {
+        "pairs": 13763,
+        "top1": 10.542759572767565,
+        "top3": 17.365399985468287,
+        "recall_at_5": 20.925670275376007,
+        "recall_at_10": 25.12533604592022,
+        "mrr": 0.14928315970239914,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 13763,
+          "top1": 10.542759572767565,
+          "top3": 17.365399985468287,
+          "recall_at_5": 20.925670275376007,
+          "recall_at_10": 25.12533604592022,
+          "mrr": 0.14928315970239914
+        }
+      },
+      "combined": {
+        "pairs": 31959,
+        "top1": 9.831346412591133,
+        "top3": 16.4617165743609,
+        "recall_at_5": 19.947432648080355,
+        "recall_at_10": 24.115272693138085,
+        "mrr": 0.1409151705781761,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 31959,
+          "top1": 9.831346412591133,
+          "top3": 16.4617165743609,
+          "recall_at_5": 19.947432648080355,
+          "recall_at_10": 24.115272693138085,
+          "mrr": 0.1409151705781761
+        }
+      }
+    },
+    "personalized": {
+      "bigram": {
+        "pairs": 18196,
+        "top1": 9.100901296988349,
+        "top3": 15.415475928775555,
+        "recall_at_5": 18.844801055176962,
+        "recall_at_10": 22.922620356122223,
+        "mrr": 0.13207208892936523,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 18196,
+          "top1": 9.100901296988349,
+          "top3": 15.415475928775555,
+          "recall_at_5": 18.844801055176962,
+          "recall_at_10": 22.922620356122223,
+          "mrr": 0.13207208892936523
+        }
+      },
+      "trigram": {
+        "pairs": 13763,
+        "top1": 10.528227857298553,
+        "top3": 17.067499818353557,
+        "recall_at_5": 20.67863111240282,
+        "recall_at_10": 24.769309016929448,
+        "mrr": 0.14780444232235224,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 13763,
+          "top1": 10.528227857298553,
+          "top3": 17.067499818353557,
+          "recall_at_5": 20.67863111240282,
+          "recall_at_10": 24.769309016929448,
+          "mrr": 0.14780444232235224
+        }
+      },
+      "combined": {
+        "pairs": 31959,
+        "top1": 9.715573078006196,
+        "top3": 16.12691260677743,
+        "recall_at_5": 19.63453174379674,
+        "recall_at_10": 23.717888544697892,
+        "mrr": 0.138847156351615,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 31959,
+          "top1": 9.715573078006196,
+          "top3": 16.12691260677743,
+          "recall_at_5": 19.63453174379674,
+          "recall_at_10": 23.717888544697892,
+          "mrr": 0.138847156351615
+        }
+      }
+    },
+    "disabled_after_history": {
+      "bigram": {
+        "pairs": 18196,
+        "top1": 9.293251264014069,
+        "top3": 15.778193009452627,
+        "recall_at_5": 19.207518135854034,
+        "recall_at_10": 23.3512859969224,
+        "mrr": 0.13458583257440154,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 18196,
+          "top1": 9.293251264014069,
+          "top3": 15.778193009452627,
+          "recall_at_5": 19.207518135854034,
+          "recall_at_10": 23.3512859969224,
+          "mrr": 0.13458583257440154
+        }
+      },
+      "trigram": {
+        "pairs": 13763,
+        "top1": 10.542759572767565,
+        "top3": 17.365399985468287,
+        "recall_at_5": 20.925670275376007,
+        "recall_at_10": 25.12533604592022,
+        "mrr": 0.14928315970239914,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 13763,
+          "top1": 10.542759572767565,
+          "top3": 17.365399985468287,
+          "recall_at_5": 20.925670275376007,
+          "recall_at_10": 25.12533604592022,
+          "mrr": 0.14928315970239914
+        }
+      },
+      "combined": {
+        "pairs": 31959,
+        "top1": 9.831346412591133,
+        "top3": 16.4617165743609,
+        "recall_at_5": 19.947432648080355,
+        "recall_at_10": 24.115272693138085,
+        "mrr": 0.1409151705781761,
+        "empty_pairs": 0,
+        "empty_rate_pct": 0,
+        "error_pairs": 0,
+        "conditional_on_candidates": {
+          "pairs": 31959,
+          "top1": 9.831346412591133,
+          "top3": 16.4617165743609,
+          "recall_at_5": 19.947432648080355,
+          "recall_at_10": 24.115272693138085,
+          "mrr": 0.1409151705781761
+        }
+      }
+    }
+  },
+  "checks": {
+    "negative_personalization_off_equals_clean": true
+  },
+  "deltas": {
+    "personalized_vs_clean": {
+      "bigram": {
+        "absolute": {
+          "top1": -0.19234996702572005,
+          "top3": -0.3627170806770721,
+          "recall_at_5": -0.3627170806770721,
+          "recall_at_10": -0.4286656408001761,
+          "mrr": -0.002513743645036315,
+          "empty_rate_pct": 0
+        },
+        "relative_pct": {
+          "top1": -2.0697811945594333,
+          "top3": -2.298850574712645,
+          "recall_at_5": -1.8884120171673828,
+          "recall_at_10": -1.835726053188987,
+          "mrr": -1.8677624508855124,
+          "empty_rate_pct": null
+        }
+      },
+      "trigram": {
+        "absolute": {
+          "top1": -0.014531715469011885,
+          "top3": -0.29790016711472944,
+          "recall_at_5": -0.24703916297318784,
+          "recall_at_10": -0.35602702899077343,
+          "mrr": -0.0014787173800469011,
+          "empty_rate_pct": 0
+        },
+        "relative_pct": {
+          "top1": -0.13783597518953175,
+          "top3": -1.715481171548126,
+          "recall_at_5": -1.1805555555555503,
+          "recall_at_10": -1.4170040485830002,
+          "mrr": -0.9905453388009556,
+          "empty_rate_pct": null
+        }
+      },
+      "combined": {
+        "absolute": {
+          "top1": -0.11577333458493655,
+          "top3": -0.3348039675834684,
+          "recall_at_5": -0.31290090428361594,
+          "recall_at_10": -0.3973841484401923,
+          "mrr": -0.00206801422656111,
+          "empty_rate_pct": 0
+        },
+        "relative_pct": {
+          "top1": -1.1775938892425166,
+          "top3": -2.0338338718874867,
+          "recall_at_5": -1.568627450980405,
+          "recall_at_10": -1.6478526015310893,
+          "mrr": -1.4675596801082742,
+          "empty_rate_pct": null
+        }
+      }
+    },
+    "top1_changed": {
+      "bigram": {
+        "pairs": 18196,
+        "changed": 2545,
+        "changed_pct": 13.986590459441636
+      },
+      "trigram": {
+        "pairs": 13763,
+        "changed": 1555,
+        "changed_pct": 11.298408777156144
+      },
+      "combined": {
+        "pairs": 31959,
+        "changed": 4100,
+        "changed_pct": 12.828937075628149
+      }
+    }
+  }
+}

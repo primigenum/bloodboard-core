@@ -579,24 +579,57 @@ priv fn collect_next(engine: Engine, prev_key: str, cur_key: str) -> Vec<NextCan
         i += 1u64
     }
     if engine.personalized {
+        // Learned rows of the context are fused with the same bounded budget as
+        // `merge_learned_next`: a pack context's total weight caps the effective
+        // learned mass and at most `NEXT_MAX_ROWS` rows are taken (weight desc, key
+        // asc), so user rows can promote a continuation but never swamp the pack
+        // distribution or the scan cost of the contextual prefix list.
         let li: u64 = lower_bound_learned_context(engine, prev_key, cur_key)
+        let rows: Vec<LearnedNgram> = Vec.new()
         let lj: u64 = li
         while lj < engine.learned.len()
             && engine.learned[lj].prev == prev_key
             && engine.learned[lj].cur == cur_key {
-            let next_text: str = engine.learned[lj].next.clone()
-            let next_key: str = engine.learned[lj].next_key.clone()
-            let lw: u64 = engine.learned[lj].weight
-            let match_idx: u64 = for m in 0u64..out.len() {
-                let folded: str = engine.rules.fold(out[m].text)
-                if folded == next_key { break m }
-            } else { out.len() }
-            if match_idx < out.len() {
-                out[match_idx].weight = sat_add_u64(out[match_idx].weight, lw)
-            } else {
-                out.push(NextCand { text: next_text, weight: lw })
-            }
+            rows.push(LearnedNgram {
+                prev: engine.learned[lj].prev.clone(),
+                cur: engine.learned[lj].cur.clone(),
+                next: engine.learned[lj].next.clone(),
+                next_key: engine.learned[lj].next_key.clone(),
+                weight: engine.learned[lj].weight,
+            })
             lj += 1u64
+        }
+        if rows.len() > 0u64 {
+            rows.sort_by(|a: LearnedNgram, b: LearnedNgram| -> Ordering {
+                if a.weight != b.weight {
+                    if a.weight > b.weight { Ordering.Less } else { Ordering.Greater }
+                } else {
+                    std.text.cmp(a.next_key, b.next_key)
+                }
+            })
+            let pack_total: u64 = 0u64
+            let oi: u64 = 0u64
+            while oi < out.len() {
+                pack_total = sat_add_u64(pack_total, out[oi].weight)
+                oi += 1u64
+            }
+            let remaining: u64 = if pack_total > 0u64 { pack_total } else { MAX_LEARNED_WEIGHT }
+            let used: u64 = 0u64
+            for r in rows {
+                if remaining == 0u64 || used >= NEXT_MAX_ROWS { break }
+                let eff: u64 = if r.weight > remaining { remaining } else { r.weight }
+                remaining -= eff
+                used += 1u64
+                let match_idx: u64 = for m in 0u64..out.len() {
+                    let folded: str = engine.rules.fold(out[m].text)
+                    if folded == r.next_key { break m }
+                } else { out.len() }
+                if match_idx < out.len() {
+                    out[match_idx].weight = sat_add_u64(out[match_idx].weight, eff)
+                } else {
+                    out.push(NextCand { text: r.next.clone(), weight: eff })
+                }
+            }
         }
     }
     out
@@ -1329,13 +1362,19 @@ priv fn bigram_weight(engine: Engine, cur: str, next: str) -> u64 {
             total = engine.bigrams[lo].weight
         }
     }
-    if engine.personalized {
+    if engine.personalized && total > 0u64 {
+        // Learned bigram support only amplifies an existing pack bigram row and is
+        // capped by the pack weight (analogous to the fusion budgets): a single
+        // learned row for a pair absent from the pack must not invent a positive
+        // context weight that flips the autocorrect safety margin or split cost.
         let lpos: u64 = lower_bound_learned(engine, "", cur, next)
         if lpos < engine.learned.len()
             && engine.learned[lpos].prev == ""
             && engine.learned[lpos].cur == cur
             && engine.learned[lpos].next_key == next {
-            total = sat_add_u64(total, engine.learned[lpos].weight)
+            let lw: u64 = engine.learned[lpos].weight
+            let eff: u64 = if lw > total { total } else { lw }
+            total = sat_add_u64(total, eff)
         }
     }
     total
