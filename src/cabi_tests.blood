@@ -547,7 +547,9 @@ test "cabi is_known user dictionary learning and personalization work without tr
         }
         assert vec_contains_text(predicted.split("\n"), "Xkopr")
 
-        assert c_next_words(h, b"", b"Xkopr", mut buf) == 0i64
+        let nw_unknown: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw_unknown == 30i64
+        assert cb_bytes_eq(buf[0u64..3u64], "de\n")
         assert c_learn(0u64, b"", b"Xkopr", b"mundo", 1u32) == -1i64
         assert c_learn(h, b"", b"", b"mundo", 1u32) == -1i64
         assert c_learn(h, b"", b"Xkopr", b"", 1u32) == -1i64
@@ -573,14 +575,18 @@ test "cabi is_known user dictionary learning and personalization work without tr
         assert c_learn_clear(0u64) == -1i64
         assert c_learn_clear(h) == 0i64
         assert c_is_known(h, b"Xkopr") == 1i64
-        assert c_next_words(h, b"", b"Xkopr", mut buf) == 0i64
+        let nw_fallback: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw_fallback == 30i64
+        assert cb_bytes_eq(buf[0u64..3u64], "de\n")
 
         // Personalization toggle hides both layers, blocks mutations and recovers data.
         assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == 0i64
         assert c_set_personalization(0u64, 1u32) == -1i64
         assert c_set_personalization(h, 0u32) == 0i64
         assert c_is_known(h, b"Xkopr") == 0i64
-        assert c_next_words(h, b"", b"Xkopr", mut buf) == 0i64
+        let nw_hidden: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw_hidden == 30i64
+        assert cb_bytes_eq(buf[0u64..3u64], "de\n")
         assert c_user_add(h, b"Ykopr") == -1i64
         assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == -1i64
         assert c_set_personalization(h, 1u32) == 0i64
@@ -593,7 +599,9 @@ test "cabi is_known user dictionary learning and personalization work without tr
         assert c_learn_clear(h) == 0i64
         assert c_set_personalization(h, 1u32) == 0i64
         assert c_is_known(h, b"Xkopr") == 0i64
-        assert c_next_words(h, b"", b"Xkopr", mut buf) == 0i64
+        let nw_empty_layers: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw_empty_layers == 30i64
+        assert cb_bytes_eq(buf[0u64..3u64], "de\n")
 
         c_close(h)
         assert c_is_known(h, b"hola") == -1i64

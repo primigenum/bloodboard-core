@@ -151,13 +151,30 @@ context<TAB>next<TAB>weight
 - `weight` is an unsigned decimal integer in `0..1e15`. Duplicate candidates in one context keep the
   highest weight.
 - Lookup in `next_words(prev, current)`:
-  1. If `current` is non-empty, try the two-word context `(fold(prev), fold(current))`.
-  2. If that yields nothing, back off to the one-word context `fold(current)` (stored with empty
-     previous key).
-  3. If `current` is empty and `prev` is non-empty, query the one-word context `fold(prev)` as the
-     previous key (the stored bigram for the preceding word).
-- Candidates are ranked by weight descending, then lexicographic text, and truncated to
-  `max_suggestions`.
+  1. Contexts are folded with `rules.fold`. With non-empty `current`, the two-word context
+     `(fold(prev), fold(current))` (when `prev` is non-empty) and the one-word context `fold(current)`
+     (stored with empty previous key) are queried together; with empty `current` and non-empty
+     `prev`, the one-word context `fold(prev)` (the stored bigram for the preceding word) is queried.
+  2. Each queried context contributes its strongest `NEXT_MAX_ROWS = 32` rows by weight descending
+     then lexicographic text, deduplicated by exact surface across contexts and keeping the trigram
+     and bigram weights of the same surface; the context weight total `T` sums every row of the full
+     context, not only the truncated top rows.
+  3. Candidates are ranked by deterministic linear interpolation of trigram, bigram and unigram
+     probabilities with `CTX_LAMBDA_TRIGRAM = 0.65`, `CTX_LAMBDA_BIGRAM = 0.25`,
+     `CTX_LAMBDA_UNIGRAM = 0.10` and `CTX_SCORE_SCALE = 1e9` (the constants used by
+     `Engine.suggest_ex_ctx`): `score = round(1e9 * (λ3·w3/T3 + λ2·w2/T2 + λ1·freq/total) / active)`,
+     where `active` is the sum of the lambdas of the orders with rows (missing orders renormalize
+     away), `freq` is the maximum folded-lexicon frequency of the candidate surface (including user
+     words while personalized) and `total` is the lexicon frequency sum (plus `user_total_freq` while
+     personalized).
+  4. If neither a trigram nor a bigram context has rows, `next_words` does not return empty (unless
+     `max_suggestions = 0`): it falls back to deterministic unigrams, up to `max_suggestions`, one
+     surface per folded lexicon key (highest frequency, then text ascending), ordered by frequency
+     descending then text ascending.
+  5. Ranked candidates are ordered by score descending, then lexicographic text ascending, and
+     truncated to `max_suggestions`. Learned rows fuse in as documented in "Personal dictionary and
+     local learning" (`merge_learned_next`). Decontaminated ES/EN/RU metrics, `empty_rate` and host
+     latency for this contract are in `eval/predictions_k25b.md`.
 
 The ES pack `ngrams.txt` (0.2.3) contains 135,081 entries (2,096,687 bytes): the 81 curated entries
 (the 75 earlier rows plus the 6 curated `hola`/`hola que` rows) plus 135,000 entries mined from the
@@ -255,13 +272,61 @@ EN 768,721 B, RU 1,256,632 B).
     `buenos días`, `bañocasa` -> `baño casa`). `S` is generated even when `want_autocorrect = 0`
     and never sets `auto`. Examples: `holamundo` -> `hola mundo`, `vamosalacasa` -> `vamos a la
     casa`, `porejemplo` -> `por ejemplo`; `CamelCase`, digits and symbols are rejected.
+    - **One-edit split fallback**: runs only when the exact pass above returns no split. Folded
+      key length is 5..16 scalars (`SPLIT_EDIT_MAX_LEN = 16`); for each boundary `1..n-1` both
+      pieces must have 2..16 scalars and exactly one must be an exact lexicon key (both exact would
+      have produced an exact split; neither exact is skipped). The approximate piece must have at
+      least `SPLIT_EDIT_MIN_PIECE = 3` scalars and is searched among folded lexicon keys exactly
+      one edit away (insertion, deletion, substitution or adjacent transposition using
+      `alphabet_letters`, deduplicated, original substring excluded); per neighbor key the surface
+      criterion is frequency descending then lexical word ascending. The same `freq > 0`, no
+      1-letter piece, 2-letter piece (`freq >= freq3000` or bigram support), unigram/bigram cost,
+      `45.0` cost cap, `2.0` alternative margin, case pattern and dedupe rules apply, plus a fixed
+      `SPLIT_EDIT_PENALTY = 8.0` added to the cost; up to 3 splits are returned by cost then text.
+      Surfaces come from the lexicon (never the typed token as chip text) and `S` stays
+      `auto = false`. Examples: `holanque` -> `hola que` (`hola` exact plus `nque` one deletion
+      from `que`), `Holanque` -> `Hola que`, `HOLANQUE` -> `HOLA QUE`, `holque` -> `hola que`
+      (`hol` one insertion from `hola` plus `que`), `holsque`/`holaquw` (substitution) and
+      `holaqeu` (adjacent transposition) -> `hola que`. Known words, `Mixed`, digits/symbols,
+      short pieces (`holaqu`, `holaq`) and words with an exact split never reach the fallback.
   - **P (prefixes)**: for `suggest_ex`, and for `suggest_ex_ctx` when the folded `prev1` is empty,
     the same ranked list as `predict`, truncated to 10, with the folded max frequency as score.
 - `Engine.suggest_ex_ctx(engine, word, prev1, prev2, max_edits, want_autocorrect) -> Vec<SuggestExItem>`:
-  contextual variant of `suggest_ex`. `C` (corrections), `S` (splits) and `auto` keep the exact
-  `suggest_ex` rules using `prev1` as the previous word; `prev2` never affects them. With an empty
-  folded `prev1` (including both empty) the result is identical to `suggest_ex` for every kind, text,
-  score and flag. With non-empty `prev1`, `P` fuses frequency prefixes with n-gram continuations:
+  contextual variant of `suggest_ex`. `S` (splits) and `auto` keep the exact `suggest_ex` rules using
+  `prev1` as the previous word; `prev2` never affects them. With an empty folded `prev1` (including
+  both empty) the result is identical to `suggest_ex` for every kind, text, score and flag. With
+  non-empty `prev1`, `C` keeps the legacy `suggest_ex` corrections (which need 4+ scalars) and adds
+  the short contextual corrections below, and `P` fuses frequency prefixes with n-gram continuations:
+  - **Short contextual corrections (`C`, K22a)**: only for `suggest_ex_ctx` with non-empty folded
+    `prev1`. Applies to valid non-`Mixed` tokens of exactly 2..3 scalars (`word_scalars >= 2` and
+    `word_scalars < 4`; 4+ scalars keep the legacy `collect_corrections`) with `max_edits` capped by
+    the pack's `max_edits_cap` and non-zero (`max_edits = 0` returns no `C`). Protected (no `C`):
+    user-dictionary keys while personalization is enabled, lexicon keys whose max frequency is
+    `>= freq3000`, and known folded words; rare lexicon keys below `freq3000` (e.g. `mu`, frequency
+    10) stay eligible so context can rescue them. Candidates are the continuations of the bigram
+    `("", fold(prev1))` plus, when folded `prev2` is non-empty, the trigram `(fold(prev2),
+    fold(prev1))`, folded and merged by candidate key with saturating weight addition. A folded
+    candidate key is eligible only when it is exactly one scalar edit from the folded token (scalar
+    distance 1: insertion, deletion, substitution or adjacent transposition), has a lexicon surface
+    with frequency > 0 and an input case pattern (`apply_input_case`: `Tsl` -> `Tal`, `TSL` -> `TAL`);
+    results are deduplicated by text. Order is real context weight desc, lexicon frequency desc,
+    `rank_cost` asc, text asc, truncated to at most 3 `C`. When at least two candidates exist, a
+    clear context margin is required: `ctx[0] * 2 < ctx[1] * 3` (top less than 1.5x the runner-up)
+    discards all short `C` (no guessing). These chips are always `auto = false`, even with
+    `want_autocorrect = 1`; their score is `(100 - rc) * 1e12 + min(ctx, 999999) * 1000 +
+    min(freq, 999)` with `rc = min(rank_cost, 99)` (here `rc = 1`). Legacy `suggest_ex` is unchanged:
+    it never emits these `C` and still requires 4+ scalars. With `packs/es` 0.2.3:
+    `suggest_ex_ctx("tsl", "que", "hola", 1, false)` -> `C tal` (single chip, `auto = 0`);
+    `Tsl` -> `Tal`; `qe` after `por` -> `que`; `mu` after `es` -> `muy`; `boy` after `me` -> `voy`;
+    real exception `boy` after `yo` -> `C = [soy, voy]` (`yo soy` 414 > `yo voy` 62 in the corpus);
+    known words (`que`, `por`, `con`, `el`, `de`, `es`, ...) yield no `C`; tokens with digits
+    (`tsl1`), `Mixed` (`TsL`), 4+ scalars, `max_edits = 0` or `prev1` without n-gram rows (`tsl` with
+    empty `prev1` or `prev1 = zzz`) yield no short `C`. The eval `phrases` block (16 cases: 14
+    positive phrases with a typo, 2 negatives) simulates word-by-word typing through
+    `suggest_ex_ctx` using the corrected history: e.g. `Hola que tsl` -> `Hola que tal`,
+    `no entiendo por qe` -> `no entiendo por que`, `eso es mu raro` -> `eso es muy raro`,
+    `me boy a casa` -> `me voy a casa`, `el perrro es mu grande` -> `el perro es muy grande`,
+    `hola qeu tal` -> `hola que tal`; negatives `hola si que tal` and `tsl que tal`.
   - Candidate sources: `predict_folded(word, fold(word))` (bounded by `max_suggestions`) plus the raw
     `next` surfaces from the bigram context `fold(prev1)` (stored with empty previous key) and, when
     folded `prev2` is non-empty, the trigram context `(fold(prev2), fold(prev1))`. Duplicate raw
@@ -340,15 +405,23 @@ Limits and constants (`src/pack.blood`):
   row with the lowest weight; ties drop the greatest `(prev, cur, next_key)` tuple, making eviction
   deterministic.
 - `Engine.learn_clear(mut engine)`: empties `learned`; the user dictionary is untouched.
-- Learned rows integrate with the pack as follows when personalization is enabled: `collect_next`
-  merges learned rows for the queried `(prev, cur)` context into the pack candidates, adding weight when
-  the folded `next_key` matches an existing surface and appending otherwise; `next_words` and the `P`
-  candidates of `suggest_ex_ctx` therefore rank learned/bigram/trigram continuations with the pack
-  (missing orders still back off as documented above, and a triple context with no rows falls back to
-  the bigram/one-word context). `bigram_weight` adds the learned bigram row `("", cur, next_key)` to
-  the pack bigram, feeding `C` ranking and `S` split costs. `predict_folded_ctx` includes user words
-  through `predict_folded` and adds `user_total_freq` to the unigram denominator only while
-  personalized.
+- Learned rows integrate with the pack as follows when personalization is enabled:
+  - `next_words` fuses each queried context through `merge_learned_next` with a bounded budget: the
+    learned rows of `(prev, cur)` are taken by weight descending then `next_key` ascending, each adds
+    `min(weight, remaining)` with the budget starting at that context's pack weight total (or
+    `MAX_LEARNED_WEIGHT` when the pack has no rows for the context), at most `NEXT_MAX_ROWS` rows,
+    saturated with `sat_add_u64`. A learned row whose folded `next_key` matches a pack candidate adds
+    its effective weight to that candidate and otherwise appends a new one; the effective learned
+    mass is also added to the context total `T`, so a learned row can promote a continuation but
+    never hide the pack bigram or trigram distribution.
+  - `collect_next` (the `P` candidates of `suggest_ex_ctx`) merges learned rows for the queried
+    `(prev, cur)` context into the pack candidates, adding weight when the folded `next_key` matches
+    an existing surface and appending otherwise; missing orders still back off as documented above,
+    and a triple context with no rows falls back to the bigram/one-word context. `bigram_weight` adds
+    the learned bigram row `("", cur, next_key)` to the pack bigram, feeding `C` ranking and `S` split
+    costs.
+  - `predict_folded_ctx` includes user words through `predict_folded` and adds `user_total_freq` to
+    the unigram denominator only while personalized.
 
 ## C API (`build/teclado_blood.h`)
 
@@ -408,7 +481,9 @@ Runtime helpers generated in the same header: `blood_thread_enter`, `blood_threa
   the prefix, `-1` for invalid handle/arguments (including invalid UTF-8), or `-2` when the encoded
   result does not fit in `out_len` bytes (nothing is written in that case).
 - `teclado_blood_next_words(handle, prev, current, out, out_len)`: same encoding/return rules as
-  `predict`; context is the two-word pair `(prev, current)` with backoff as described above.
+  `predict`; ranks the interpolated trigram `(prev, current)`, bigram `(prev)`/`(current)` and
+  unigram candidates described in "Lookup in `next_words(prev, current)`", with the deterministic
+  unigram fallback when no context rows exist and the same `max_suggestions` cap.
 - `teclado_blood_autocorrect(handle, word, max_edits, out, out_len)`: writes the corrected word bytes
   (not NUL-terminated) and returns the byte count (`> 0`); returns `0` when the word is valid or no
   correction fits `max_edits` (including `max_edits = 0`); `-1` invalid handle/arguments or invalid
@@ -438,9 +513,11 @@ Runtime helpers generated in the same header: `blood_thread_enter`, `blood_threa
   (`kind\ttext\tscore\tauto\n`, `C`/`S`/`P`, max 3/3/10), ordering, 8,192-byte cap, return codes and
   buffer rules as `suggest_ex`. `prev1` is the nearest previous word and `prev2` the older one; each
   may be `(NULL, 0)` or an empty slice for no context, and `prev2` is ignored when `prev1` is empty.
-  Invalid UTF-8 in `word`, `prev1` or `prev2` returns `-1`; `-2` leaves `out` untouched; `C`/`S`/`auto`
-  keep the `prev1` semantics while `P` uses the bigram/trigram fusion above. The old
-  `teclado_blood_suggest_ex` contract and output are unchanged.
+  Invalid UTF-8 in `word`, `prev1` or `prev2` returns `-1`; `-2` leaves `out` untouched. `S` and
+  `auto` keep the `prev1` semantics; `C` keeps the legacy `suggest_ex` corrections for 4+ scalars and,
+  when `prev1` is non-empty, adds the contextual `C` chips for unknown 2-3 scalar tokens (margin 1.5,
+  always `auto = 0`, at most 3 `C`); `P` uses the bigram/trigram fusion above. The old
+  `teclado_blood_suggest_ex` contract and output are unchanged (no short contextual `C`).
 - `teclado_blood_is_known(handle, word, word_len)`: returns `1` when `word` is known by the pack or,
   while personalization is enabled, by the user dictionary; `0` for an empty or invalid token, a valid
   token not in the lexicon, or a user word while personalization is disabled; `-1` for an
@@ -502,33 +579,39 @@ ANDROID_NDK_HOME=<ndk-r28c-install> \
   -o build/libteclado_blood.so
 ```
 
-Resulting artifact properties (measured 2026-12-26 with Blood 0.0.21, `#ecd70744` for the
-arm64 build and default Blood 0.0.23 for the host build; sources revalidated under both
-toolchains: `load`/`check` ok, tests 55/55, `lint` 0 findings, eval 241/241, `bun
-scripts/validate_packs.ts` 3 packs ok):
+Resulting artifact properties (K25b measured 2026-12-27/28 with Blood 0.0.21, `#ecd70744` +
+NDK r28c for the arm64 build and default Blood 0.0.23 for the host build; gates with the
+0.0.23 toolchain: `load`/`check` ok, tests 63/63 (45 base + 10 K14 + 3 K22a + 5 K25b),
+`lint` 0 findings, eval 285/285, `bun scripts/validate_packs.ts --zips build/packs` 3
+packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical):
 
-- Android arm64 `libteclado_blood.so`: 475,936 bytes, SHA-256
-  `b3f9e2686f40d021ecf852df23b3c3b1974cfda3d64aba9a2f1ed4258a15465a`; ELF 64-bit LSB shared
+- Android arm64 `libteclado_blood.so`: 526,240 bytes, SHA-256
+  `a01efc97c8c51e08421675293db004dc505f9524b6b2a5160a33668e436650c5`; ELF 64-bit LSB shared
   object, ARM aarch64, dynamically linked, for Android 28, NDK r28c, stripped; SONAME
   `libteclado_blood.so`; 4 LOAD segments aligned `0x4000`; 19 dynamic defined symbols: the 14
   `teclado_blood_{init,predict,next_words,autocorrect,suggest,suggest_ex,suggest_ex_ctx,is_known,
   user_add,user_clear,learn,learn_clear,set_personalization,close}` plus the runtime helpers
   `blood_{thread_enter,thread_leave,last_trap_code,last_trap_msg,cdylib_last_trap}`.
-- Host x86_64 `libteclado_blood_host.so`: 531,872 bytes, SHA-256
-  `e68a0d70ef23f4372f70630e370c793fd463d4dbebd65ef41955ea635ab72b67`; same exported symbols and
+- Host x86_64 `libteclado_blood_host.so`: 595,168 bytes, SHA-256
+  `d0895e2a8c4dc902f17f9f371e8583bc3fb36a5d6413f4f9fc285ad5d33b97a2`; same exported symbols and
   header declarations.
 - `teclado_blood.h`: 3,444 bytes, SHA-256
   `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f`; generated header, byte-identical
-  between the host and arm64 builds for the same source.
-- Reproducibility: rebuilding twice with the same output basenames
+  between the host and arm64 builds for the same source and unchanged since K22 (19 exported
+  symbols and the ABI are unchanged).
+- Reproducibility: measured for K14 (rebuilding twice with the same output basenames
   (`teclado_blood.h`, `libteclado_blood.so`, `libteclado_blood_host.so`) produced byte-identical
-  files for host and arm64 (same SHA-256, `cmp` exit 0 for libraries and headers); the header include
-  guard derives from the output file name, so a different basename changes only the guard lines.
-- C driver check: a temporary C11 driver (`clang -std=c11 -Wall -Wextra -Werror`) linked against
-  the host library exercises the six new ABI functions with positive, no-op, boundary, invalid UTF-8,
-  invalid/zero/closed handle, clear-separation and disable/re-enable cases; it reports
-  `driver: PASS (6 new ABI functions, trap code 0)` with `blood_last_trap_code()` and
-  `blood_cdylib_last_trap()` both `0`.
+  files for host and arm64, same SHA-256, `cmp` exit 0); K25b kept the same basenames and both
+  toolchains rebuilt the sources byte-identically (0.0.21 + NDK r28c arm64 and 0.0.23 host
+  matched the SHA-256 above). The header include guard derives from the output file name, so a
+  different basename changes only the guard lines.
+- C driver check (K14, ABI unchanged in K22 and K25b): a temporary C11 driver (`clang -std=c11
+  -Wall -Wextra -Werror`) linked against the host library exercises the six new ABI functions with
+  positive, no-op, boundary, invalid UTF-8, invalid/zero/closed handle, clear-separation and
+  disable/re-enable cases; it reports `driver: PASS (6 new ABI functions, trap code 0)` with
+  `blood_last_trap_code()` and `blood_cdylib_last_trap()` both `0`.
+- K22 artifacts are historical and superseded by the K25b ones above: arm64 `0bba37bb…`
+  502,048 bytes and host `268628c1…` 568,160 bytes.
 
 ### Latency harness
 
@@ -537,8 +620,9 @@ scripts/validate_packs.ts` 3 packs ok):
 the pack directory suffix (`/es`, `/en`, `/ru`): the ES table covers `predict` (`h`, `hol`, `xqz`),
 `autocorrect` (`perrro`, `hola`), `next_words` (`son`, `recomendaciones`), `suggest` for
 `hol`/`perrro` with `want_autocorrect` 0 and 1, `suggest_ex` for `vion`, `vion` with `prev = un`,
-`holamundo` (want 1 and 0), `vamosalacasa`, `porejemplo` and the valid long word `recomendaciones`,
-`suggest_ex_ctx` for `q` with `prev1 = hola` and for `t` with `prev1 = que`, `prev2 = hola`,
+`holamundo` (want 1 and 0), `vamosalacasa`, `porejemplo`, the one-edit split fallback `holanque` and
+the valid long word `recomendaciones`, `suggest_ex_ctx` for `q` with `prev1 = hola`, for `holanque`
+with `prev1 = hola`, and for `t` with `prev1 = que`, `prev2 = hola`,
 plus one-keystroke "pulse" comparisons between two-call `predict` + `autocorrect` and one-call
 `suggest`; the EN table mirrors this with `hel`,
 `hello`, `helllo`, `helllo m2` and `next_words(thank, you)`; the RU table mirrors it with Cyrillic
@@ -672,7 +756,9 @@ gh release upload v0.1.0 build/packs/en-0.1.0.zip build/packs/ru-0.1.0.zip --rep
   segmentation for unsegmented text; `Engine.segment` only partitions a string into known space-less
   words of the same pack and is available to Blood callers, not in the C ABI. `suggest_ex` exposes a
   separate bounded split DP (`S` suggestions) over 2..4 known words for a glued token, restoring
-  lexicon accents/`ñ` per piece, never an automatic split.
+  lexicon accents/`ñ` per piece, never an automatic split; when that exact pass finds nothing, a
+  two-piece fallback allows one piece to be one edit (insertion, deletion, substitution or adjacent
+  transposition) from a lexicon key, with a fixed penalty and `auto = false`.
 - Right-to-left scripts (Arabic, Hebrew) are out of scope: the engine performs no bidi handling and
   the Android keyboard does not insert bidi controls or reorder key labels; display would depend on
   the text field's own bidi support.

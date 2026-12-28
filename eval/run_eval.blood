@@ -145,6 +145,66 @@ priv fn sx_clean(engine: teclado_blood_core.Engine, word: str) -> bool {
         && sx_texts(items, teclado_blood_core.SUGGEST_EX_S).len() == 0u64
 }
 
+priv fn sx_no_c(items: Vec<teclado_blood_core.SuggestExItem>) -> bool {
+    sx_texts(items, teclado_blood_core.SUGGEST_EX_C).len() == 0u64
+}
+
+priv struct PhraseTypo {
+    priv idx: u64,
+    priv to: str,
+    priv top: bool,
+}
+
+priv fn phrase_typo(idx: u64, to: str, top: bool) -> PhraseTypo {
+    PhraseTypo { idx, to: to.clone(), top }
+}
+
+/// Simulates typing `wrong` word by word, calling `suggest_ex_ctx` with the
+/// corrected word history: non-typo tokens must return no `C` and each listed typo
+/// must expose its expected correction in `C` (first when `top`); the expected
+/// corrections are applied and the final text is compared with `right`.
+priv fn phrase_check(
+    engine: teclado_blood_core.Engine,
+    wrong: str,
+    right: str,
+    typos: Vec<PhraseTypo>
+) -> bool {
+    let tokens: Vec<str> = wrong.split(" ")
+    let built: str = std.text.with_capacity(right.len() + 8u64)
+    let prev1: str = ""
+    let prev2: str = ""
+    for i in 0u64..tokens.len() {
+        let token: str = tokens[i].clone()
+        let items: Vec<teclado_blood_core.SuggestExItem> = sxc(
+            engine,
+            token,
+            prev1,
+            prev2,
+            1u64,
+            true,
+        )
+        let cs: Vec<str> = sx_texts(items, teclado_blood_core.SUGGEST_EX_C)
+        let spec_i: u64 = for j in 0u64..typos.len() {
+            if typos[j].idx == i { break j }
+        } else { typos.len() }
+        let chosen: str = token.clone()
+        if spec_i < typos.len() {
+            if !teclado_blood_core.vec_contains_text(cs, typos[spec_i].to) { return false }
+            if typos[spec_i].top && (cs.len() == 0u64 || cs[0] != typos[spec_i].to) {
+                return false
+            }
+            chosen = typos[spec_i].to.clone()
+        } else if cs.len() != 0u64 {
+            return false
+        }
+        if i > 0u64 { built.push(" ") }
+        built.push(chosen)
+        prev2 = prev1.clone()
+        prev1 = chosen.clone()
+    }
+    built == right
+}
+
 priv fn line(mut out: str, label: str, passed: u64, total: u64) {
     out.push(label)
     out.push(": ")
@@ -187,6 +247,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     let ru_seg: Score = Score { passed: 0u64, total: 0u64 }
     let es_sx: Score = Score { passed: 0u64, total: 0u64 }
     let es_sxc: Score = Score { passed: 0u64, total: 0u64 }
+    let es_phrases: Score = Score { passed: 0u64, total: 0u64 }
     let en_sx: Score = Score { passed: 0u64, total: 0u64 }
     let ru_sx: Score = Score { passed: 0u64, total: 0u64 }
 
@@ -237,7 +298,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     mark(mut nextw_score, first_is(p_back, "muy") && teclado_blood_core.vec_contains_text(p_back, "sobre"), "next_words backoff to current word", mut bad)
     mark(mut nextw_score, !teclado_blood_core.vec_contains_text(p_back, "útiles"), "next_words backoff drops trigram-only candidate", mut bad)
     mark(mut nextw_score, first_is(nextw(engine, "son", ""), "los"), "next_words with empty current uses previous word", mut bad)
-    mark(mut nextw_score, nextw(engine, "zzz", "qqq").len() == 0u64, "next_words unknown context returns empty", mut bad)
+    let p_unknown: Vec<str> = nextw(engine, "zzz", "qqq")
+    mark(mut nextw_score, p_unknown.len() == 10u64 && first_is(p_unknown, "de"),
+        "next_words unknown context falls back to unigrams", mut bad)
     mark(mut nextw_score, first_is(nextw(engine, "el", "perro"), "es"), "next_words(el, perro) top1 es", mut bad)
     mark(mut nextw_score, first_is(nextw(engine, "no", "hay"), "problema"), "next_words(no, hay) top1 problema", mut bad)
     mark(mut nextw_score, first_is(nextw(engine, "quiero", "ir"), "a"), "next_words(quiero, ir) top1 a from corpus", mut bad)
@@ -324,7 +387,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     mark(mut en_next, first_is(en_iam, "fine") && teclado_blood_core.vec_contains_text(en_iam, "here"), "en next_words(i, am) top1 fine with here", mut bad)
     let en_im: Vec<str> = nextw(en_engine, "", "i'm")
     mark(mut en_next, first_is(en_im, "fine") && teclado_blood_core.vec_contains_text(en_im, "sorry"), "en next_words('', i'm) top1 fine with sorry", mut bad)
-    mark(mut en_next, nextw(en_engine, "zzz", "qqq").len() == 0u64, "en next_words unknown context returns empty", mut bad)
+    let en_unknown: Vec<str> = nextw(en_engine, "zzz", "qqq")
+    mark(mut en_next, en_unknown.len() == 10u64 && first_is(en_unknown, "the"),
+        "en next_words unknown context falls back to unigrams", mut bad)
 
     mark(mut en_autoc, accepted(en_engine, "the", 1u64), "en autocorrect valid the", mut bad)
     mark(mut en_autoc, accepted(en_engine, "hello", 1u64), "en autocorrect valid hello", mut bad)
@@ -385,7 +450,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     let ru_vse: Vec<str> = nextw(ru_engine, "", "всё")
     mark(mut ru_next, first_is(ru_vse, "хорошо") && teclado_blood_core.vec_contains_text(ru_vse, "будет"), "ru next_words('', всё) top1 хорошо with будет", mut bad)
     mark(mut ru_next, first_is(nextw(ru_engine, "доброе", "утро"), "всем"), "ru next_words(доброе, утро) top1 всем", mut bad)
-    mark(mut ru_next, nextw(ru_engine, "щщщ", "ъъъ").len() == 0u64, "ru next_words unknown context returns empty", mut bad)
+    let ru_unknown: Vec<str> = nextw(ru_engine, "щщщ", "ъъъ")
+    mark(mut ru_next, ru_unknown.len() == 10u64 && first_is(ru_unknown, "и"),
+        "ru next_words unknown context falls back to unigrams", mut bad)
 
     mark(mut ru_autoc, accepted(ru_engine, "привет", 1u64), "ru autocorrect valid привет", mut bad)
     mark(mut ru_autoc, accepted(ru_engine, "пожалуйста", 1u64), "ru autocorrect valid пожалуйста", mut bad)
@@ -548,6 +615,49 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     let sx_pf: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "porfavor", "", 2u64, true)
     mark(mut es_sx, sx_texts(sx_pf, ks).len() == 0u64,
         "es suggest_ex porfavor returns no S", mut bad)
+    let sx_han: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holanque", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_han, ks), "hola que") && sx_auto_count(sx_han) == 0u64,
+        "es suggest_ex holanque top1 S hola que never auto", mut bad)
+    let sx_han_noauto: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holanque", "", 1u64, false)
+    mark(mut es_sx, first_is(sx_texts(sx_han_noauto, ks), "hola que")
+        && sx_auto_count(sx_han_noauto) == 0u64,
+        "es suggest_ex holanque want=0 keeps fallback S", mut bad)
+    let sx_han_cap: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "Holanque", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_han_cap, ks), "Hola que")
+        && sx_auto_count(sx_han_cap) == 0u64,
+        "es suggest_ex Holanque top1 S Hola que", mut bad)
+    let sx_han_up: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "HOLANQUE", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_han_up, ks), "HOLA QUE")
+        && sx_auto_count(sx_han_up) == 0u64,
+        "es suggest_ex HOLANQUE top1 S HOLA QUE", mut bad)
+    let sx_hqe: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holque", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_hqe, ks), "hola que") && sx_auto_count(sx_hqe) == 0u64,
+        "es suggest_ex holque top1 S hola que", mut bad)
+    let sx_hse: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holsque", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_hse, ks), "hola que") && sx_auto_count(sx_hse) == 0u64,
+        "es suggest_ex holsque top1 S hola que", mut bad)
+    let sx_hqw: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holaquw", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_hqw, ks), "hola que") && sx_auto_count(sx_hqw) == 0u64,
+        "es suggest_ex holaquw top1 S hola que", mut bad)
+    let sx_hqeu: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holaqeu", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_hqeu, ks), "hola que") && sx_auto_count(sx_hqeu) == 0u64,
+        "es suggest_ex holaqeu transposition top1 S hola que", mut bad)
+    let sx_exact_hq: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holaque", "", 1u64, true)
+    mark(mut es_sx, first_is(sx_texts(sx_exact_hq, ks), "hola que")
+        && sx_auto_count(sx_exact_hq) == 0u64,
+        "es suggest_ex holaque exact split unchanged", mut bad)
+    let sx_short1: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holaqu", "", 1u64, true)
+    mark(mut es_sx, sx_texts(sx_short1, ks).len() == 0u64,
+        "es suggest_ex holaqu short piece returns no S", mut bad)
+    let sx_short2: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holaq", "", 1u64, true)
+    mark(mut es_sx, sx_texts(sx_short2, ks).len() == 0u64,
+        "es suggest_ex holaq short piece returns no S", mut bad)
+    let sx_hmix: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "HolaNque", "", 1u64, true)
+    mark(mut es_sx, sx_texts(sx_hmix, ks).len() == 0u64,
+        "es suggest_ex HolaNque mixed returns no S", mut bad)
+    let sx_hdig: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "holanque1", "", 1u64, true)
+    mark(mut es_sx, sx_texts(sx_hdig, ks).len() == 0u64,
+        "es suggest_ex holanque1 digit returns no S", mut bad)
 
     // ES 0.2.3 suggest_ex_ctx: contextual prefix fusion (bigram/trigram/raw surfaces).
     let sxc_plain: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "t", "", "", 1u64, true)
@@ -594,6 +704,153 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     let sxc_t_hola_que: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "t", "que", "hola", 1u64, false)
     mark(mut es_sxc, first_is(sx_texts(sxc_t_hola_que, kp), "tal"),
         "es suggest_ex_ctx trigram t after hola que top1 P tal", mut bad)
+
+    // ES 0.2.3 suggest_ex_ctx: contextual C for short unknown tokens (<4 scalars).
+    let sctx_tsl: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "tsl", "que", "hola", 1u64, false)
+    mark(mut es_sxc, first_is(sx_texts(sctx_tsl, kc), "tal") && sx_auto_count(sctx_tsl) == 0u64,
+        "es suggest_ex_ctx tsl after hola que top1 C tal auto false", mut bad)
+    let sctx_tsl_cap: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "tsl", "que", "Hola", 1u64, false)
+    mark(mut es_sxc, first_is(sx_texts(sctx_tsl_cap, kc), "tal"),
+        "es suggest_ex_ctx tsl after Hola que top1 C tal", mut bad)
+    let sctx_tsl_want: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "tsl", "que", "hola", 1u64, true)
+    mark(mut es_sxc, first_is(sx_texts(sctx_tsl_want, kc), "tal") && sx_auto_count(sctx_tsl_want) == 0u64,
+        "es suggest_ex_ctx tsl with want_autocorrect still auto false", mut bad)
+    let sctx_tsl_zero: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "tsl", "que", "hola", 0u64, false)
+    mark(mut es_sxc, sx_no_c(sctx_tsl_zero),
+        "es suggest_ex_ctx tsl max_edits 0 returns no C", mut bad)
+    let sctx_tsl_up: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "Tsl", "que", "hola", 1u64, false)
+    mark(mut es_sxc, first_is(sx_texts(sctx_tsl_up, kc), "Tal"),
+        "es suggest_ex_ctx Tsl preserves capitalization Tal", mut bad)
+    let sctx_mixed: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "TsL", "que", "hola", 1u64, false)
+    let sctx_digit: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "tsl1", "que", "hola", 1u64, false)
+    mark(mut es_sxc, sx_no_c(sctx_mixed) && sx_no_c(sctx_digit),
+        "es suggest_ex_ctx mixed and digit tokens return no C", mut bad)
+    let sctx_qe: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "qe", "por", "hola", 1u64, false)
+    mark(mut es_sxc, first_is(sx_texts(sctx_qe, kc), "que") && sx_auto_count(sctx_qe) == 0u64,
+        "es suggest_ex_ctx qe after hola por top1 C que", mut bad)
+    let sctx_mu: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "mu", "es", "hola", 1u64, false)
+    mark(mut es_sxc, first_is(sx_texts(sctx_mu, kc), "muy") && sx_auto_count(sctx_mu) == 0u64,
+        "es suggest_ex_ctx mu after hola es top1 C muy", mut bad)
+    let sctx_boy: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "boy", "yo", "hola", 1u64, false)
+    let sctx_boy_c: Vec<str> = sx_texts(sctx_boy, kc)
+    mark(mut es_sxc, sctx_boy_c.len() >= 2u64 && sctx_boy_c[0] == "soy"
+        && teclado_blood_core.vec_contains_text(sctx_boy_c, "voy") && sx_auto_count(sctx_boy) == 0u64,
+        "es suggest_ex_ctx boy after hola yo returns C soy and voy auto false", mut bad)
+    let sctx_boy_me: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "boy", "me", "", 1u64, false)
+    mark(mut es_sxc, first_is(sx_texts(sctx_boy_me, kc), "voy"),
+        "es suggest_ex_ctx boy after me top1 C voy", mut bad)
+    let sctx_tsl_noctx: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "tsl", "", "", 1u64, false)
+    let sctx_qe_noctx: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "qe", "", "", 1u64, false)
+    mark(mut es_sxc, sx_no_c(sctx_tsl_noctx) && sx_no_c(sctx_qe_noctx),
+        "es suggest_ex_ctx tsl and qe without context return no C", mut bad)
+    let legacy_tsl: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "tsl", "que", 1u64, true)
+    let legacy_qe: Vec<teclado_blood_core.SuggestExItem> = sx(engine, "qe", "por", 1u64, true)
+    mark(mut es_sxc, sx_no_c(legacy_tsl) && sx_no_c(legacy_qe),
+        "es suggest_ex legacy tsl and qe keep no C without context", mut bad)
+    let known_list: Vec<str> = Vec.new()
+    known_list.push("que")
+    known_list.push("por")
+    known_list.push("con")
+    known_list.push("los")
+    known_list.push("las")
+    known_list.push("una")
+    known_list.push("del")
+    known_list.push("el")
+    known_list.push("la")
+    known_list.push("de")
+    known_list.push("es")
+    known_list.push("en")
+    known_list.push("al")
+    known_list.push("se")
+    known_list.push("te")
+    known_list.push("mi")
+    known_list.push("tu")
+    known_list.push("si")
+    known_list.push("mas")
+    let known_clean: bool = true
+    for w in known_list {
+        let items: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, w, "hola", "", 1u64, false)
+        if !sx_no_c(items) { known_clean = false }
+    }
+    mark(mut es_sxc, known_clean,
+        "es suggest_ex_ctx known words after hola return no C", mut bad)
+    let sctx_si_tri: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "si", "hola", "que", 1u64, true)
+    let sctx_mas_tri: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "mas", "es", "hola", 1u64, true)
+    mark(mut es_sxc, sx_no_c(sctx_si_tri) && sx_no_c(sctx_mas_tri),
+        "es suggest_ex_ctx si and mas trigram context return no C", mut bad)
+    let sctx_no_ev1: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "tsl", "zzz", "", 1u64, false)
+    let sctx_no_ev2: Vec<teclado_blood_core.SuggestExItem> = sxc(engine, "zzq", "hola", "", 1u64, false)
+    mark(mut es_sxc, sx_no_c(sctx_no_ev1) && sx_no_c(sctx_no_ev2),
+        "es suggest_ex_ctx unknown and unsupported context invent no C", mut bad)
+
+    // ES phrase corpus: typing wrong phrases word by word with the corrected
+    // history, applying the expected chips and checking the final sentence.
+    let ph1: Vec<PhraseTypo> = Vec.new()
+    ph1.push(phrase_typo(2u64, "tal", true))
+    mark(mut es_phrases, phrase_check(engine, "Hola que tsl", "Hola que tal", ph1),
+        "es phrases Hola que tsl -> Hola que tal", mut bad)
+    let ph2: Vec<PhraseTypo> = Vec.new()
+    ph2.push(phrase_typo(3u64, "que", true))
+    mark(mut es_phrases, phrase_check(engine, "no entiendo por qe", "no entiendo por que", ph2),
+        "es phrases no entiendo por qe -> no entiendo por que", mut bad)
+    let ph3: Vec<PhraseTypo> = Vec.new()
+    ph3.push(phrase_typo(2u64, "muy", true))
+    mark(mut es_phrases, phrase_check(engine, "eso es mu raro", "eso es muy raro", ph3),
+        "es phrases eso es mu raro -> eso es muy raro", mut bad)
+    let ph4: Vec<PhraseTypo> = Vec.new()
+    ph4.push(phrase_typo(1u64, "voy", true))
+    mark(mut es_phrases, phrase_check(engine, "me boy a casa", "me voy a casa", ph4),
+        "es phrases me boy a casa -> me voy a casa", mut bad)
+    let ph5: Vec<PhraseTypo> = Vec.new()
+    ph5.push(phrase_typo(1u64, "que", true))
+    mark(mut es_phrases, phrase_check(engine, "Hola qeu tal", "Hola que tal", ph5),
+        "es phrases Hola qeu tal -> Hola que tal", mut bad)
+    let ph6: Vec<PhraseTypo> = Vec.new()
+    ph6.push(phrase_typo(1u64, "como", true))
+    mark(mut es_phrases, phrase_check(engine, "hola cmo estas", "hola como estas", ph6),
+        "es phrases hola cmo estas -> hola como estas", mut bad)
+    let ph7: Vec<PhraseTypo> = Vec.new()
+    ph7.push(phrase_typo(1u64, "perro", true))
+    mark(mut es_phrases, phrase_check(engine, "el perrro es grande", "el perro es grande", ph7),
+        "es phrases el perrro es grande -> el perro es grande", mut bad)
+    let ph8: Vec<PhraseTypo> = Vec.new()
+    ph8.push(phrase_typo(1u64, "también", true))
+    mark(mut es_phrases, phrase_check(engine, "yo tambein quiero", "yo también quiero", ph8),
+        "es phrases yo tambein quiero -> yo también quiero", mut bad)
+    let ph9: Vec<PhraseTypo> = Vec.new()
+    ph9.push(phrase_typo(1u64, "quiero", true))
+    mark(mut es_phrases, phrase_check(engine, "yo quieor comer", "yo quiero comer", ph9),
+        "es phrases yo quieor comer -> yo quiero comer", mut bad)
+    let ph10: Vec<PhraseTypo> = Vec.new()
+    ph10.push(phrase_typo(1u64, "gobierno", true))
+    mark(mut es_phrases, phrase_check(engine, "el gobirno es bueno", "el gobierno es bueno", ph10),
+        "es phrases el gobirno es bueno -> el gobierno es bueno", mut bad)
+    let ph11: Vec<PhraseTypo> = Vec.new()
+    ph11.push(phrase_typo(1u64, "hablaba", true))
+    mark(mut es_phrases, phrase_check(engine, "yo ablaba mucho", "yo hablaba mucho", ph11),
+        "es phrases yo ablaba mucho -> yo hablaba mucho", mut bad)
+    let ph12: Vec<PhraseTypo> = Vec.new()
+    ph12.push(phrase_typo(1u64, "quiero", true))
+    mark(mut es_phrases, phrase_check(engine, "yo qiero comer", "yo quiero comer", ph12),
+        "es phrases yo qiero comer -> yo quiero comer", mut bad)
+    let ph13: Vec<PhraseTypo> = Vec.new()
+    ph13.push(phrase_typo(1u64, "perro", true))
+    ph13.push(phrase_typo(3u64, "muy", true))
+    mark(mut es_phrases, phrase_check(engine, "el perrro es mu grande", "el perro es muy grande", ph13),
+        "es phrases el perrro es mu grande -> el perro es muy grande", mut bad)
+    let ph14: Vec<PhraseTypo> = Vec.new()
+    ph14.push(phrase_typo(1u64, "que", true))
+    ph14.push(phrase_typo(4u64, "también", true))
+    ph14.push(phrase_typo(5u64, "quiero", true))
+    mark(mut es_phrases,
+        phrase_check(engine, "hola qeu tal yo tambein qiero", "hola que tal yo también quiero", ph14),
+        "es phrases hola qeu tal yo tambein qiero -> hola que tal yo también quiero", mut bad)
+    let ph_neg_known: Vec<PhraseTypo> = Vec.new()
+    mark(mut es_phrases, phrase_check(engine, "hola si que tal", "hola si que tal", ph_neg_known),
+        "es phrases negative known words keep text", mut bad)
+    let ph_neg_nocontext: Vec<PhraseTypo> = Vec.new()
+    mark(mut es_phrases, phrase_check(engine, "tsl que tal", "tsl que tal", ph_neg_nocontext),
+        "es phrases negative no context does not invent corrections", mut bad)
     let p_hola: Vec<str> = nextw(engine, "", "hola")
     mark(mut nextw_score, first_is(p_hola, "qué") && teclado_blood_core.vec_contains_text(p_hola, "cómo"),
         "next_words('', hola) top1 qué from curated 0.2.3", mut bad)
@@ -649,10 +906,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError,
     line(mut report, "segment", seg.passed, seg.total)
     line(mut report, "suggest_ex", es_sx.passed, es_sx.total)
     line(mut report, "suggest_ex_ctx", es_sxc.passed, es_sxc.total)
+    line(mut report, "phrases", es_phrases.passed, es_phrases.total)
     let total_passed: u64 = prefix.passed + nextw_score.passed + autoc.passed + seg.passed
-        + es_sx.passed + es_sxc.passed
+        + es_sx.passed + es_sxc.passed + es_phrases.passed
     let total_cases: u64 = prefix.total + nextw_score.total + autoc.total + seg.total
-        + es_sx.total + es_sxc.total
+        + es_sx.total + es_sxc.total + es_phrases.total
     line(mut report, "total", total_passed, total_cases)
     pack_line(mut report, en_engine)
     line(mut report, "prefix", en_prefix.passed, en_prefix.total)

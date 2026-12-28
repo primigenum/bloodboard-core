@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "language": "en",
+  "tatoeba_code": "eng",
+  "license": "CC BY 2.0 FR",
+  "source": "Tatoeba sentence export (https://tatoeba.org)",
+  "input": {
+    "file": "eng_sentences.tsv",
+    "sha256": "a7bc1d7e17573e704d7005958004c988eb1552de3f75b57a45b9e9044b10070f",
+    "bytes": 109086144
+  },
+  "rule": {
+    "normalize": "collapse whitespace runs to one space and trim; keep original id and language code",
+    "filters": "drop empty, fewer than 2 word tokens, malformed rows, duplicate ids and exact duplicate normalized sentences (first id wins)",
+    "order": "numeric ascending id",
+    "partition": "sha256(normalized sentence) first 32 bits modulo 1000 < 9 => heldout; else train",
+    "random": "none"
+  },
+  "audit": {
+    "input_lines": 2043616,
+    "empty_lines": 1,
+    "malformed_lines": 0,
+    "bad_id_lines": 0,
+    "lang_mismatch_lines": 0,
+    "empty_sentence_lines": 0,
+    "short_sentence_lines": 1009,
+    "duplicate_id_lines": 0,
+    "duplicate_sentence_lines": 0,
+    "sentences_kept": 2042606,
+    "min_id": "1276",
+    "max_id": "14160693",
+    "tokens_total": 15789310,
+    "token_surfaces_distinct": 98779,
+    "token_lower_distinct": 82503,
+    "uppercase_token_occurrences": 2948933,
+    "duplicate_sentences_collapsed": 0
+  },
+  "outputs": {
+    "train": {
+      "file": "train.tsv",
+      "lines": 2023926,
+      "bytes": 108070807,
+      "sha256": "986d573e55428f7c5be8d7ea2c50825dc4f82d937dcf2aa35cb6bf968accab79"
+    },
+    "heldout": {
+      "file": "heldout.tsv",
+      "lines": 10061,
+      "bytes": 493796,
+      "sha256": "0f7cb60401a6aad1e8c87f5cf251e7af704a68c151f1ee07c28cdf7de898fe35"
+    }
+  },
+  "overlap": {
+    "duplicate_sentences_between_train_and_heldout": 0
+  },
+  "decontamination": {
+    "shingle_tokens": 5,
+    "method": "drop heldout sentences sharing any lowercased token shingle with a train sentence; train is unchanged",
+    "raw_heldout_lines": 18680,
+    "raw_heldout_sha256": "38b6356d80ed9a1fb26b033cf58355fb467a0820e5ed099e3cd37bcf0f3441ee",
+    "dropped_lines": 8619,
+    "kept_lines": 10061,
+    "shared_shingles_with_train": 22541,
+    "dropped_sentences_with_shared_shingle": 8619
+  }
+}

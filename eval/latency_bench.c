@@ -57,6 +57,8 @@ static const BenchCase CASES_ES[] = {
     {"suggest_ex holamundo want=0", CALL_SUGGEST_EX, "holamundo", NULL, 0, 1, NULL},
     {"suggest_ex vamosalacasa", CALL_SUGGEST_EX, "vamosalacasa", NULL, 1, 1, NULL},
     {"suggest_ex porejemplo", CALL_SUGGEST_EX, "porejemplo", NULL, 1, 1, NULL},
+    {"suggest_ex holanque", CALL_SUGGEST_EX, "holanque", NULL, 1, 1, NULL},
+    {"suggest_ex_ctx holanque prev1 hola", CALL_SUGGEST_EX_CTX, "holanque", "hola", 1, 1, NULL},
     {"suggest_ex recomendaciones", CALL_SUGGEST_EX, "recomendaciones", NULL, 1, 1, NULL},
     {"suggest_ex_ctx q prev1 hola", CALL_SUGGEST_EX_CTX, "q", "hola", 1, 1, NULL},
     {"suggest_ex_ctx t prev1 que prev2 hola", CALL_SUGGEST_EX_CTX, "t", "que", 1, 1, "hola"},

@@ -271,7 +271,8 @@ test "next_words uses context then backs off to the current word" {
         assert pair.len() == 2u64
         assert pair[0] == "muy" && pair[1] == "los"
         let none: Vec<str> = engine.next_words("zzz", "qqq")
-        assert none.len() == 0u64
+        assert none.len() == 2u64
+        assert none[0] == "son" && none[1] == "muy"
     }
 }
 
@@ -608,6 +609,60 @@ priv fn sx_same_non_p(a: Vec<SuggestExItem>, b: Vec<SuggestExItem>) -> bool {
     true
 }
 
+priv struct PhraseTypo {
+    priv idx: u64,
+    priv to: str,
+    priv top: bool,
+}
+
+priv fn phrase_typo(idx: u64, to: str, top: bool) -> PhraseTypo {
+    PhraseTypo { idx, to: to.clone(), top }
+}
+
+/// Simulates typing `wrong` word by word: every non-typo token must return no `C`
+/// and every listed typo must expose its expected correction in `C` (first when
+/// `top`), then the expected corrections are applied and the final text compared.
+priv fn phrase_applies(
+    engine: Engine,
+    wrong: str,
+    right: str,
+    typos: Vec<PhraseTypo>
+) -> bool {
+    let tokens: Vec<str> = wrong.split(" ")
+    let built: str = std.text.with_capacity(right.len() + 8u64)
+    let prev1: str = ""
+    let prev2: str = ""
+    for i in 0u64..tokens.len() {
+        let token: str = tokens[i].clone()
+        let items: Vec<SuggestExItem> = engine.suggest_ex_ctx(
+            token,
+            prev1,
+            prev2,
+            1u64,
+            true,
+        )
+        let cs: Vec<str> = sx_kind_texts(items, SUGGEST_EX_C)
+        let spec_i: u64 = for j in 0u64..typos.len() {
+            if typos[j].idx == i { break j }
+        } else { typos.len() }
+        let chosen: str = token.clone()
+        if spec_i < typos.len() {
+            if !vec_contains_text(cs, typos[spec_i].to) { return false }
+            if typos[spec_i].top && (cs.len() == 0u64 || cs[0] != typos[spec_i].to) {
+                return false
+            }
+            chosen = typos[spec_i].to.clone()
+        } else if cs.len() != 0u64 {
+            return false
+        }
+        if i > 0u64 { built.push(" ") }
+        built.push(chosen)
+        prev2 = prev1.clone()
+        prev1 = chosen.clone()
+    }
+    built == right
+}
+
 test "real spanish suggest_ex corrects missing initial, accents, enie and keeps safe auto" {
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/es")?
@@ -671,6 +726,42 @@ test "real spanish suggest_ex splits glued words, applies case and rejects inval
         let digit: Vec<SuggestExItem> = engine.suggest_ex("hola1", "", 1u64, true)
         assert sx_kind_texts(digit, SUGGEST_EX_S).len() == 0u64
         assert sx_kind_texts(digit, SUGGEST_EX_C).len() == 0u64
+        // One-edit split fallback: one exact piece plus a piece one edit away.
+        let holaque: Vec<SuggestExItem> = engine.suggest_ex("holaque", "", 1u64, true)
+        assert sx_first_text(holaque, SUGGEST_EX_S) == "hola que"
+        assert !sx_any_auto(holaque)
+        let holanque: Vec<SuggestExItem> = engine.suggest_ex("holanque", "", 1u64, true)
+        assert sx_first_text(holanque, SUGGEST_EX_S) == "hola que"
+        assert !sx_any_auto(holanque)
+        let holanque_noauto: Vec<SuggestExItem> = engine.suggest_ex("holanque", "", 1u64, false)
+        assert sx_first_text(holanque_noauto, SUGGEST_EX_S) == "hola que"
+        assert !sx_any_auto(holanque_noauto)
+        let holanque_cap: Vec<SuggestExItem> = engine.suggest_ex("Holanque", "", 1u64, true)
+        assert sx_first_text(holanque_cap, SUGGEST_EX_S) == "Hola que"
+        assert !sx_any_auto(holanque_cap)
+        let holanque_up: Vec<SuggestExItem> = engine.suggest_ex("HOLANQUE", "", 1u64, true)
+        assert sx_first_text(holanque_up, SUGGEST_EX_S) == "HOLA QUE"
+        assert !sx_any_auto(holanque_up)
+        let holque: Vec<SuggestExItem> = engine.suggest_ex("holque", "", 1u64, true)
+        assert sx_first_text(holque, SUGGEST_EX_S) == "hola que"
+        assert !sx_any_auto(holque)
+        let holsque: Vec<SuggestExItem> = engine.suggest_ex("holsque", "", 1u64, true)
+        assert sx_first_text(holsque, SUGGEST_EX_S) == "hola que"
+        assert !sx_any_auto(holsque)
+        let holaquw: Vec<SuggestExItem> = engine.suggest_ex("holaquw", "", 1u64, true)
+        assert sx_first_text(holaquw, SUGGEST_EX_S) == "hola que"
+        assert !sx_any_auto(holaquw)
+        let holaqeu: Vec<SuggestExItem> = engine.suggest_ex("holaqeu", "", 1u64, true)
+        assert sx_first_text(holaqeu, SUGGEST_EX_S) == "hola que"
+        assert !sx_any_auto(holaqeu)
+        let holaqu: Vec<SuggestExItem> = engine.suggest_ex("holaqu", "", 1u64, true)
+        assert sx_kind_texts(holaqu, SUGGEST_EX_S).len() == 0u64
+        let holaq: Vec<SuggestExItem> = engine.suggest_ex("holaq", "", 1u64, true)
+        assert sx_kind_texts(holaq, SUGGEST_EX_S).len() == 0u64
+        let mixed_edit: Vec<SuggestExItem> = engine.suggest_ex("HolaNque", "", 1u64, true)
+        assert sx_kind_texts(mixed_edit, SUGGEST_EX_S).len() == 0u64
+        let digit_edit: Vec<SuggestExItem> = engine.suggest_ex("holanque1", "", 1u64, true)
+        assert sx_kind_texts(digit_edit, SUGGEST_EX_S).len() == 0u64
         let no_corr: Vec<SuggestExItem> = engine.suggest_ex("holamundo", "", 1u64, false)
         assert sx_kind_texts(no_corr, SUGGEST_EX_C).len() == 0u64
         assert sx_first_text(no_corr, SUGGEST_EX_S) == "hola mundo"
@@ -919,6 +1010,131 @@ test "real spanish 0.2.3 curated hola ngrams drive suggest_ex_ctx and next_words
     }
 }
 
+test "suggest_ex_ctx corrects short unknown words from bigram and trigram context" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let tsl: Vec<SuggestExItem> = es.suggest_ex_ctx("tsl", "que", "hola", 1u64, false)
+        assert sx_first_text(tsl, SUGGEST_EX_C) == "tal"
+        assert sx_kind_texts(tsl, SUGGEST_EX_C).len() == 1u64
+        assert !sx_any_auto(tsl)
+        let tsl_cap: Vec<SuggestExItem> = es.suggest_ex_ctx("tsl", "que", "Hola", 1u64, false)
+        assert sx_first_text(tsl_cap, SUGGEST_EX_C) == "tal"
+        let tsl_want: Vec<SuggestExItem> = es.suggest_ex_ctx("tsl", "que", "hola", 1u64, true)
+        assert sx_first_text(tsl_want, SUGGEST_EX_C) == "tal"
+        assert !sx_any_auto(tsl_want)
+        let tsl_zero: Vec<SuggestExItem> = es.suggest_ex_ctx("tsl", "que", "hola", 0u64, false)
+        assert sx_kind_texts(tsl_zero, SUGGEST_EX_C).len() == 0u64
+        let tsl_up: Vec<SuggestExItem> = es.suggest_ex_ctx("Tsl", "que", "hola", 1u64, false)
+        assert sx_first_text(tsl_up, SUGGEST_EX_C) == "Tal"
+        let tsl_mixed: Vec<SuggestExItem> = es.suggest_ex_ctx("TsL", "que", "hola", 1u64, false)
+        assert sx_kind_texts(tsl_mixed, SUGGEST_EX_C).len() == 0u64
+        let tsl_digit: Vec<SuggestExItem> = es.suggest_ex_ctx("tsl1", "que", "hola", 1u64, false)
+        assert sx_kind_texts(tsl_digit, SUGGEST_EX_C).len() == 0u64
+        let qe: Vec<SuggestExItem> = es.suggest_ex_ctx("qe", "por", "hola", 1u64, false)
+        assert sx_first_text(qe, SUGGEST_EX_C) == "que"
+        assert !sx_any_auto(qe)
+        let mu: Vec<SuggestExItem> = es.suggest_ex_ctx("mu", "es", "hola", 1u64, false)
+        assert sx_first_text(mu, SUGGEST_EX_C) == "muy"
+        assert !sx_any_auto(mu)
+        let boy: Vec<SuggestExItem> = es.suggest_ex_ctx("boy", "yo", "hola", 1u64, false)
+        let boy_c: Vec<str> = sx_kind_texts(boy, SUGGEST_EX_C)
+        // Real n-grams rank "yo soy" (414) above "yo voy" (62): both are one-edit
+        // continuations, and "me voy" (477) makes "voy" the top contextual chip.
+        assert boy_c.len() >= 2u64 && boy_c[0] == "soy" && vec_contains_text(boy_c, "voy")
+        assert !sx_any_auto(boy)
+        let boy_me: Vec<SuggestExItem> = es.suggest_ex_ctx("boy", "me", "", 1u64, false)
+        assert sx_first_text(boy_me, SUGGEST_EX_C) == "voy"
+        assert !sx_any_auto(boy_me)
+        let tsl_no_ctx: Vec<SuggestExItem> = es.suggest_ex_ctx("tsl", "", "", 1u64, false)
+        assert sx_kind_texts(tsl_no_ctx, SUGGEST_EX_C).len() == 0u64
+        let qe_no_ctx: Vec<SuggestExItem> = es.suggest_ex_ctx("qe", "", "", 1u64, false)
+        assert sx_kind_texts(qe_no_ctx, SUGGEST_EX_C).len() == 0u64
+        // Legacy suggest_ex ignores context and keeps the <4 cutoff.
+        let legacy_tsl: Vec<SuggestExItem> = es.suggest_ex("tsl", "que", 1u64, true)
+        assert sx_kind_texts(legacy_tsl, SUGGEST_EX_C).len() == 0u64
+        let legacy_qe: Vec<SuggestExItem> = es.suggest_ex("qe", "por", 1u64, true)
+        assert sx_kind_texts(legacy_qe, SUGGEST_EX_C).len() == 0u64
+        let no_ctx_same: Vec<SuggestExItem> = es.suggest_ex_ctx("qe", "", "", 1u64, true)
+        assert sx_same_items(no_ctx_same, legacy_qe)
+        let no_ev1: Vec<SuggestExItem> = es.suggest_ex_ctx("tsl", "zzz", "", 1u64, false)
+        assert sx_kind_texts(no_ev1, SUGGEST_EX_C).len() == 0u64
+        let no_ev2: Vec<SuggestExItem> = es.suggest_ex_ctx("zzq", "hola", "", 1u64, false)
+        assert sx_kind_texts(no_ev2, SUGGEST_EX_C).len() == 0u64
+    }
+}
+
+test "suggest_ex_ctx short contextual corrections protect known words and require margin" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let known: Vec<str> = Vec.new()
+        known.push("que")
+        known.push("por")
+        known.push("con")
+        known.push("los")
+        known.push("las")
+        known.push("una")
+        known.push("del")
+        known.push("el")
+        known.push("la")
+        known.push("de")
+        known.push("es")
+        known.push("en")
+        known.push("al")
+        known.push("se")
+        known.push("te")
+        known.push("mi")
+        known.push("tu")
+        known.push("si")
+        known.push("mas")
+        for w in known {
+            let items: Vec<SuggestExItem> = es.suggest_ex_ctx(w, "hola", "", 1u64, false)
+            assert sx_kind_texts(items, SUGGEST_EX_C).len() == 0u64
+        }
+        let si_tri: Vec<SuggestExItem> = es.suggest_ex_ctx("si", "hola", "que", 1u64, true)
+        assert sx_kind_texts(si_tri, SUGGEST_EX_C).len() == 0u64
+        let mas_tri: Vec<SuggestExItem> = es.suggest_ex_ctx("mas", "es", "hola", 1u64, true)
+        assert sx_kind_texts(mas_tri, SUGGEST_EX_C).len() == 0u64
+    }
+    provide { std.sys.MemFs } {
+        let lex: str = "hola\t80\nsol\t120\nsal\t100\n"
+        let ng_loose: str = "hola\tsol\t100\nhola\tsal\t90\n"
+        write_pack_text("/loose", mini_rules_json(), lex, ng_loose)?
+        let loose: Engine = Engine.load("/loose")?
+        // Two one-edit continuations with close context weights: no guessing.
+        let ambiguous: Vec<SuggestExItem> = loose.suggest_ex_ctx("sll", "hola", "", 1u64, false)
+        assert sx_kind_texts(ambiguous, SUGGEST_EX_C).len() == 0u64
+        let ng_clear: str = "hola\tsol\t200\nhola\tsal\t50\ncasa\totro\t5\n"
+        write_pack_text("/clear", mini_rules_json(), lex, ng_clear)?
+        let clear: Engine = Engine.load("/clear")?
+        let ok: Vec<SuggestExItem> = clear.suggest_ex_ctx("sll", "hola", "", 1u64, false)
+        assert sx_first_text(ok, SUGGEST_EX_C) == "sol"
+        assert !sx_any_auto(ok)
+        // A one-edit lexicon word that is not a context continuation is not offered.
+        let not_cont: Vec<SuggestExItem> = clear.suggest_ex_ctx("sll", "casa", "", 1u64, false)
+        assert sx_kind_texts(not_cont, SUGGEST_EX_C).len() == 0u64
+    }
+}
+
+test "suggest_ex_ctx simulates spanish phrases with contextual corrections" {
+    provide { std.sys.SystemFs } {
+        let es: Engine = Engine.load("packs/es")?
+        let p1: Vec<PhraseTypo> = Vec.new()
+        p1.push(phrase_typo(2u64, "tal", true))
+        assert phrase_applies(es, "Hola que tsl", "Hola que tal", p1)
+        let p2: Vec<PhraseTypo> = Vec.new()
+        p2.push(phrase_typo(1u64, "voy", true))
+        assert phrase_applies(es, "me boy a casa", "me voy a casa", p2)
+        let p3: Vec<PhraseTypo> = Vec.new()
+        p3.push(phrase_typo(1u64, "perro", true))
+        p3.push(phrase_typo(3u64, "muy", true))
+        assert phrase_applies(es, "el perrro es mu grande", "el perro es muy grande", p3)
+        let p4: Vec<PhraseTypo> = Vec.new()
+        assert phrase_applies(es, "hola si que tal", "hola si que tal", p4)
+        let p5: Vec<PhraseTypo> = Vec.new()
+        assert phrase_applies(es, "tsl que tal", "tsl que tal", p5)
+    }
+}
+
 test "cabi suggest_ex_ctx validates utf8, buffers, handles and emits contextual wire" {
     provide { std.sys.SystemFs } {
         let abs: str = std.sys.Fs.resolve("packs/es")?
@@ -1005,8 +1221,12 @@ test "user dictionary marks words known, predicts them and ignores C and S" {
         assert sx_kind_texts(sxc, SUGGEST_EX_S).len() == 0u64
         let pxc: Vec<SuggestExItem> = engine.suggest_ex_ctx("Xk", "hola", "", 1u64, false)
         assert vec_contains_text(sx_kind_texts(pxc, SUGGEST_EX_P), "Xkopr")
-        assert engine.next_words("hola", "Xkopr").len() == 0u64
-        assert engine.next_words("Xkopr", "").len() == 0u64
+        let unknown_cur: Vec<str> = engine.next_words("hola", "Xkopr")
+        assert unknown_cur.len() == 2u64 && unknown_cur[0] == "son" && unknown_cur[1] == "muy"
+        assert !vec_contains_text(unknown_cur, "Xkopr")
+        let unknown_prev: Vec<str> = engine.next_words("Xkopr", "")
+        assert unknown_prev.len() == 2u64 && unknown_prev[0] == "son" && unknown_prev[1] == "muy"
+        assert !vec_contains_text(unknown_prev, "Xkopr")
         // Same folded key is a no-op and does not add a second surface.
         assert engine.user_add("xkopr") == 0i64
         let dup: Vec<str> = engine.predict("xk")
@@ -1047,7 +1267,8 @@ test "personalization flag hides layers and blocks mutations until re-enabled" {
         engine.set_personalization(false)
         assert !engine.is_known("Xkopr")
         assert engine.predict("Xk").len() == 0u64
-        assert engine.next_words("hola", "").len() == 0u64
+        let hidden: Vec<str> = engine.next_words("hola", "")
+        assert hidden.len() == 2u64 && hidden[0] == "son" && hidden[1] == "muy"
         assert engine.user_add("Ykopr") == -1i64
         assert engine.learn("", "hola", "mundo", 1u64) == -1i64
         assert engine.user_add("hola") == -1i64
@@ -1060,7 +1281,8 @@ test "personalization flag hides layers and blocks mutations until re-enabled" {
         engine.learn_clear()
         engine.set_personalization(true)
         assert !engine.is_known("Xkopr")
-        assert engine.next_words("hola", "").len() == 0u64
+        let cleared: Vec<str> = engine.next_words("hola", "")
+        assert cleared.len() == 2u64 && cleared[0] == "son" && cleared[1] == "muy"
     }
 }
 
@@ -1068,7 +1290,8 @@ test "local learning drives next_words bigram trigram merge and promotion" {
     provide { std.sys.MemFs } {
         write_mini_pack("/mini")?
         let engine: Engine = Engine.load("/mini")?
-        assert engine.next_words("hola", "").len() == 0u64
+        let none_learned: Vec<str> = engine.next_words("hola", "")
+        assert none_learned.len() == 2u64 && none_learned[0] == "son" && none_learned[1] == "muy"
         assert engine.learn("", "hola", "mundo", 1u64) == 0i64
         let big: Vec<str> = engine.next_words("hola", "")
         assert big.len() == 1u64 && big[0] == "mundo"
@@ -1080,7 +1303,8 @@ test "local learning drives next_words bigram trigram merge and promotion" {
         assert bigram_before[0] == "es" && bigram_before[1] == "come"
         assert engine.learn("q", "perro", "zzz", 1u64) == 0i64
         let trigram_wins: Vec<str> = engine.next_words("q", "perro")
-        assert trigram_wins.len() == 1u64 && trigram_wins[0] == "zzz"
+        assert trigram_wins.len() == 2u64
+        assert trigram_wins[0] == "zzz" && trigram_wins[1] == "es"
         // Learned weight merges into the pack candidate with the same folded key and promotes it.
         assert engine.learn("son", "recomendaciones", "los", 1u64) == 0i64
         let merged: Vec<str> = engine.next_words("son", "recomendaciones")
@@ -1129,7 +1353,8 @@ test "learning and user dictionary clear independently" {
         assert kept.len() == 1u64 && kept[0] == "mundo"
         assert engine.user_add("Xkopr") == 0i64
         engine.learn_clear()
-        assert engine.next_words("hola", "").len() == 0u64
+        let after_clear: Vec<str> = engine.next_words("hola", "")
+        assert after_clear.len() == 2u64 && after_clear[0] == "son" && after_clear[1] == "muy"
         assert engine.is_known("Xkopr")
         assert engine.user_add("Xkopr") == 0i64
     }
@@ -1149,7 +1374,8 @@ test "learning validates tokens lengths delta and disabled state without mutatin
         for i in 0u64..33u64 { long.push("x") }
         assert engine.learn("", "hola", long, 1u64) == -1i64
         assert engine.learn(long, "hola", "mundo", 1u64) == -1i64
-        assert engine.next_words("hola", "").len() == 0u64
+        let untouched: Vec<str> = engine.next_words("hola", "")
+        assert untouched.len() == 2u64 && untouched[0] == "son" && untouched[1] == "muy"
         assert engine.learn("", "hola", "mundo", 1u64) == 0i64
         let ok: Vec<str> = engine.next_words("hola", "")
         assert ok.len() == 1u64 && ok[0] == "mundo"
@@ -1185,6 +1411,129 @@ test "learning saturates weight at MAX_LEARNED_WEIGHT" {
         assert engine.learned[0].weight == MAX_LEARNED_WEIGHT
         let got: Vec<str> = engine.next_words("hola", "")
         assert got.len() == 1u64 && got[0] == "mundo"
+    }
+}
+
+test "next_words interpolates trigram bigram and unigram probabilities" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        write_pack_text("/mini10", rules_json_with_limit(10u64), mini_lexicon_text(), mini_ngrams_text())?
+        let engine: Engine = Engine.load("/mini")?
+        let wide: Engine = Engine.load("/mini10")?
+        // Trigram rows dominate: come 9 vs es 4, while the bigram rows (es 7, come 3)
+        // still contribute to the interpolated score.
+        let tri: Vec<str> = engine.next_words("el", "perro")
+        assert tri.len() == 2u64 && tri[0] == "come" && tri[1] == "es"
+        // Without trigram rows the bigram order flips and only bigram candidates remain;
+        // an empty prev behaves like an unknown one.
+        let big: Vec<str> = engine.next_words("zzz", "perro")
+        assert big.len() == 2u64 && big[0] == "es" && big[1] == "come"
+        let prev_empty: Vec<str> = engine.next_words("", "perro")
+        assert prev_empty.len() == 2u64 && prev_empty[0] == "es" && prev_empty[1] == "come"
+        let full: Vec<str> = wide.next_words("son", "recomendaciones")
+        assert full.len() == 4u64
+        assert full[0] == "muy" && full[1] == "los" && full[2] == "las" && full[3] == "para"
+        let full_big: Vec<str> = wide.next_words("zzz", "recomendaciones")
+        assert full_big.len() == 2u64 && full_big[0] == "muy" && full_big[1] == "para"
+    }
+}
+
+test "next_words unknown or empty contexts fall back to deterministic unigrams" {
+    provide { std.sys.MemFs } {
+        write_pack_text("/mini10", rules_json_with_limit(10u64), mini_lexicon_text(), mini_ngrams_text())?
+        let engine: Engine = Engine.load("/mini10")?
+        let unknown: Vec<str> = engine.next_words("zzz", "qqq")
+        assert unknown.len() == 10u64
+        assert unknown[0] == "son" && unknown[1] == "muy" && unknown[2] == "los"
+        assert unknown[3] == "las" && unknown[4] == "canto" && unknown[5] == "casa"
+        assert unknown[6] == "gobierno" && unknown[7] == "hola" && unknown[8] == "perro"
+        assert unknown[9] == "mañana"
+        let empty_both: Vec<str> = engine.next_words("", "")
+        assert empty_both.len() == 10u64
+        assert empty_both[0] == "son" && empty_both[9] == "mañana"
+        // "hola" has no pack context rows, so the fallback repeats the same list.
+        let empty_cur: Vec<str> = engine.next_words("hola", "")
+        assert empty_cur.len() == 10u64 && empty_cur[0] == "son"
+        // The fallback reads only the pack lexicon, never the user dictionary.
+        assert engine.user_add("Xkopr") == 0i64
+        let with_user: Vec<str> = engine.next_words("", "Xkopr")
+        assert with_user.len() == 10u64 && with_user[0] == "son"
+        assert !vec_contains_text(with_user, "Xkopr")
+        let again: Vec<str> = engine.next_words("zzz", "qqq")
+        assert again.len() == unknown.len() && again[0] == "son" && again[9] == "mañana"
+    }
+}
+
+test "next_words learned rows fuse boundedly without hiding pack context" {
+    provide { std.sys.MemFs } {
+        write_pack_text("/both", rules_json_with_limit(10u64), mini_lexicon_text(), mini_ngrams_text())?
+        let both: Engine = Engine.load("/both")?
+        assert both.learn("q", "perro", "zzz", 1u64) == 0i64
+        let promoted: Vec<str> = both.next_words("q", "perro")
+        assert promoted.len() == 3u64
+        assert promoted[0] == "zzz" && promoted[1] == "es" && promoted[2] == "come"
+        write_pack_text("/merge", rules_json_with_limit(10u64), mini_lexicon_text(), mini_ngrams_text())?
+        let merge: Engine = Engine.load("/merge")?
+        assert merge.learn("son", "recomendaciones", "los", 1u64) == 0i64
+        let merged: Vec<str> = merge.next_words("son", "recomendaciones")
+        assert merged.len() == 4u64
+        assert merged[0] == "los" && merged[1] == "muy"
+        assert vec_contains_text(merged, "las") && vec_contains_text(merged, "para")
+        write_pack_text("/bigfuse", rules_json_with_limit(10u64), mini_lexicon_text(), mini_ngrams_text())?
+        let bigfuse: Engine = Engine.load("/bigfuse")?
+        assert bigfuse.learn("", "perro", "zzz", MAX_LEARN_DELTA) == 0i64
+        let big_rows: Vec<str> = bigfuse.next_words("", "perro")
+        assert big_rows.len() == 3u64
+        assert big_rows[0] == "zzz" && big_rows[1] == "es" && big_rows[2] == "come"
+        write_pack_text("/bounded", rules_json_with_limit(10u64), mini_lexicon_text(), mini_ngrams_text())?
+        let bounded: Engine = Engine.load("/bounded")?
+        // Saturated learned rows are capped by the pack context total: every pack
+        // candidate survives and only one learned continuation takes the budget.
+        assert bounded.learn("son", "recomendaciones", "aaa", MAX_LEARN_DELTA) == 0i64
+        assert bounded.learn("son", "recomendaciones", "bbb", MAX_LEARN_DELTA) == 0i64
+        let fused: Vec<str> = bounded.next_words("son", "recomendaciones")
+        assert fused.len() == 5u64
+        assert fused[0] == "aaa"
+        assert vec_contains_text(fused, "muy") && vec_contains_text(fused, "los")
+        assert vec_contains_text(fused, "las") && vec_contains_text(fused, "para")
+        assert !vec_contains_text(fused, "bbb")
+    }
+}
+
+test "next_words keeps saturation and heavy learned contexts bounded" {
+    provide { std.sys.MemFs } {
+        write_pack_text("/mini10", rules_json_with_limit(10u64), mini_lexicon_text(), mini_ngrams_text())?
+        let engine: Engine = Engine.load("/mini10")?
+        let calls: u64 = MAX_LEARNED_WEIGHT / (MAX_LEARN_DELTA * LEARN_WEIGHT_UNIT) + 1u64
+        for i in 0u64..calls {
+            assert engine.learn("q", "hola", "mundo", MAX_LEARN_DELTA) == 0i64
+        }
+        assert engine.learned[0].weight == MAX_LEARNED_WEIGHT
+        let saturated: Vec<str> = engine.next_words("q", "hola")
+        assert saturated.len() == 1u64 && saturated[0] == "mundo"
+        for i in 0u64..40u64 {
+            assert engine.learn("son", "recomendaciones", token_with_prefix("z", i), MAX_LEARN_DELTA) == 0i64
+        }
+        let fused: Vec<str> = engine.next_words("son", "recomendaciones")
+        assert fused.len() == 5u64
+        assert fused[0] == "zaaa"
+        assert vec_contains_text(fused, "muy") && vec_contains_text(fused, "los")
+        assert vec_contains_text(fused, "las") && vec_contains_text(fused, "para")
+        let again: Vec<str> = engine.next_words("son", "recomendaciones")
+        assert again.len() == fused.len() && again[0] == "zaaa"
+    }
+}
+
+test "next_words tie breaks by text and honors max_suggestions" {
+    provide { std.sys.MemFs } {
+        let lex: str = "aaa\t10\nbbb\t10\nccc\t10\n"
+        let ngrams: str = "x\tccc\t5\nx\tbbb\t5\nx\taaa\t5\n"
+        write_pack_text("/ties", rules_json_with_limit(2u64), lex, ngrams)?
+        let engine: Engine = Engine.load("/ties")?
+        let out: Vec<str> = engine.next_words("", "x")
+        assert out.len() == 2u64 && out[0] == "aaa" && out[1] == "bbb"
+        let out_prev: Vec<str> = engine.next_words("x", "")
+        assert out_prev.len() == 2u64 && out_prev[0] == "aaa" && out_prev[1] == "bbb"
     }
 }
 

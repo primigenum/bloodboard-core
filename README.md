@@ -31,20 +31,22 @@ Pack archives and checksums are distributed as assets of `primigenum/bloodboard`
 releases once approved, because the catalog URLs embedded in the APK point to
 those tags:
 
-- `v0.1.0`: app APK `bloodboard-0.1.16-blood.apk`, `en-0.1.0.zip`, `ru-0.1.0.zip`,
-  `catalog.json`, `SHA256SUMS` (not yet published; upload pending approval)
+- `v0.1.0`: app APK `bloodboard-0.1.26-blood.apk` (0.1.26-blood, versionCode 27),
+  `en-0.1.0.zip`, `ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS` (not yet published;
+  upload pending approval)
 - `v0.2.1`: historical `es-0.2.1.zip`, `catalog.json`, `SHA256SUMS`
 - `v0.2.2`: historical `es-0.2.2.zip`, `catalog.json`, `SHA256SUMS`
 - `v0.2.3`: `es-0.2.3.zip`, `catalog.json`, `SHA256SUMS` (not yet published; upload
   pending approval)
 
-The `v0.1.0` assets (app APK `bloodboard-0.1.16-blood.apk`, `en-0.1.0.zip`,
-`ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS`) and the `v0.2.3` assets
-(`es-0.2.3.zip`, `catalog.json`, `SHA256SUMS`) are pending publication; until then
-their URLs return 404 and the files are delivered locally (in this repository,
-`build/packs/es-0.2.3.zip`; the APK `bloodboard-0.1.16-blood.apk`, 1090657 bytes,
-SHA-256 `e5a70d93988a24b2510420d528e1d4a43ce556c740ed788dc6608cec1fe0e208`, is
-built and verified in the app repository evidence `tb-k14/apk/`).
+The `v0.1.0` assets (app APK `bloodboard-0.1.26-blood.apk`, `0.1.26-blood`,
+versionCode 27, `en-0.1.0.zip`, `ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS`) and
+the `v0.2.3` assets (`es-0.2.3.zip`, `catalog.json`, `SHA256SUMS`) are pending
+publication; until then their URLs return 404 and the files are delivered locally
+(in this repository, `build/packs/es-0.2.3.zip`; the APK
+`bloodboard-0.1.26-blood.apk`, 1,206,673 bytes, SHA-256
+`4dc37c55d82260696fadfd125e48a99be0f6251cfae93b0bc184e1fb28b56315`, is built and
+verified in the app repository evidence `tb-k26/apk/`).
 
 | Pack | Version | Bytes | SHA-256 | URL |
 |---|---|---|---|---|
@@ -97,13 +99,17 @@ is not published yet the download step prints a warning and skips only that mode
 
 ## Evaluation and latency
 
-Measured 2026-12-26 with the Blood 0.0.21 toolchain and revalidated with the
-current default 0.0.23 (same result: `load`/`check` ok, tests 55/55, `lint` 0,
-eval 241/241, exit code 0):
+Measured 2026-12-27/28 for K25b with the Blood 0.0.23 toolchain (the K25b arm64
+prebuilt was produced with 0.0.21 + NDK r28c): `load`/`check` ok, tests 63/63 (45
+base + 10 K14 + 3 K22a + 5 K25b), `lint` 0, eval 285/285, exit code 0:
 
-- Blood gates: `load`, `check`, tests **55/55** (45 base + 10 new K14) and `lint` 0.
-- Eval: **241/241** cases (ES 138/138 with `next_words` 18/18, `suggest_ex` 58/58
-  and `suggest_ex_ctx` 13/13, EN 55/55, RU 48/48), exit code 0.
+- Blood gates: `load`, `check`, tests **63/63** (45 base + 10 K14 + 3 K22a + 5 K25b)
+  and `lint` 0.
+- Eval: **285/285** cases (ES **182/182** with `prefix` 20/20, `next_words` 18/18,
+  `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71, `suggest_ex_ctx` 28/28
+  and `phrases` 16/16; EN 55, RU 48), exit code 0. K21a adds 13 `suggest_ex` cases
+  for the one-edit split fallback; K22a adds 15 `suggest_ex_ctx` cases for short
+  contextual correction and 16 phrase-simulation cases.
 - K11a engine changes: `suggest_ex` `auto` requires a measured confidence
   margin (10x frequency, strong bigram context, or prefix agreement) and never
   moves an accent typed by the user; `S` splits restore lexicon accents/`ñ`
@@ -122,15 +128,69 @@ eval 241/241, exit code 0):
   rows, weight <= 1e12, delta 1..=1e6. Both layers are in memory, empty at
   start, independent, and ignored while personalization is disabled. See
   `PACK_FORMAT.md` (`Personal dictionary and local learning`).
+- K21a engine changes: one-edit split fallback in `S`, run only when the exact
+  split pass returns no split: two pieces (2..16 scalars), one edit total
+  (insertion, deletion, substitution or adjacent transposition) in one piece
+  while the other is exact; word 5..16 scalars, approximate piece >= 3 scalars,
+  `SPLIT_EDIT_PENALTY = 8.0`, same frequency/bigram/cost cap 45/margin 2 rules,
+  lexicon surfaces and case pattern, `auto = false`; known words, `Mixed`,
+  digits, symbols and exact splits never reach it. Examples: `Holanque` ->
+  `Hola que`, `holanque` -> `hola que`, `HOLANQUE` -> `HOLA QUE`, `holque`,
+  `holsque`, `holaquw` and `holaqeu` -> `hola que`; `holaqu`, `holaq`,
+  `HolaNque` and `holanque1` do not split.
+- K22a engine changes: `suggest_ex_ctx` adds contextual `C` corrections for
+  unknown short words (2-3 scalars) when `prev1` is non-empty: valid non-Mixed
+  tokens one scalar edit from a lexicon key that is a real continuation of the
+  bigram `(prev1)` or trigram `(prev2, prev1)`, ranked by context weight then
+  lexicon frequency, with a 1.5x margin over the runner-up (otherwise no `C`);
+  always `auto = false` even with `want_autocorrect = 1`. Protected: known
+  surface forms, user words, frequent lexicon keys (`freq >= freq3000`), Mixed
+  and invalid tokens; rare lexicon keys (e.g. `mu`) stay eligible. Examples:
+  `Hola que tsl` -> `C tal`, `Tsl` -> `Tal`, `qe` after `por` -> `que`, `mu`
+  after `es` -> `muy`, `boy` after `me` -> `voy`; real exception `boy` after
+  `yo` -> `C=[soy, voy]` (`yo soy` 414 > `yo voy` 62). Without context (`tsl`,
+  `tsl zzz`) there is no `C`; known words do not receive `C`; legacy
+  `suggest_ex` is unchanged. `phrases` (16) simulates typing word by word with
+  `suggest_ex_ctx` using the corrected history: 14 positive phrases with a typo
+  (`Hola que tsl`, `no entiendo por qe`, `eso es mu raro`, `me boy a casa`,
+  `Hola qeu tal`, `hola cmo estas`, `el perrro es grande`, `yo tambein quiero`,
+  `yo quieor comer`, `el gobirno es bueno`, `yo ablaba mucho`, `yo qiero comer`,
+  `el perrro es mu grande`, `hola qeu tal yo tambein qiero`) and 2 negatives
+  (`hola si que tal` with known words and `tsl que tal` without context).
+- K25b engine changes: `Engine.next_words` scores the trigram `(prev, current)`,
+  bigram `(current)`/`(prev)` and unigram candidates with the same deterministic
+  linear interpolation used by `suggest_ex_ctx` (`CTX_LAMBDA_TRIGRAM = 0.65`,
+  `CTX_LAMBDA_BIGRAM = 0.25`, `CTX_LAMBDA_UNIGRAM = 0.10`, `CTX_SCORE_SCALE = 1e9`,
+  active orders renormalized); each context contributes its top `NEXT_MAX_ROWS = 32`
+  rows by weight (totals over the full context), surfaces are deduplicated across
+  contexts, ranked by score desc then text asc and truncated to `max_suggestions`.
+  Unknown or empty contexts no longer return empty: they fall back to deterministic
+  unigrams (up to `max_suggestions`, one surface per folded key, frequency desc then
+  text asc; empty only when `max_suggestions = 0`), giving `empty_rate` 0% on the
+  decontaminated ES/EN/RU heldout. Learned rows fuse through `merge_learned_next`
+  with a budget capped by the pack context total (effective weight
+  `min(weight, remaining)`, at most `NEXT_MAX_ROWS` rows, saturated), so they cannot
+  hide the pack bigram/trigram. The C ABI and header are unchanged (19 symbols). ES
+  trigram top1 15.599 / top3 25.236 / MRR 0.2200 / recall@10 37.840 (baseline
+  14.973 / 23.452 / 0.2030 / 32.463); EN/RU trigram top3 and MRR also improve;
+  `autoBAD` and valid-case counts are unchanged. Host `next_words` p95 is
+  1.02x/1.18x/1.39x the K25a baseline (p99 <= 1.9 us). Metrics, ceiling analysis
+  and commands: [`eval/predictions_k25b.md`](eval/predictions_k25b.md).
 - K12c pack ES 0.2.3: 135,081 n-grams (81 curated + 135,000 mined) with curated
   `hola` and `hola que` rows; `suggest_ex_ctx` `q` after `hola` ranks `qué`,
   `que` (`Q`: `QUÉ`, `QUE`), `t` after `hola que` ranks `tal`, and `next_words`
   after `hola` returns `qué`, `cómo`, `soy`, `mi`, `a` (`hola que` -> `tal`).
-- Host latency snapshot (2026-12-26, x86_64, pre-K14 baseline host lib, not an
-  Android device; not re-measured for K14): `suggest_ex_ctx` worst p95 **2.720 ms** (`t` with `prev1 =
-  que`, `prev2 = hola`, 2720.14 us); `q` after `hola` p95 34.85 us; worst p95
-  overall 2.720 ms (ES) and 2.323 ms in RU (`autocorrect приветт m2`). Not
-  measured on an arm64 phone.
+- Host latency snapshot (historical, 2026-12-26, x86_64, pre-K14 baseline host
+  lib, not an Android device; not re-measured for K22): `suggest_ex_ctx` worst
+  p95 **2.720 ms** (`t` with `prev1 = que`, `prev2 = hola`, 2720.14 us); `q`
+  after `hola` p95 34.85 us; worst p95 overall 2.720 ms (ES) and 2.323 ms in RU
+  (`autocorrect приветт m2`). Not measured on an arm64 phone.
+- Host latency snapshot K21a (historical, 2026-12-27, x86_64, Blood 0.0.23,
+  N=20000 after 2000 warmups, ES 0.2.3; not re-measured for K22): one-edit split
+  fallback `suggest_ex holanque` p95 644.179 us and `suggest_ex_ctx holanque
+  prev1 hola` p95 964.720 us; `suggest_ex_ctx t prev1 que prev2 hola` p95
+  4431.366 us; `suggest_ex holamundo` p95 513.755 us and `suggest_ex porejemplo`
+  p95 462.418 us. Raw numbers are in `eval/report.md`; not measured on arm64.
 - Packs: ES 25509 words / 135081 n-grams; EN 26207 / 30049; RU 26152 / 30043.
 
 Reproduce the evaluation from this directory with a temporary Blood store:
@@ -149,28 +209,34 @@ authored for BloodBoard; it is not borrowed from Claviatura.
 
 The complete pack format, C ABI, build commands and artifact hashes are in
 [`PACK_FORMAT.md`](PACK_FORMAT.md). The Blood language toolchain (`blood`, current
-default 0.0.23; the arm64 K14 prebuilt library below was produced with 0.0.21 and
-the host one with 0.0.23) is not publicly distributed, so this repository's CI does
-not compile the core. Build outputs are not committed; the app repository ships
-the prebuilt `libteclado_blood.so` (arm64-v8a) used by the APK.
+default 0.0.23; the arm64 K25b prebuilt library below was produced with 0.0.21 +
+NDK r28c and the host one with 0.0.23) is not publicly distributed, so this
+repository's CI does not compile the core. Build outputs are not committed; the
+app repository ships the prebuilt `libteclado_blood.so` (arm64-v8a) used by the
+APK (currently the K22 arm64 build; the app integration of K25b is pending).
 
-Reference artifacts measured 2026-12-26 (K14a; kept in the K14 evidence directory
-`tb-k14/core/artifacts/`, not regenerated into this repository's `build/`):
+Reference artifacts measured 2026-12-27/28 for K25b (host build in
+`tb-k25/b/new/` and arm64 build in `tb-k25/b/arm/`, not regenerated into this
+repository's `build/`):
 
-- Android arm64 `libteclado_blood.so` (Blood 0.0.21, `#ecd70744`): 475936 bytes,
-  SHA-256 `b3f9e2686f40d021ecf852df23b3c3b1974cfda3d64aba9a2f1ed4258a15465a`.
-- Host x86_64 `libteclado_blood_host.so` (Blood 0.0.23, `#304e45c1`): 531872
-  bytes, SHA-256 `e68a0d70ef23f4372f70630e370c793fd463d4dbebd65ef41955ea635ab72b67`.
+- Android arm64 `libteclado_blood.so` (Blood 0.0.21, `#ecd70744`, NDK r28c):
+  526240 bytes, SHA-256
+  `a01efc97c8c51e08421675293db004dc505f9524b6b2a5160a33668e436650c5`.
+- Host x86_64 `libteclado_blood_host.so` (Blood 0.0.23, `#304e45c1`): 595168
+  bytes, SHA-256
+  `d0895e2a8c4dc902f17f9f371e8583bc3fb36a5d6413f4f9fc285ad5d33b97a2`.
 - Generated header `teclado_blood.h`: 3444 bytes, SHA-256
-  `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f` (includes
-  `teclado_blood_suggest_ex`, `teclado_blood_suggest_ex_ctx` and the 6 K14
-  personalization exports; the app repository updates its vendored
-  `jni/teclado_blood.h` separately).
+  `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f` (unchanged
+  since K22; includes `teclado_blood_suggest_ex`, `teclado_blood_suggest_ex_ctx`
+  and the 6 K14 personalization exports; the app repository vendored
+  `jni/teclado_blood.h` stays byte-identical; 19 exported symbols unchanged).
 
-These artifacts were built with 0.0.21 (`#ecd70744`) for arm64 and 0.0.23
-(`#304e45c1`) for host; the current default toolchain 0.0.23 revalidates the same
-sources (load/check ok, tests 55/55, `lint` 0, eval 241/241) with the same packs
-and C ABI. An arm64 build with 0.0.23 was not verified for K14a.
+Gates for K25b ran with Blood 0.0.23 (load/check ok, tests 63/63, `lint` 0, eval
+285/285, `validate_packs.ts --zips build/packs` 3 packs ok) and both toolchains
+rebuilt the sources byte-identically (0.0.21 + NDK r28c arm64 and 0.0.23 host)
+with the same packs and C ABI. K22 artifacts (arm64 `0bba37bb…` 502048 bytes,
+host `268628c1…` 568160 bytes) and earlier K14/K21 artifacts are historical and
+superseded by the K25b ones above; an arm64 build with 0.0.23 was not verified.
 
 With the toolchain installed:
 
@@ -215,7 +281,9 @@ rebuilt from the same files and mtimes).
 Offline Bun-only tooling in `scripts/` for the next-word experiments; it reads
 Tatoeba exports (CC BY 2.0 FR) and a host library built from this package, and
 is not needed to validate or install packs. Outputs are deterministic (no
-timestamps or randomness). Run from this directory:
+timestamps or randomness). Baselines and current results are recorded in
+[`eval/predictions_baseline.md`](eval/predictions_baseline.md) (K25a) and
+[`eval/predictions_k25b.md`](eval/predictions_k25b.md) (K25b). Run from this directory:
 
 - `scripts/prepare_nextword_eval.ts`: deterministic train/heldout split by
   hashing normalized sentences; exact duplicates are collapsed before splitting

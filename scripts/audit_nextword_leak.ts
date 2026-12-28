@@ -6,7 +6,7 @@
 // Usage (from teclado_blood_core/):
 //   bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> \
 //     --pack-train <dir> --pack-shipped <dir> --curated-dir <scripts_dir> \
-//     --lang es --out <dir>
+//     --lang <es|en|ru> --out <dir>
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,13 +56,15 @@ function parseArgs(): Options {
     for (const required of ["train", "heldout", "pack-train", "pack-shipped", "curated-dir", "out"]) {
         if (!values[required]) fail(`missing --${required}`);
     }
+    const lang = values.lang ?? "es";
+    if (!["es", "en", "ru"].includes(lang)) fail(`unknown --lang: ${lang} (expected es, en or ru)`);
     return {
         train: values.train,
         heldout: values.heldout,
         packTrain: values["pack-train"],
         packShipped: values["pack-shipped"],
         curatedDir: values["curated-dir"],
-        lang: values.lang ?? "es",
+        lang,
         outDir: values.out,
     };
 }
@@ -536,7 +538,8 @@ function main(): void {
         },
         pack_mined_from: {
             train_pack_rule: "build_pack_data.ts reads only train.tsv plus scripts/<lang>_curated_*; no heldout rows are read",
-            shipped_pack_rule: "shipped pack 0.2.2 was mined from the full Tatoeba export, which includes the heldout sentences",
+            shipped_pack_rule:
+                "shipped packs were mined from the full Tatoeba export, which includes the heldout sentences; shipped_only rows therefore include cap effects and any direct leak",
         },
     };
     mkdirSync(opts.outDir, { recursive: true });
