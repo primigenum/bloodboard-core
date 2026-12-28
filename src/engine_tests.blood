@@ -1321,7 +1321,12 @@ test "local learning drives next_words bigram trigram merge and promotion" {
         assert engine.learn("", "canto", "mmm", MAX_LEARN_DELTA) == 0i64
         let high: Vec<str> = engine.next_words("canto", "")
         assert high.len() == 2u64 && high[0] == "mmm" && high[1] == "zzz"
-        assert bigram_weight(engine, "canto", "mmm") == MAX_LEARN_DELTA * LEARN_WEIGHT_UNIT
+        // Learned bigram support only amplifies an existing pack pair, capped by
+        // that pack weight, so it cannot invent context support on its own.
+        assert bigram_weight(engine, "canto", "mmm") == 0u64
+        assert bigram_weight(engine, "recomendaciones", "muy") == 20u64
+        assert engine.learn("", "recomendaciones", "muy", MAX_LEARN_DELTA) == 0i64
+        assert bigram_weight(engine, "recomendaciones", "muy") == 40u64
     }
 }
 
@@ -1411,6 +1416,89 @@ test "learning saturates weight at MAX_LEARNED_WEIGHT" {
         assert engine.learned[0].weight == MAX_LEARNED_WEIGHT
         let got: Vec<str> = engine.next_words("hola", "")
         assert got.len() == 1u64 && got[0] == "mundo"
+    }
+}
+
+test "history feeding policy replays deterministically" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        // Two passes of the history sentence "hola perro come" fed with the app
+        // policy: bigram ("", prev1, next) and trigram (prev2, prev1, next) at
+        // delta 1. Repeated rows sum weight and keep sorted tuple order.
+        for pass in 0u64..2u64 {
+            assert engine.learn("", "hola", "perro", 1u64) == 0i64
+            assert engine.learn("", "perro", "come", 1u64) == 0i64
+            assert engine.learn("hola", "perro", "come", 1u64) == 0i64
+        }
+        assert engine.learned.len() == 3u64
+        assert engine.learned[0].prev == "" && engine.learned[0].cur == "hola"
+        assert engine.learned[0].next_key == "perro" && engine.learned[0].weight == 200u64
+        assert engine.learned[1].prev == "" && engine.learned[1].cur == "perro"
+        assert engine.learned[1].next_key == "come" && engine.learned[1].weight == 200u64
+        assert engine.learned[2].prev == "hola" && engine.learned[2].cur == "perro"
+        assert engine.learned[2].next_key == "come" && engine.learned[2].weight == 200u64
+        let big: Vec<str> = engine.next_words("hola", "")
+        assert big.len() == 1u64 && big[0] == "perro"
+        let tri: Vec<str> = engine.next_words("hola", "perro")
+        assert tri.len() >= 1u64 && tri[0] == "come"
+        // Clearing learned rows restores the pack-only outputs exactly.
+        engine.learn_clear()
+        let clean: Vec<str> = engine.next_words("hola", "")
+        assert clean.len() == 2u64 && clean[0] == "son" && clean[1] == "muy"
+        let clean_ctx: Vec<SuggestExItem> = engine.suggest_ex_ctx("co", "hola", "", 1u64, false)
+        assert !vec_contains_text(sx_kind_texts(clean_ctx, SUGGEST_EX_P), "come")
+    }
+}
+
+test "contextual P bounds learned rows and mass" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        let clean_z: Vec<SuggestExItem> = engine.suggest_ex_ctx("z", "recomendaciones", "", 1u64, false)
+        assert sx_kind_texts(clean_z, SUGGEST_EX_P).len() == 0u64
+        for i in 0u64..40u64 {
+            assert engine.learn("", "recomendaciones", token_with_prefix("z", i), MAX_LEARN_DELTA) == 0i64
+        }
+        // Pack context "recomendaciones" totals 30 (muy 20 + para 10): the strongest
+        // learned row takes the whole budget and the remaining 39 rows are dropped.
+        let capped: Vec<SuggestExItem> = engine.suggest_ex_ctx("z", "recomendaciones", "", 1u64, false)
+        let capped_p: Vec<str> = sx_kind_texts(capped, SUGGEST_EX_P)
+        assert capped_p.len() == 1u64 && capped_p[0] == "zaaa"
+        let again: Vec<SuggestExItem> = engine.suggest_ex_ctx("z", "recomendaciones", "", 1u64, false)
+        assert sx_kind_texts(again, SUGGEST_EX_P).len() == 1u64
+        assert sx_kind_texts(again, SUGGEST_EX_P)[0] == "zaaa"
+        // With a large pack total the mass budget does not bind, but the row cap
+        // still stops at NEXT_MAX_ROWS: 40 learned rows score as the first 32.
+        write_pack_text(
+            "/rowcap",
+            rules_json_with_limit(10u64),
+            mini_lexicon_text(),
+            "recomendaciones\tmuy\t100000\n",
+        )?
+        let forty: Engine = Engine.load("/rowcap")?
+        let thirtytwo: Engine = Engine.load("/rowcap")?
+        for i in 0u64..40u64 {
+            assert forty.learn("", "recomendaciones", token_with_prefix("z", i), 1u64) == 0i64
+            if i < 32u64 {
+                assert thirtytwo.learn("", "recomendaciones", token_with_prefix("z", i), 1u64) == 0i64
+            }
+        }
+        let p40: Vec<SuggestExItem> = forty.suggest_ex_ctx("z", "recomendaciones", "", 1u64, false)
+        let p32: Vec<SuggestExItem> = thirtytwo.suggest_ex_ctx("z", "recomendaciones", "", 1u64, false)
+        assert sx_kind_texts(p40, SUGGEST_EX_P).len() == 10u64
+        assert sx_kind_texts(p40, SUGGEST_EX_P)[0] == "zaaa"
+        assert sx_kind_texts(p40, SUGGEST_EX_P)[9] == "zaaj"
+        assert p40.len() == p32.len()
+        let i40: u64 = 0u64
+        while i40 < p40.len() {
+            assert p40[i40].text == p32[i40].text && p40[i40].score == p32[i40].score
+            i40 += 1u64
+        }
+        // Clearing learned rows restores the pack-only contextual list exactly.
+        forty.learn_clear()
+        let clean_again: Vec<SuggestExItem> = forty.suggest_ex_ctx("z", "recomendaciones", "", 1u64, false)
+        assert sx_kind_texts(clean_again, SUGGEST_EX_P).len() == 0u64
     }
 }
 

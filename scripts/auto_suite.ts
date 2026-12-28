@@ -22,13 +22,27 @@
 //
 // Usage (from teclado_blood_core/):
 //   bun scripts/auto_suite.ts --lib <so> --pack <dir> --lang <es|en|ru> --out <dir>
+//     [--history <heldout.tsv>] [--history-permille 1..999]
+//
+// With `--history`, the heldout TSV is split with the same deterministic rule and
+// history feed as `eval_personalization.ts` (history stream only), learned into the
+// engine after `set_personalization(1)` and before running the cases; the JSON gains
+// a `personalization` block with the split hashes/counts. Without the flag the
+// engine stays empty and the outputs are byte-identical to the clean run.
 //
 // Outputs `auto-suite.json` and `auto-suite.md` in <dir>; no timestamps or host
 // paths are written, so two runs with the same inputs produce identical bytes.
 
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {
+    feedHistoryLearn,
+    makeTokenizer,
+    parseHeldoutSentences,
+    sha256Hex as sha256HistoryHex,
+    splitHeldout,
+} from "./eval_personalization_lib";
 
 const SEED = 20261225;
 
@@ -76,6 +90,8 @@ interface Options {
     pack: string;
     lang: string;
     outDir: string;
+    history: string | null;
+    historyPermille: number;
 }
 
 class SuiteError extends Error {}
@@ -87,21 +103,36 @@ function fail(message: string): never {
 function parseArgs(): Options {
     const args = Bun.argv.slice(2);
     const values: Record<string, string> = {};
-    const allowed = new Set(["lib", "pack", "lang", "out"]);
+    const allowed = new Set(["lib", "pack", "lang", "out", "history", "history-permille"]);
     for (let i = 0; i < args.length; i += 2) {
         const key = args[i];
         if (!key || !key.startsWith("--")) fail(`unexpected argument: ${key ?? "(none)"}`);
         const name = key.slice(2);
         if (!allowed.has(name)) fail(`unknown option: ${key}`);
         const value = args[i + 1];
-        if (value === undefined) fail(`missing value for ${key}`);
+        if (value === undefined || value.startsWith("--")) fail(`missing value for ${key}`);
         values[name] = value;
     }
     for (const required of ["lib", "pack", "lang", "out"]) {
         if (!values[required]) fail(`missing --${required}`);
     }
     if (!ALPHABETS[values.lang]) fail(`unknown --lang: ${values.lang} (expected es, en or ru)`);
-    return { lib: values.lib, pack: values.pack, lang: values.lang, outDir: values.out };
+    let historyPermille = 500;
+    if (values["history-permille"] !== undefined) {
+        if (!values.history) fail("--history-permille requires --history");
+        const raw = values["history-permille"]!;
+        if (!/^\d+$/.test(raw)) fail("--history-permille must be an integer in 1..999");
+        historyPermille = Number.parseInt(raw, 10);
+        if (historyPermille < 1 || historyPermille > 999) fail("--history-permille must be in 1..999");
+    }
+    return {
+        lib: values.lib,
+        pack: values.pack,
+        lang: values.lang,
+        outDir: values.out,
+        history: values.history ?? null,
+        historyPermille,
+    };
 }
 
 function sha256Hex(text: string): string {
@@ -235,6 +266,23 @@ function main(): void {
             ],
             returns: FFIType.i64,
         },
+        teclado_blood_learn: {
+            args: [
+                FFIType.u64,
+                FFIType.ptr,
+                FFIType.u64,
+                FFIType.ptr,
+                FFIType.u64,
+                FFIType.ptr,
+                FFIType.u64,
+                FFIType.u32,
+            ],
+            returns: FFIType.i64,
+        },
+        teclado_blood_set_personalization: {
+            args: [FFIType.u64, FFIType.u32],
+            returns: FFIType.i64,
+        },
         teclado_blood_close: { args: [FFIType.u64], returns: FFIType.void },
     });
     const encoder = new TextEncoder();
@@ -247,6 +295,40 @@ function main(): void {
     if (initRc !== 0n) fail(`teclado_blood_init failed rc=${initRc}`);
     const handle = handleBuf[0];
     const emptyBuf = new Uint8Array(1);
+    let personalization: Record<string, unknown> | null = null;
+    if (opts.history) {
+        if (!existsSync(opts.history)) fail(`missing history file: ${opts.history}`);
+        const historyText = readFileSync(opts.history, "utf8");
+        const tokenize = makeTokenizer(new Set(Array.from(rules.word_chars.toLowerCase())), opts.lang === "en");
+        const historySentences = parseHeldoutSentences(historyText, tokenize);
+        if (historySentences.length === 0) fail("no history sentences with at least two tokens");
+        const split = splitHeldout(historySentences, opts.historyPermille);
+        if (lib.symbols.teclado_blood_set_personalization(handle, 1) !== 0n) {
+            fail("teclado_blood_set_personalization(1) failed");
+        }
+        const feed = feedHistoryLearn((prev2, prev1, next, delta) => {
+            const p2 = encoder.encode(prev2);
+            const p1 = encoder.encode(prev1);
+            const nx = encoder.encode(next);
+            const rc = lib.symbols.teclado_blood_learn(
+                handle,
+                p2.length > 0 ? ptr(p2) : ptr(emptyBuf),
+                BigInt(p2.length),
+                ptr(p1),
+                BigInt(p1.length),
+                ptr(nx),
+                BigInt(nx.length),
+                delta,
+            );
+            return Number(rc);
+        }, split.history);
+        personalization = {
+            history_file: opts.history.split("/").pop() ?? opts.history,
+            history_sha256: sha256HistoryHex(historyText),
+            split: split.stats,
+            feed,
+        };
+    }
     let outBuf = new Uint8Array(65_536);
 
     function decodeItems(rc: number | bigint): Item[] {
@@ -754,6 +836,7 @@ function main(): void {
             },
         },
         fixed,
+        ...(personalization ? { personalization } : {}),
     };
 
     mkdirSync(opts.outDir, { recursive: true });
@@ -796,6 +879,18 @@ function main(): void {
         md.push(`| ${prev} | ${s.total} | ${s.auto} | ${s.autoFalse} | ${s.autoKeystrokesSaved} | ${s.autoBitsSaved.toFixed(2)} |`);
     }
     md.push("");
+    if (personalization) {
+        const p = personalization as {
+            history_file: string;
+            history_sha256: string;
+            split: { history_permille: number; history_sentences: number; evaluation_sentences: number; history_sha256: string; evaluation_sha256: string; overlap_normalized: number };
+            feed: { calls: number; accepted: number; rejected: number };
+        };
+        md.push(
+            `- Personalization history: ${p.history_file} sha256 ${p.history_sha256}; permille ${p.split.history_permille}; history ${p.split.history_sentences} sentences sha256 ${p.split.history_sha256}; evaluation ${p.split.evaluation_sentences} sentences sha256 ${p.split.evaluation_sha256}; overlap ${p.split.overlap_normalized}; learn calls ${p.feed.calls} accepted ${p.feed.accepted} rejected ${p.feed.rejected}`,
+        );
+        md.push("");
+    }
     writeFileSync(join(opts.outDir, "auto-suite.md"), md.join("\n"), "utf8");
 
     console.log(`auto_suite (${opts.lang}) seed=${SEED} lexicon=${lexWord.length}`);

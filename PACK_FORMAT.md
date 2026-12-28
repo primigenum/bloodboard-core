@@ -414,12 +414,17 @@ Limits and constants (`src/pack.blood`):
     its effective weight to that candidate and otherwise appends a new one; the effective learned
     mass is also added to the context total `T`, so a learned row can promote a continuation but
     never hide the pack bigram or trigram distribution.
-  - `collect_next` (the `P` candidates of `suggest_ex_ctx`) merges learned rows for the queried
-    `(prev, cur)` context into the pack candidates, adding weight when the folded `next_key` matches
-    an existing surface and appending otherwise; missing orders still back off as documented above,
-    and a triple context with no rows falls back to the bigram/one-word context. `bigram_weight` adds
-    the learned bigram row `("", cur, next_key)` to the pack bigram, feeding `C` ranking and `S` split
-    costs.
+  - `collect_next` (the `P` candidates of `suggest_ex_ctx` and the short contextual `C` chips) merges
+    learned rows for the queried `(prev, cur)` context into the pack candidates with the same bounded
+    budget as `merge_learned_next`: rows are taken by weight descending then `next_key` ascending, at
+    most `NEXT_MAX_ROWS`, each adding `min(weight, remaining)` with the budget starting at the sum of
+    the pack candidates' weights (or `MAX_LEARNED_WEIGHT` when the context has no pack rows), adding
+    weight when the folded `next_key` matches an existing surface and appending otherwise; missing
+    orders still back off as documented above, and a triple context with no rows falls back to the
+    bigram/one-word context. `bigram_weight` adds the learned bigram row `("", cur, next_key)` to the
+    pack bigram only when that pack pair exists, capped by the pack weight (`min(learned, pack)`), so
+    a learned row amplifies an existing pack context but cannot invent context support; it feeds `C`
+    ranking, the autocorrect margin and `S` split costs.
   - `predict_folded_ctx` includes user words through `predict_folded` and adds `user_total_freq` to
     the unigram denominator only while personalized.
 

@@ -35,7 +35,7 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 ## Structure
 
 - `src/{rules,pack,engine,cabi}.blood`: engine sources and C ABI (including the 6
-  K14 personalization exports); `src/*_tests.blood`: Blood tests (63/63 expected).
+  K14 personalization exports); `src/*_tests.blood`: Blood tests (65/65 expected).
 - `packs/{es,en,ru}/`: `manifest.json` (inventory with size + SHA-256 per payload),
   `rules.json`, `lexicon.txt`, `ngrams.txt`.
 - `scripts/validate_packs.ts`: Bun-only validator (manifests, payloads, catalog, zips).
@@ -43,8 +43,12 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 - `scripts/<lang>_curated_{lexicon,ngrams}.txt`: curated snapshots used by the builder.
 - `scripts/replay_traces.ts` + `scripts/replay_traces_lib.ts`: offline
   `bloodboard-traces-v1` trace replay harness (Bun only).
+- `scripts/eval_personalization.ts` + `scripts/eval_personalization_lib.ts`:
+  offline deterministic personalization evaluator (clean vs learned history,
+  disjoint heldout split, negative personalization-off check; Bun only).
 - `eval/`: `run_eval.blood`, `report.md`, `latency_bench.c`, `latency_report.md`,
-  `predictions_k25h.md`, synthetic trace fixtures and versioned trace results.
+  `predictions_k25d.md`, `predictions_k25h.md`, synthetic trace fixtures and
+  versioned trace/personalization results.
 - `PACK_FORMAT.md`: format specification, limits, C ABI, build commands, provenance.
 - `LICENSE`, `NOTICE`, `licenses/Tatoeba-CC-BY-2.0-FR.txt`.
 
@@ -62,8 +66,8 @@ ran the gates below, while the K25b arm64 prebuilt was produced with 0.0.21 and
 the K25b host prebuilt with 0.0.23; both toolchains revalidate the same sources
 byte-identically) is required for compilation, tests and evals; CI only runs the
 Bun validation above. Expected results: `load`/`check` ok, `blood test
-teclado_blood_core --frozen` 63/63 (45 base + 10 K14 + 3 K22a + 5 K25b), `lint` 0,
-eval 285/285:
+teclado_blood_core --frozen` 65/65 (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d),
+`lint` 0, eval 285/285:
 
 ```sh
 blood --db <tmp-db> load .
@@ -93,6 +97,8 @@ directory; flags and details in `README.md`):
 ```sh
 bun scripts/prepare_nextword_eval.ts <es|en|ru> <sentences.tsv> <output_dir>  # deterministic train/heldout split
 bun scripts/eval_nextword.ts --pack <pack_dir> --heldout <heldout.tsv> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>  # next-word eval over the C ABI
+bun scripts/eval_personalization.ts --pack <pack_dir> --heldout <heldout.tsv> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir> [--history-permille 1..999]  # clean vs learned-history personalization eval
+bun scripts/auto_suite.ts --lib <libteclado_blood_host.so> --pack <pack_dir> --lang <es|en|ru> --out <dir> [--history <heldout.tsv>] [--history-permille 1..999]  # auto suite, optional simulated history
 bun scripts/train_nextword_reranker.ts --pack <dir> --train <train.tsv> --out <dir>  # deterministic B0 reranker training + int8 export
 bun scripts/eval_nextword_reranker.ts --pack <dir> --heldout <heldout.tsv> --out <dir>  # heldout reranker eval vs baseline
 bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> --pack-train <dir> --pack-shipped <dir> --curated-dir <scripts_dir> --lang es --out <dir>  # train/heldout leakage audit
