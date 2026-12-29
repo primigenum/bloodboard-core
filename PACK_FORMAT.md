@@ -586,7 +586,8 @@ ANDROID_NDK_HOME=<ndk-r28c-install> \
 
 Resulting artifact properties (K25b measured 2026-12-27/28 with Blood 0.0.21, `#ecd70744` +
 NDK r28c for the arm64 build and default Blood 0.0.23 for the host build; gates with the
-0.0.23 toolchain: `load`/`check` ok, tests 63/63 (45 base + 10 K14 + 3 K22a + 5 K25b),
+0.0.23 toolchain: `load`/`check` ok, tests 63/63 at K25b (45 base + 10 K14 + 3 K22a + 5 K25b;
+current suite 73/73 including 2 K25d, 1 allocation budget and 7 properties),
 `lint` 0 findings, eval 285/285, `bun scripts/validate_packs.ts --zips build/packs` 3
 packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical):
 

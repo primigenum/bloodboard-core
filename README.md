@@ -92,18 +92,22 @@ The `--zips` mode adds the archive size and SHA-256 against the catalog, the exa
 four root entries, and that the embedded `manifest.json` and payloads match the
 repository pack (it reads the zip with a small built-in parser plus
 `node:zlib`). CI (`.github/workflows/ci.yml`) runs both modes; when a release asset
-is not published yet the download step prints a warning and skips only that mode.
+is missing (for example for a future tag), the download step prints a warning and
+skips only that mode.
 
 ## Evaluation and latency
 
 Measured 2026-12-27/28 for K25b with the Blood 0.0.23 toolchain (the K25b arm64
-prebuilt was produced with 0.0.21 + NDK r28c): `load`/`check` ok, tests 63/63 (45
-base + 10 K14 + 3 K22a + 5 K25b), `lint` 0, eval 285/285, exit code 0:
+prebuilt was produced with 0.0.21 + NDK r28c): `load`/`check` ok, tests 63/63 at
+K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 73/73), `lint` 0, eval
+285/285, exit code 0:
 
-- Blood gates: `load`, `check`, tests **63/63** (45 base + 10 K14 + 3 K22a + 5 K25b)
-  and `lint` 0. K25d re-ran the gates on 2026-12-28 with Blood 0.0.23: tests
-  **65/65** (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), `lint` 0, eval 285/285 and
-  `validate_packs.ts` 3 packs ok; see [`eval/predictions_k25d.md`](eval/predictions_k25d.md).
+- Blood gates: `load`, `check`, tests **63/63** at K25b (45 base + 10 K14 + 3 K22a
+  + 5 K25b) and `lint` 0. K25d re-ran the gates on 2026-12-28 with Blood 0.0.23:
+  tests **65/65** at K25d (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), `lint` 0,
+  eval 285/285 and `validate_packs.ts` 3 packs ok; the current suite is 73/73
+  including 2 K25d, 1 allocation budget and 7 properties; see
+  [`eval/predictions_k25d.md`](eval/predictions_k25d.md).
 - Eval: **285/285** cases (ES **182/182** with `prefix` 20/20, `next_words` 18/18,
   `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71, `suggest_ex_ctx` 28/28
   and `phrases` 16/16; EN 55, RU 48), exit code 0. K21a adds 13 `suggest_ex` cases
@@ -185,7 +189,8 @@ base + 10 K14 + 3 K22a + 5 K25b), `lint` 0, eval 285/285, exit code 0:
   when that pair exists in the pack, capped by the pack weight
   (`min(learned, pack)`), so it amplifies a pack context but cannot invent one.
   Two Blood tests added (`history feeding policy replays deterministically`,
-  `contextual P bounds learned rows and mass`), total 65/65; the C ABI, header and
+  `contextual P bounds learned rows and mass`), total 65/65 at K25d (current suite
+  73/73, adding 1 allocation budget and 7 properties); the C ABI, header and
   `LearnedNgram` layout are unchanged (19 exported symbols). Personalized
   `next_words` with a 500-per-mille history improves EN top1 (+0.22 points) and
   slightly lowers ES (-0.57) and RU (-0.12); `autoBAD` stays at the clean baseline
@@ -229,7 +234,8 @@ default 0.0.26; the arm64 K25b prebuilt library below was produced with 0.0.21 +
 NDK r28c and the host one with 0.0.23) is not publicly distributed, so this
 repository's CI does not compile the core. Build outputs are not committed; the
 app repository ships the prebuilt `libteclado_blood.so` (arm64-v8a) used by the
-APK (currently the K22 arm64 build; the app integration of K25b is pending).
+APK (K25b+K25d arm64 build, 526,944 bytes, SHA-256
+`bd99dacc8c3832d449eec0c5afcac3fb494ad609d608f1ed076236fc9f6580df`).
 
 Reference artifacts measured 2026-12-27/28 for K25b (host build in
 `tb-k25/b/new/` and arm64 build in `tb-k25/b/arm/`, not regenerated into this
@@ -242,16 +248,19 @@ repository's `build/`):
   bytes, SHA-256
   `d0895e2a8c4dc902f17f9f371e8583bc3fb36a5d6413f4f9fc285ad5d33b97a2` (K25b).
   The K25d host build (Blood 0.0.23, same header and ABI) is 596512 bytes, SHA-256
-  `b2de77345fc841f7a8d5b54e3f4f328385d9178bd686317b38a3e5262d6cc1a4`; no arm64 build
-  was produced for K25d.
+  `b2de77345fc841f7a8d5b54e3f4f328385d9178bd686317b38a3e5262d6cc1a4`; this
+  repository did not produce a reference arm64 build for K25d, while the app
+  embeds the K25b+K25d arm64 build (526944 bytes, SHA-256
+  `bd99dacc8c3832d449eec0c5afcac3fb494ad609d608f1ed076236fc9f6580df`).
 - Generated header `teclado_blood.h`: 3444 bytes, SHA-256
   `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f` (unchanged
   since K22; includes `teclado_blood_suggest_ex`, `teclado_blood_suggest_ex_ctx`
   and the 6 K14 personalization exports; the app repository vendored
   `jni/teclado_blood.h` stays byte-identical; 19 exported symbols unchanged).
 
-Gates for K25b ran with Blood 0.0.23 (load/check ok, tests 63/63, `lint` 0, eval
-285/285, `validate_packs.ts --zips build/packs` 3 packs ok) and both toolchains
+Gates for K25b ran with Blood 0.0.23 (load/check ok, tests 63/63 at K25b, current
+suite 73/73, `lint` 0, eval 285/285, `validate_packs.ts --zips build/packs` 3 packs
+ok) and both toolchains
 rebuilt the sources byte-identically (0.0.21 + NDK r28c arm64 and 0.0.23 host)
 with the same packs and C ABI. K22 artifacts (arm64 `0bba37bb…` 502048 bytes,
 host `268628c1…` 568160 bytes) and earlier K14/K21 artifacts are historical and
