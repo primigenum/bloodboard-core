@@ -757,13 +757,13 @@ generated separately.
   archive. Real and declared sizes must match, `manifest.json` must agree with the catalog entry
   (`id`, `version`, `layout`) and every payload file's size and SHA-256. Installation is staged and
   renamed atomically with backup/rollback.
-- The EN/RU release zips (`v0.1.0`) and the ES release zip (`v0.2.3`) are not yet published:
-  both releases are pending explicit approval and upload to the `primigenum/bloodboard` GitHub
-  releases, and their catalog URLs return 404 until then. Once approved, upload them with:
+- The EN/RU release zips (`v0.1.0`) and the ES release zip (`v0.2.3`) are published as
+  assets of the `primigenum/bloodboard` GitHub releases; download them from the catalog
+  URLs or with `gh release download`:
 
 ```sh
-gh release upload v0.2.3 build/packs/es-0.2.3.zip --repo primigenum/bloodboard
-gh release upload v0.1.0 build/packs/en-0.1.0.zip build/packs/ru-0.1.0.zip --repo primigenum/bloodboard
+gh release download v0.2.3 --repo primigenum/bloodboard
+gh release download v0.1.0 --repo primigenum/bloodboard
 ```
 
 ## Scope and limits

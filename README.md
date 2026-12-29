@@ -28,25 +28,22 @@ passed at load time. The C ABI (`teclado_blood.h`) is consumed by the app throug
 ## Releases and pack assets
 
 Pack archives and checksums are distributed as assets of `primigenum/bloodboard`
-releases once approved, because the catalog URLs embedded in the APK point to
-those tags:
+releases, because the catalog URLs embedded in the APK point to those tags:
 
-- `v0.1.0`: app APK `bloodboard-0.1.26-blood.apk` (0.1.26-blood, versionCode 27),
-  `en-0.1.0.zip`, `ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS` (not yet published;
-  upload pending approval)
-- `v0.2.1`: historical `es-0.2.1.zip`, `catalog.json`, `SHA256SUMS`
-- `v0.2.2`: historical `es-0.2.2.zip`, `catalog.json`, `SHA256SUMS`
-- `v0.2.3`: `es-0.2.3.zip`, `catalog.json`, `SHA256SUMS` (not yet published; upload
-  pending approval)
+- `v0.1.0`: app APK `bloodboard-0.1.31-blood.apk` (0.1.31-blood, versionCode 32,
+  1,314,545 bytes, SHA-256
+  `0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb`),
+  `en-0.1.0.zip`, `ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS`
+- `v0.2.1`: historical reference, not published (`es-0.2.1.zip`, `catalog.json`,
+  `SHA256SUMS`)
+- `v0.2.2`: historical reference, not published (`es-0.2.2.zip`, `catalog.json`,
+  `SHA256SUMS`)
+- `v0.2.3`: `es-0.2.3.zip`, `catalog.json`, `SHA256SUMS`
 
-The `v0.1.0` assets (app APK `bloodboard-0.1.26-blood.apk`, `0.1.26-blood`,
-versionCode 27, `en-0.1.0.zip`, `ru-0.1.0.zip`, `catalog.json`, `SHA256SUMS`) and
-the `v0.2.3` assets (`es-0.2.3.zip`, `catalog.json`, `SHA256SUMS`) are pending
-publication; until then their URLs return 404 and the files are delivered locally
-(in this repository, `build/packs/es-0.2.3.zip`; the APK
-`bloodboard-0.1.26-blood.apk`, 1,206,673 bytes, SHA-256
-`4dc37c55d82260696fadfd125e48a99be0f6251cfae93b0bc184e1fb28b56315`, is built and
-verified in the app repository evidence `tb-k26/apk/`).
+Both `v0.1.0` and `v0.2.3` are published in `primigenum/bloodboard` (tags on the
+app repository `main` commit `dd85f5f3f5dec4effb79ab357a416ceb00a98b85`); the
+published zips are byte-identical to `build/packs/*.zip` (see the validation
+section below).
 
 | Pack | Version | Bytes | SHA-256 | URL |
 |---|---|---|---|---|
@@ -79,7 +76,7 @@ download URLs, sizes, SHA-256), each `packs/<id>/manifest.json`, every payload's
 byte size and SHA-256, the required files and limits, and that `packs/` matches the
 catalog ids.
 
-To also verify the release archives (once published), download the three zips into a directory and
+To also verify the published release archives, download the three zips into a directory and
 pass it with `--zips`:
 
 ```sh
