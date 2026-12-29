@@ -1,0 +1,26 @@
+namespace teclado_blood_core
+
+/// Fixed hot-path sequence on a loaded pack: contextual and contextual-free
+/// suggestions, exact and two-word splits, next-word prediction, prefix predict
+/// and autocorrect. The budget is the exact heap allocation count measured on the
+/// ES pack (ctx 40, ex 24 + 18, next_words 15, predict 4, autocorrect 4), so
+/// any extra allocation on these calls fails the test. Setup stays outside.
+@budget(max_heap_allocs: 105)
+priv fn hot_path_alloc_budget(engine: Engine) -> u64 {
+    let a: Vec<SuggestExItem> = engine.suggest_ex_ctx("t", "que", "hola", 1u64, true)
+    let b: Vec<SuggestExItem> = engine.suggest_ex("holanque", "", 1u64, true)
+    let c: Vec<SuggestExItem> = engine.suggest_ex("holamundo", "", 1u64, true)
+    let d: Vec<str> = engine.next_words("son", "recomendaciones")
+    let e: Vec<str> = engine.predict("hol")
+    let f: Option<str> = engine.autocorrect("perrro", 1u64)
+    let acc: u64 = a.len() + b.len() + c.len() + d.len() + e.len()
+    if f is .Some(_) { acc + 1u64 } else { acc }
+}
+
+test "spanish hot path stays within its exact heap allocation budget" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let acc: u64 = hot_path_alloc_budget(engine)
+        assert acc == 28u64
+    }
+}

@@ -136,6 +136,26 @@ priv fn lex_has_applied_case(
     false
 }
 
+priv fn lex_max_freq_scalars_words(words: Vec<LexWord>, cps: Vec<u32>) -> u64 {
+    let pos: u64 = lower_bound_words_cps(words, cps)
+    let best: u64 = 0u64
+    let i: u64 = pos
+    while i < words.len() && cps_eq_str(cps, words[i].key) {
+        if words[i].freq > best { best = words[i].freq }
+        i += 1u64
+    }
+    best
+}
+
+priv fn lex_max_freq_scalars(engine: Engine, cps: Vec<u32>) -> u64 {
+    let best: u64 = lex_max_freq_scalars_words(engine.words, cps)
+    if engine.personalized {
+        let user_best: u64 = lex_max_freq_scalars_words(engine.user_words, cps)
+        if user_best > best { best = user_best }
+    }
+    best
+}
+
 priv fn lex_max_freq(engine: Engine, key: str) -> u64 {
     let pos: u64 = lower_bound_words(engine.words, key)
     let best: u64 = 0u64
@@ -385,7 +405,7 @@ priv fn push_pred_at(
     if exact_priority && !is_exact && engine.words[i].freq * 20u64 < exact_freq {
         return
     }
-    let text: str = apply_input_case(engine, engine.words[i].word.clone(), pattern)
+    let text: str = apply_input_case(engine, engine.words[i].word, pattern)
     let key_len: u64 = engine.words[i].key.char_count()
     let extra: u64 = if key_len > pkey_len { key_len - pkey_len } else { 0u64 }
     cands.push(PredCand {
@@ -427,7 +447,7 @@ priv fn push_user_pred_at(
     if exact_priority && !is_exact && engine.user_words[i].freq * 20u64 < exact_freq {
         return
     }
-    let text: str = apply_input_case(engine, engine.user_words[i].word.clone(), pattern)
+    let text: str = apply_input_case(engine, engine.user_words[i].word, pattern)
     let key_len: u64 = engine.user_words[i].key.char_count()
     let extra: u64 = if key_len > pkey_len { key_len - pkey_len } else { 0u64 }
     cands.push(PredCand {
@@ -641,16 +661,57 @@ priv struct NextRankCand {
     priv w_big: u64,
 }
 
-/// Decodes the single-scalar `from` side of the pack fold table once so the
-/// next-word hot path can fold several short strings without re-decoding every
-/// rule per scalar like the generic `RuleSet.fold` does.
-priv fn fold_from_scalars(fold_rules: Vec<RulePair>) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(fold_rules.len())
-    for pair in fold_rules {
-        let from_cp: u32 = std.text.decode_char(pair.from, 0u64).c
-        out.push(from_cp)
+/// Whether folding `s` yields a string starting with the already-folded `prefix`,
+/// checked scalar by scalar so the hot path does not allocate a folded copy.
+priv fn fold_starts_with_scalars(
+    fold_rules: Vec<RulePair>,
+    from_cps: Vec<u32>,
+    s: str,
+    prefix_scalars: Vec<u32>
+) -> bool {
+    let need: u64 = prefix_scalars.len()
+    if need == 0u64 { return true }
+    let matched: u64 = 0u64
+    for ch in s.chars() {
+        let cp: u32 = ch
+        let mapped_idx: u64 = for i in 0u64..from_cps.len() {
+            if from_cps[i] == cp { break i }
+        } else { from_cps.len() }
+        if mapped_idx < from_cps.len() {
+            for rep_ch in fold_rules[mapped_idx].to.chars() {
+                let rep_cp: u32 = rep_ch
+                if matched >= need || prefix_scalars[matched] != rep_cp { return false }
+                matched += 1u64
+            }
+        } else {
+            if matched >= need || prefix_scalars[matched] != cp { return false }
+            matched += 1u64
+        }
+        if matched == need { return true }
     }
-    out
+    matched == need
+}
+
+priv fn fold_scalars_into(
+    fold_rules: Vec<RulePair>,
+    from_cps: Vec<u32>,
+    s: str,
+    mut out: Vec<u32>
+) {
+    out.clear()
+    for ch in s.chars() {
+        let cp: u32 = ch
+        let mapped: bool = for i in 0u64..from_cps.len() {
+            if from_cps[i] == cp {
+                for rep_ch in fold_rules[i].to.chars() {
+                    let rep_cp: u32 = rep_ch
+                    out.push(rep_cp)
+                }
+                break true
+            }
+        } else { false }
+        if !mapped { out.push(cp) }
+    }
 }
 
 priv fn fold_with_scalars(fold_rules: Vec<RulePair>, from_cps: Vec<u32>, s: str) -> str {
@@ -659,26 +720,16 @@ priv fn fold_with_scalars(fold_rules: Vec<RulePair>, from_cps: Vec<u32>, s: str)
         let cp: u32 = ch
         let mapped: bool = for i in 0u64..from_cps.len() {
             if from_cps[i] == cp {
-                out.push(fold_rules[i].to.clone())
+                for rep_ch in fold_rules[i].to.chars() {
+                    let rep_cp: u32 = rep_ch
+                    out.push_scalar(rep_cp)
+                }
                 break true
             }
         } else { false }
         if !mapped { out.push_scalar(cp) }
     }
     out
-}
-
-/// Unigram frequency lookup over an extracted lexicon slice: taking the vectors
-/// directly keeps the hot path from copying the whole Engine per candidate.
-priv fn lex_max_freq_pack(words: Vec<LexWord>, key: str) -> u64 {
-    let pos: u64 = lower_bound_words(words, key)
-    let best: u64 = 0u64
-    let i: u64 = pos
-    while i < words.len() && words[i].key == key {
-        if words[i].freq > best { best = words[i].freq }
-        i += 1u64
-    }
-    best
 }
 
 priv fn lower_bound_ngrams(ngrams: Vec<Ngram>, prev_key: str, cur_key: str) -> u64 {
@@ -912,7 +963,7 @@ pub fn Engine.next_words(engine: Engine, prev: str, current: str) -> Vec<str> {
     } else {
         engine.total_freq
     }
-    let from_cps: Vec<u32> = fold_from_scalars(fold_rules)
+    let from_cps: Vec<u32> = engine.rules.fold_from_cps
     let prev_key: str = fold_with_scalars(fold_rules, from_cps, prev)
     let cur_key: str = fold_with_scalars(fold_rules, from_cps, current)
     let learned_on: bool = personalized && learned.len() > 0u64
@@ -952,11 +1003,12 @@ pub fn Engine.next_words(engine: Engine, prev: str, current: str) -> Vec<str> {
     if t_big > 0u64 { active += CTX_LAMBDA_BIGRAM }
     if t_tri > 0u64 { active += CTX_LAMBDA_TRIGRAM }
     let ranked: Vec<PrefixCand> = Vec.with_capacity(cands.len())
+    let key_cps: Vec<u32> = Vec.with_capacity(16u64)
     for c in cands {
-        let key: str = fold_with_scalars(fold_rules, from_cps, c.text)
-        let freq_pack: u64 = lex_max_freq_pack(words, key)
+        fold_scalars_into(fold_rules, from_cps, c.text, mut key_cps)
+        let freq_pack: u64 = lex_max_freq_scalars_words(words, key_cps)
         let freq: u64 = if personalized {
-            let freq_user: u64 = lex_max_freq_pack(user_words, key)
+            let freq_user: u64 = lex_max_freq_scalars_words(user_words, key_cps)
             if freq_user > freq_pack { freq_user } else { freq_pack }
         } else { freq_pack }
         let prob: f64 = 0.0
@@ -1262,6 +1314,7 @@ priv struct CtxPrefixInput {
     priv key: str,
     priv prev1_key: str,
     priv prev2_key: str,
+    priv prefixes: Vec<str>,
 }
 
 priv struct CtxShortInput {
@@ -1471,21 +1524,6 @@ priv fn apply_input_case(engine: Engine, surface: str, pattern: CasePattern) -> 
     }
 }
 
-priv fn alphabet_letters(engine: Engine) -> Vec<str> {
-    let out: Vec<str> = Vec.new()
-    for ch in engine.rules.word_chars.chars() {
-        let cp: u32 = ch
-        let one: str = std.text.from_scalar(cp)
-        let folded: str = engine.rules.fold(one)
-        if folded.len() == 0u64 { continue }
-        let found: bool = for existing in out {
-            if existing == folded { break true }
-        } else { false }
-        if !found { out.push(folded) }
-    }
-    out
-}
-
 priv fn add_corr_candidate(
     mut cands: Vec<CorrCand>,
     word: str,
@@ -1548,23 +1586,35 @@ priv fn collect_corrections(
     let pos: u64 = lower_bound_words(engine.words, key)
     let i: u64 = pos
     while i < engine.words.len() && engine.words[i].key == key {
-        let text: str = apply_input_case(engine, engine.words[i].word.clone(), pattern)
+        let text: str = apply_input_case(engine, engine.words[i].word, pattern)
         let freq: u64 = engine.words[i].freq
         add_corr_candidate(mut out, word, text, freq, surface_ctx, 0u64, 0u64)
         i += 1u64
     }
 
     // Missing first letter: prepend each folded alphabet scalar and look the key up.
-    let letters: Vec<str> = alphabet_letters(engine)
+    let key_scalars: Vec<u32> = decode_scalars(key)
+    let key_count: u64 = key_scalars.len()
+    let letter_cand: Vec<u32> = Vec.with_capacity(key_count + 2u64)
+    let letters: Vec<str> = engine.rules.alphabet
     for letter in letters {
-        let candidate_key: str = std.text.with_capacity(key.len() + letter.len() + 1u64)
-        candidate_key.push(letter)
-        candidate_key.push(key)
-        let first_pos: u64 = lower_bound_words(engine.words, candidate_key)
-        let ctx: u64 = candidate_context(engine, prev_key, candidate_key)
+        letter_cand.clear()
+        for lch in letter.chars() {
+            let lcp: u32 = lch
+            letter_cand.push(lcp)
+        }
+        for k in 0u64..key_count {
+            letter_cand.push(key_scalars[k])
+        }
+        let first_pos: u64 = lower_bound_words_cps(engine.words, letter_cand)
+        if first_pos >= engine.words.len() || !cps_eq_str(letter_cand, engine.words[first_pos].key) {
+            continue
+        }
+        let match_key: str = engine.words[first_pos].key
+        let ctx: u64 = candidate_context(engine, prev_key, match_key)
         let j: u64 = first_pos
-        while j < engine.words.len() && engine.words[j].key == candidate_key {
-            let text: str = apply_input_case(engine, engine.words[j].word.clone(), pattern)
+        while j < engine.words.len() && cps_eq_str(letter_cand, engine.words[j].key) {
+            let text: str = apply_input_case(engine, engine.words[j].word, pattern)
             let freq: u64 = engine.words[j].freq
             add_corr_candidate(mut out, word, text, freq, ctx, 1u64, 1u64)
             j += 1u64
@@ -1572,8 +1622,6 @@ priv fn collect_corrections(
     }
 
     // Bounded OSA over folded lexicon keys for the remaining edits.
-    let key_scalars: Vec<u32> = decode_scalars(key)
-    let key_count: u64 = key_scalars.len()
     let max_width: u64 = key_count + cap + 1u64
     let scratch: Vec<u64> = Vec.filled(max_width * 3u64, 0u64)
     let w_scalars: Vec<u32> = Vec.with_capacity(max_width)
@@ -1748,6 +1796,88 @@ priv fn split_apply_case(
     }
 }
 
+/// Lexicographic ordering of a scalar candidate against a UTF-8 string; UTF-8 byte
+/// order preserves scalar order, so this matches `std.text.cmp` without encoding.
+priv fn cps_cmp_str(cps: Vec<u32>, s: str) -> Ordering {
+    let i: u64 = 0u64
+    for ch in s.chars() {
+        let sc: u32 = ch
+        if i >= cps.len() { return Ordering.Less }
+        let c: u32 = cps[i]
+        if c < sc { return Ordering.Less }
+        if c > sc { return Ordering.Greater }
+        i += 1u64
+    }
+    if i < cps.len() { Ordering.Greater } else { Ordering.Equal }
+}
+
+priv fn cps_eq_str(cps: Vec<u32>, s: str) -> bool {
+    cps_cmp_str(cps, s) is Ordering.Equal
+}
+
+priv fn lower_bound_words_cps(words: Vec<LexWord>, cps: Vec<u32>) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = words.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        let o: Ordering = cps_cmp_str(cps, words[mid].key)
+        if o is Ordering.Greater {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+/// Looks up a folded lexicon key given as scalars, returning the best surface without
+/// materializing the candidate string (the one-edit split fallback probes hundreds).
+priv fn lex_neighbor_match(engine: Engine, cps: Vec<u32>) -> Option<SplitEditNeighbor> {
+    let words: Vec<LexWord> = engine.words
+    let pos: u64 = lower_bound_words_cps(words, cps)
+    if pos >= words.len() || !cps_eq_str(cps, words[pos].key) {
+        return Option.None
+    }
+    let found: bool = false
+    let best_freq: u64 = 0u64
+    let best_word: str = ""
+    let i: u64 = pos
+    while i < words.len() && cps_eq_str(cps, words[i].key) {
+        let f: u64 = words[i].freq
+        let w: str = words[i].word
+        let better: bool = !found || f > best_freq || (f == best_freq && w < best_word)
+        if better {
+            found = true
+            best_freq = f
+            best_word = w.clone()
+        }
+        i += 1u64
+    }
+    if !found || best_freq == 0u64 { return Option.None }
+    Option.Some(SplitEditNeighbor {
+        key: words[pos].key.clone(),
+        surface: best_word,
+        freq: best_freq,
+    })
+}
+
+priv fn split_edit_neighbor_add(
+    engine: Engine,
+    cps: Vec<u32>,
+    piece_key: str,
+    mut found: Vec<SplitEditNeighbor>
+) {
+    if cps_eq_str(cps, piece_key) { return }
+    let nb: SplitEditNeighbor = match lex_neighbor_match(engine, cps) {
+        .Some(m) => m,
+        .None => return,
+    }
+    let duplicate: bool = for i in 0u64..found.len() {
+        if cps_eq_str(cps, found[i].key) { break true }
+    } else { false }
+    if !duplicate { found.push(nb) }
+}
+
 /// Every folded lexicon key at exactly one edit (deletion, adjacent transposition,
 /// insertion or substitution over the pack alphabet) from `piece_key`, with the best
 /// surface of each key by frequency desc then word asc. The original key is excluded.
@@ -1756,70 +1886,55 @@ priv fn split_edit_neighbors(engine: Engine, piece_key: str) -> Vec<SplitEditNei
     let scalars: Vec<u32> = decode_scalars(piece_key)
     let len: u64 = scalars.len()
     if len == 0u64 { return found }
-    let candidates: Vec<str> = Vec.new()
+    let cand: Vec<u32> = Vec.with_capacity(len + 1u64)
     for i in 0u64..len {
-        let s: str = std.text.with_capacity(piece_key.len())
+        cand.clear()
         for j in 0u64..len {
-            if j != i { s.push_scalar(scalars[j]) }
+            if j != i { cand.push(scalars[j]) }
         }
-        candidates.push(s)
+        split_edit_neighbor_add(engine, cand, piece_key, mut found)
     }
     if len >= 2u64 {
         for i in 0u64..(len - 1u64) {
             if scalars[i] == scalars[i + 1u64] { continue }
-            let s: str = std.text.with_capacity(piece_key.len())
+            cand.clear()
             for j in 0u64..len {
                 if j == i {
-                    s.push_scalar(scalars[i + 1u64])
+                    cand.push(scalars[i + 1u64])
                 } else if j == i + 1u64 {
-                    s.push_scalar(scalars[i])
+                    cand.push(scalars[i])
                 } else {
-                    s.push_scalar(scalars[j])
+                    cand.push(scalars[j])
                 }
             }
-            candidates.push(s)
+            split_edit_neighbor_add(engine, cand, piece_key, mut found)
         }
     }
-    let letters: Vec<str> = alphabet_letters(engine)
+    let letters: Vec<str> = engine.rules.alphabet
     for letter in letters {
         let dec: std.text.Decoded = std.text.decode_char(letter, 0u64)
         if dec.len != letter.len() { continue }
         let cp: u32 = dec.c
         for i in 0u64..=len {
-            let ins: str = std.text.with_capacity(piece_key.len() + letter.len() + 1u64)
+            cand.clear()
             for j in 0u64..=len {
-                if j == i { ins.push_scalar(cp) }
-                if j < len { ins.push_scalar(scalars[j]) }
+                if j == i { cand.push(cp) }
+                if j < len { cand.push(scalars[j]) }
             }
-            candidates.push(ins)
+            split_edit_neighbor_add(engine, cand, piece_key, mut found)
         }
         for i in 0u64..len {
             if cp == scalars[i] { continue }
-            let sub: str = std.text.with_capacity(piece_key.len())
+            cand.clear()
             for j in 0u64..len {
-                if j == i { sub.push_scalar(cp) } else { sub.push_scalar(scalars[j]) }
+                if j == i { cand.push(cp) } else { cand.push(scalars[j]) }
             }
-            candidates.push(sub)
+            split_edit_neighbor_add(engine, cand, piece_key, mut found)
         }
     }
-    candidates.sort_by(|a: str, b: str| -> Ordering { std.text.cmp(a, b) })
-    for i in 0u64..candidates.len() {
-        if i > 0u64 && candidates[i] == candidates[i - 1u64] { continue }
-        let nkey: str = candidates[i].clone()
-        if nkey == piece_key { continue }
-        match lex_best_surface(engine, nkey) {
-            .Some(m) => {
-                if m.freq > 0u64 {
-                    found.push(SplitEditNeighbor {
-                        key: nkey,
-                        surface: m.word.clone(),
-                        freq: m.freq,
-                    })
-                }
-            },
-            .None => {}
-        }
-    }
+    found.sort_by(|a: SplitEditNeighbor, b: SplitEditNeighbor| -> Ordering {
+        std.text.cmp(a.key, b.key)
+    })
     found
 }
 
@@ -2267,12 +2382,14 @@ priv fn ctx_collect(
 ) -> u64 {
     if !present { return 0u64 }
     let raw: Vec<NextCand> = collect_next(engine, prev_key, cur_key)
+    let fold_rules: Vec<RulePair> = engine.rules.fold_rules
+    let from_cps: Vec<u32> = engine.rules.fold_from_cps
+    let pkey_scalars: Vec<u32> = decode_scalars(pkey)
     let total: u64 = 0u64
     for nc in raw {
         total += nc.weight
         let cased: str = apply_input_case(engine, nc.text, pattern)
-        let folded: str = engine.rules.fold(cased)
-        if !folded.starts_with(pkey) { continue }
+        if !fold_starts_with_scalars(fold_rules, from_cps, cased, pkey_scalars) { continue }
         ctx_surface_add(mut xs, cased, nc.weight, is_tri)
     }
     total
@@ -2310,7 +2427,7 @@ priv fn predict_folded_ctx(
         true,
         mut surfaces,
     )
-    let prefixes: Vec<str> = engine.predict_folded(input.word, input.key)
+    let prefixes: Vec<str> = input.prefixes
     for p in prefixes {
         if ctx_surface_index(surfaces, p) == surfaces.len() {
             surfaces.push(CtxSurface {
@@ -2329,9 +2446,12 @@ priv fn predict_folded_ctx(
         engine.total_freq
     }
     let cands: Vec<PrefixCand> = Vec.with_capacity(surfaces.len())
+    let fold_rules: Vec<RulePair> = engine.rules.fold_rules
+    let from_cps: Vec<u32> = engine.rules.fold_from_cps
+    let key_cps: Vec<u32> = Vec.with_capacity(16u64)
     for s in surfaces {
-        let cand_key: str = engine.rules.fold(s.text)
-        let freq: u64 = lex_max_freq(engine, cand_key)
+        fold_scalars_into(fold_rules, from_cps, s.text, mut key_cps)
+        let freq: u64 = lex_max_freq_scalars(engine, key_cps)
         let prob: f64 = 0.0
         if t_tri > 0u64 {
             prob += CTX_LAMBDA_TRIGRAM * (s.w_tri.to_f64() / t_tri.to_f64())
@@ -2522,6 +2642,7 @@ priv fn Engine.suggest_ex_impl(
                 key: key.clone(),
                 prev1_key: prev_key.clone(),
                 prev2_key,
+                prefixes,
             },
         )
         for i in 0u64..ctx_prefixes.len() {

@@ -50,6 +50,10 @@ pub enum EngineError {
 pub struct RuleSet {
     pub word_chars: str,
     pub fold_rules: Vec<RulePair>,
+    /// Pre-decoded `from` scalar of each `fold_rules` entry, in the same order.
+    pub fold_from_cps: Vec<u32>,
+    /// Distinct folded word characters, in `word_chars` order.
+    pub alphabet: Vec<str>,
     pub prefix_fold_rules: Vec<RulePair>,
     pub upper_rules: Vec<RulePair>,
     pub accept_capitalized: bool,
@@ -105,9 +109,36 @@ pub fn RuleSet.from_json(text: str) -> RuleSet fails { EngineError } {
     for pair in raw.plural_rules {
         if pair.from.len() == 0u64 { fail .InvalidRules }
     }
+    let fold_cps: Vec<u32> = Vec.with_capacity(raw.fold.len())
+    for i in 0u64..raw.fold.len() {
+        let from_cp: u32 = std.text.decode_char(raw.fold[i].from, 0u64).c
+        fold_cps.push(from_cp)
+    }
+    let alphabet: Vec<str> = Vec.new()
+    for ch in raw.word_chars.chars() {
+        let cp: u32 = ch
+        let folded: str = std.text.with_capacity(4u64)
+        let mapped: bool = for i in 0u64..fold_cps.len() {
+            if fold_cps[i] == cp {
+                for rep_ch in raw.fold[i].to.chars() {
+                    let rep_cp: u32 = rep_ch
+                    folded.push_scalar(rep_cp)
+                }
+                break true
+            }
+        } else { false }
+        if !mapped { folded.push_scalar(cp) }
+        if folded.len() == 0u64 { continue }
+        let found: bool = for i in 0u64..alphabet.len() {
+            if alphabet[i] == folded { break true }
+        } else { false }
+        if !found { alphabet.push(folded) }
+    }
     RuleSet {
         word_chars: raw.word_chars,
         fold_rules: raw.fold,
+        fold_from_cps: fold_cps,
+        alphabet,
         prefix_fold_rules: raw.prefix_fold,
         upper_rules: raw.upper,
         accept_capitalized: raw.accept_capitalized,
@@ -124,10 +155,16 @@ pub fn RuleSet.fold(rules: RuleSet, s: str) -> str {
     let out: str = std.text.with_capacity(s.len())
     for ch in s.chars() {
         let cp: u32 = ch
-        match replacement_for(rules.fold_rules, cp) {
-            .Some(rep) => out.push(rep),
-            .None => out.push_scalar(cp),
-        }
+        let mapped: bool = for i in 0u64..rules.fold_from_cps.len() {
+            if rules.fold_from_cps[i] == cp {
+                for rep_ch in rules.fold_rules[i].to.chars() {
+                    let rep_cp: u32 = rep_ch
+                    out.push_scalar(rep_cp)
+                }
+                break true
+            }
+        } else { false }
+        if !mapped { out.push_scalar(cp) }
     }
     out
 }

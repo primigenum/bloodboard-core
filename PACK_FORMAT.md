@@ -618,6 +618,19 @@ packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical):
 - K22 artifacts are historical and superseded by the K25b ones above: arm64 `0bba37bb…`
   502,048 bytes and host `268628c1…` 568,160 bytes.
 
+Blood 0.0.26 measurements (2026-12-29, C1-C3 sources; the build commands above are unchanged):
+host `libteclado_blood_host.so` 575,928 bytes, SHA-256
+`c9ed3d00240237acacbdc69f1e967d5f8be759ae2aa9352afe28d597e0d7e578`; Android arm64
+`libteclado_blood.so` 478,608 bytes, SHA-256
+`896ea9c30770f0f7a2d0e073447c1d08b6bf735e2bdfe24f0ca64c789f9bca2f` (Blood 0.0.26 + NDK
+r28c); `teclado_blood.h` unchanged at 3,444 bytes, SHA-256
+`6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f`, same 19 exported symbols.
+Compilation flags measured in C4 on the host build (`--opt 3`, `--lto thin`, `BLOOD_CPU=generic`,
+`--pgo generate`/`use`; `--pass` is not a build flag): `--opt 3` and `--lto thin` produced
+byte-identical host libraries; `BLOOD_CPU=generic` and `--pgo use` were not adopted (regressions
+and profile reproducibility caveats; see `eval/latency_report.md`). The default build flags remain
+the reference.
+
 ### Latency harness
 
 `eval/latency_bench.c` is a C11 harness measuring `clock_gettime(CLOCK_MONOTONIC)` per call over

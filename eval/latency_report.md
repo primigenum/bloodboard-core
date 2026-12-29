@@ -194,3 +194,45 @@ pulse suggest want=1 приветт m2        1154.357   1170.868   1196.577   1
   prediction). Requests are issued on the engine's single background thread, so
   the keyboard UI never blocks on them, but the host cost is documented as a
   risk for low-end devices and future optimization work.
+
+## Compilation flag screening (host x86_64, 2026-12-29)
+
+Measured with Blood 0.0.26 (`#9278c48e`) on the C1-C3 sources against
+`packs/{es,en,ru}` and compared case by case with the 0.0.26 default host build
+(C2, SHA-256 `c9ed3d00...`; the C4 control build reproduced the same library).
+All eight builds emitted the same `teclado_blood.h` (SHA-256 `6ac566d1...`, 3,444 bytes);
+`nm -D --defined-only` on the `default` and `pgo-use-all` libraries listed the same 19
+exported symbols. Checksums matched the C2 baseline per pack (28/28
+ES, 17/17 EN, 17/17 RU) in every C4 benchmark log (default ES+EN,
+`BLOOD_CPU=generic` ES, `--pgo generate` ES+EN+RU, `--pgo use` ES+EN+RU).
+
+- `--opt 3` and `--lto thin`: host library byte-identical to default
+  (`c9ed3d00...`, 575,928 bytes); no separate benchmark run.
+- `BLOOD_CPU=generic` (572,768 bytes, SHA-256 `a97a3186...`): ES real 167.08 s
+  vs 171.84 s (-2.8%), median deltas -1.60% p50, -1.82% p95, -1.80% p99, but
+  small regressions on fast cases (`predict hol` p50 +4.0%, `next_words son
+  recomendaciones` p95 +4.5%, `suggest want=0 hol` p50 +2.7%, others +0.3-3%);
+  not adopted.
+- `--pgo generate` / `--pgo use`: `latency_bench` was used as the profile
+  workload (ES, EN, RU; 20,000 timed requests per case). ES-only profile
+  (`merged.profdata`, 239,408 bytes): host library 515,256 bytes, SHA-256
+  `d7bc507d...`; real ES 144.50 s (-15.9%), EN 85.98 s (-10.6%), RU 128.47 s
+  (-16.8%), median deltas ES -17.69/-16.69/-19.70%, EN -12.83/-12.80/-12.35%,
+  RU -18.35/-18.75/-18.18% (p50/p95/p99). 3-pack profile (`merged-all.profdata`,
+  241,312 bytes): host library 515,784 bytes, SHA-256 `c7bb432e...`; real ES
+  144.46 s, EN 86.50-86.72 s, RU 127.86 s; median deltas ES
+  -18.34/-17.21/-17.04%, EN -12.11/-11.59/-11.09%, RU -18.11/-18.43/-18.36%.
+  Both PGO builds still regress EN `predict h` p95/p99 (50.8/52.0 us baseline;
+  +36-43% in clean passes, and p50 +7.1% in one 3-pack pass), ES
+  `suggest_ex_ctx q prev1 hola` p99 (11.7 us baseline; +14.9% and +38.8%) and
+  RU single-case p99 tails (up to +16%). Profile data also has a reproducibility
+  caveat: `llvm-profdata` is not part of the host LLVM 22 toolchain, so the
+  merge used the NDK r28c `llvm-profdata` (LLVM 19.0.1) and the build warns
+  `pgo: 0 stale fn(s) ..., 322 live fn(s) unprofiled across 34/72 unit(s)
+  (coverage: provenance unknown)`; the embedded `default_%m.profraw` pattern
+  accumulates runs in one pool file. Not adopted.
+- `--pass drop-batches`: not a `blood build` flag (`unknown flag '--pass'`,
+  exit 2); `--pass NAME` belongs to `blood rewrite`.
+
+The default build flags remain the reference for host and Android arm64
+builds; evidence in `tb-core-perf/c4/` (`summary.md`, logs and hashes).
