@@ -136,14 +136,16 @@ unaccepted). Synthetic fixtures live under `eval/predictions/traces-synthetic/`
 `eval/predictions/traces-k25h/` and the definitions/results in
 `eval/predictions_k25h.md`.
 
-Release zips are distributed as assets of `primigenum/bloodboard` once approved
-(ES planned under tag `v0.2.3`; EN and RU under tag `v0.1.0`) because the catalog
-URLs are embedded in the app. The `v0.1.0` assets (app APK `0.1.26-blood`,
-versionCode 27, `bloodboard-0.1.26-blood.apk`, 1,206,673 bytes, SHA-256
-`4dc37c55d82260696fadfd125e48a99be0f6251cfae93b0bc184e1fb28b56315`; EN/RU 0.1.0
-zips, `catalog.json`, `SHA256SUMS`) and the `v0.2.3` assets (ES 0.2.3 zip,
-`catalog.json`, `SHA256SUMS`) are pending publication; until then their URLs
-return 404. Do not move files between those tags.
+Release zips are distributed as assets of `primigenum/bloodboard` releases (ES
+under tag `v0.2.3`; EN and RU under tag `v0.1.0`) because the catalog URLs are
+embedded in the app. Both releases are published on `primigenum/bloodboard`
+(tags on the app repository `main` commit
+`dd85f5f3f5dec4effb79ab357a416ceb00a98b85`): `v0.1.0` holds the app APK
+`bloodboard-0.1.31-blood.apk` (0.1.31-blood, versionCode 32, 1,314,545 bytes,
+SHA-256
+`0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb`), the
+EN/RU 0.1.0 zips, `catalog.json` and `SHA256SUMS`; `v0.2.3` holds the ES 0.2.3
+zip, `catalog.json` and `SHA256SUMS`. Do not move files between those tags.
 
 ## Rules
 

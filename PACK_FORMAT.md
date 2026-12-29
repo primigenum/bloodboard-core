@@ -586,7 +586,8 @@ ANDROID_NDK_HOME=<ndk-r28c-install> \
 
 Resulting artifact properties (K25b measured 2026-12-27/28 with Blood 0.0.21, `#ecd70744` +
 NDK r28c for the arm64 build and default Blood 0.0.23 for the host build; gates with the
-0.0.23 toolchain: `load`/`check` ok, tests 63/63 (45 base + 10 K14 + 3 K22a + 5 K25b),
+0.0.23 toolchain: `load`/`check` ok, tests 63/63 at K25b (45 base + 10 K14 + 3 K22a + 5 K25b;
+current suite 73/73 including 2 K25d, 1 allocation budget and 7 properties),
 `lint` 0 findings, eval 285/285, `bun scripts/validate_packs.ts --zips build/packs` 3
 packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical):
 
@@ -757,13 +758,13 @@ generated separately.
   archive. Real and declared sizes must match, `manifest.json` must agree with the catalog entry
   (`id`, `version`, `layout`) and every payload file's size and SHA-256. Installation is staged and
   renamed atomically with backup/rollback.
-- The EN/RU release zips (`v0.1.0`) and the ES release zip (`v0.2.3`) are not yet published:
-  both releases are pending explicit approval and upload to the `primigenum/bloodboard` GitHub
-  releases, and their catalog URLs return 404 until then. Once approved, upload them with:
+- The EN/RU release zips (`v0.1.0`) and the ES release zip (`v0.2.3`) are published as
+  assets of the `primigenum/bloodboard` GitHub releases; download them from the catalog
+  URLs or with `gh release download`:
 
 ```sh
-gh release upload v0.2.3 build/packs/es-0.2.3.zip --repo primigenum/bloodboard
-gh release upload v0.1.0 build/packs/en-0.1.0.zip build/packs/ru-0.1.0.zip --repo primigenum/bloodboard
+gh release download v0.2.3 --repo primigenum/bloodboard
+gh release download v0.1.0 --repo primigenum/bloodboard
 ```
 
 ## Scope and limits
