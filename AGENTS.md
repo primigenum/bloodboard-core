@@ -35,7 +35,8 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 ## Structure
 
 - `src/{rules,pack,engine,cabi}.blood`: engine sources and C ABI (including the 6
-  K14 personalization exports); `src/*_tests.blood`: Blood tests (65/65 expected).
+  K14 personalization exports); `src/*_tests.blood`: Blood tests (73/73 expected,
+  including `src/alloc_budget_tests.blood` and `src/property_tests.blood`).
 - `packs/{es,en,ru}/`: `manifest.json` (inventory with size + SHA-256 per payload),
   `rules.json`, `lexicon.txt`, `ngrams.txt`.
 - `scripts/validate_packs.ts`: Bun-only validator (manifests, payloads, catalog, zips).
@@ -64,13 +65,13 @@ bun scripts/validate_packs.ts                       # manifests, payload hashes,
 bun scripts/validate_packs.ts --zips build/packs     # also verify downloaded release zips
 ```
 
-Blood toolchain (not public; 0.0.23 is the current default and the toolchain that
+Blood toolchain (not public; 0.0.26 is the current default and the toolchain that
 ran the gates below, while the K25b arm64 prebuilt was produced with 0.0.21 and
 the K25b host prebuilt with 0.0.23; both toolchains revalidate the same sources
 byte-identically) is required for compilation, tests and evals; CI only runs the
 Bun validation above. Expected results: `load`/`check` ok, `blood test
-teclado_blood_core --frozen` 65/65 (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d),
-`lint` 0, eval 285/285:
+teclado_blood_core --frozen` 73/73 (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
++ 1 allocation budget + 7 properties), `lint` 0, eval 285/285:
 
 ```sh
 blood --db <tmp-db> load .

@@ -228,7 +228,7 @@ authored for BloodBoard; it is not borrowed from Claviatura.
 
 The complete pack format, C ABI, build commands and artifact hashes are in
 [`PACK_FORMAT.md`](PACK_FORMAT.md). The Blood language toolchain (`blood`, current
-default 0.0.23; the arm64 K25b prebuilt library below was produced with 0.0.21 +
+default 0.0.26; the arm64 K25b prebuilt library below was produced with 0.0.21 +
 NDK r28c and the host one with 0.0.23) is not publicly distributed, so this
 repository's CI does not compile the core. Build outputs are not committed; the
 app repository ships the prebuilt `libteclado_blood.so` (arm64-v8a) used by the

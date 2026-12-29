@@ -1,0 +1,1283 @@
+namespace teclado_blood_core
+
+// Seeded property tests for RuleSet tables and the personalization/learning model.
+// Everything is deterministic: a private xorshift64 generator with fixed seeds drives
+// every case, no system randomness is used, and every assertion reports tag, seed and
+// iteration through `dbg` before failing.
+
+priv const PROP_SEED_RULESET: u64 = 2026122901u64
+priv const PROP_SEED_INVARIANTS: u64 = 2026122902u64
+priv const PROP_SEED_MODEL: u64 = 2026122903u64
+priv const PROP_SEED_FUSION: u64 = 2026122904u64
+
+priv fn prop_check(cond: bool, seed: u64, iter: u64, tag: str) {
+    if !cond {
+        let _ = dbg("C3 property failure: ${tag} seed=${seed} iteration=${iter}")
+        assert false
+    }
+}
+
+@derive(Copy)
+priv struct PropRng {
+    priv state: u64,
+}
+
+priv fn PropRng.new(seed: u64) -> PropRng {
+    PropRng { state: seed }
+}
+
+// xorshift64 with fixed shifts; shifts/xor cannot overflow, so the generator is
+// portable across hosts and folds are independent of compiler JIT differences.
+priv fn PropRng.next(mut rng: PropRng) -> u64 {
+    let x: u64 = rng.state
+    let a: u64 = x ^ (x << 13u64)
+    let b: u64 = a ^ (a >> 7u64)
+    let c: u64 = b ^ (b << 17u64)
+    rng.state = c
+    c
+}
+
+priv fn PropRng.range(mut rng: PropRng, n: u64) -> u64 {
+    if n == 0u64 { return 0u64 }
+    rng.next() % n
+}
+
+priv fn PropRng.token(mut rng: PropRng, cps: Vec<u32>, min_len: u64, max_len: u64) -> str {
+    let len: u64 = min_len + rng.range(max_len - min_len + 1u64)
+    let out: str = std.text.with_capacity(len * 4u64 + 1u64)
+    let i: u64 = 0u64
+    while i < len {
+        let idx: u64 = rng.range(cps.len())
+        out.push_scalar(cps[idx])
+        i += 1u64
+    }
+    out
+}
+
+priv fn PropRng.variant(mut rng: PropRng, rules: RuleSet, word: str) -> str {
+    let pick: u64 = rng.range(100u64)
+    if pick < 70u64 { return word.clone() }
+    if pick < 85u64 { return rules.apply_case(word, CasePattern.Upper) }
+    rules.apply_case(word, CasePattern.Capitalized)
+}
+
+priv struct PropLearnCall {
+    priv prev2: str,
+    priv prev1: str,
+    priv next: str,
+    priv delta: u64,
+}
+
+priv fn prop_cps_of(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(s.len())
+    for ch in s.chars() {
+        let cp: u32 = ch
+        out.push(cp)
+    }
+    out
+}
+
+priv fn prop_repeat(cp: u32, n: u64) -> str {
+    let out: str = std.text.with_capacity(n * 4u64)
+    let i: u64 = 0u64
+    while i < n {
+        out.push_scalar(cp)
+        i += 1u64
+    }
+    out
+}
+
+priv fn prop_invalid_token(mut rng: PropRng, cps: Vec<u32>) -> str {
+    let t: str = rng.token(cps, 2u64, 5u64)
+    t.push("!")
+    t
+}
+
+priv fn prop_strs_contains(xs: Vec<str>, s: str) -> bool {
+    for x in xs {
+        if x == s { return true }
+    }
+    false
+}
+
+priv fn prop_same_strs(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn prop_token_with_prefix(prefix: str, idx: u64) -> str {
+    let s: str = std.text.with_capacity(prefix.len() + 3u64)
+    s.push(prefix)
+    let a: u64 = idx / 676u64
+    let b: u64 = (idx / 26u64) % 26u64
+    let c: u64 = idx % 26u64
+    s.push(std.text.from_scalar(97u32 + a.to_u32()))
+    s.push(std.text.from_scalar(97u32 + b.to_u32()))
+    s.push(std.text.from_scalar(97u32 + c.to_u32()))
+    s
+}
+
+// Test pack rules mirror the real Spanish shape (`Ñ` folds to `ñ`, prefix matching
+// folds `ñ` to `n`) so prefix_key order can differ from folded key order.
+priv fn prop_rules_json_with_limit(limit: u64) -> str {
+    let fold: Vec<RulePair> = Vec.new()
+    let upper: Vec<RulePair> = Vec.new()
+    let cp: u32 = 65u32
+    while cp <= 90u32 {
+        let up_text: str = std.text.from_scalar(cp)
+        let low_text: str = std.text.from_scalar(cp + 32u32)
+        fold.push(RulePair { from: up_text.clone(), to: low_text.clone() })
+        upper.push(RulePair { from: low_text.clone(), to: up_text.clone() })
+        cp += 1u32
+    }
+    fold.push(RulePair { from: "á", to: "a" })
+    fold.push(RulePair { from: "é", to: "e" })
+    fold.push(RulePair { from: "í", to: "i" })
+    fold.push(RulePair { from: "ó", to: "o" })
+    fold.push(RulePair { from: "ú", to: "u" })
+    fold.push(RulePair { from: "ü", to: "u" })
+    fold.push(RulePair { from: "Á", to: "a" })
+    fold.push(RulePair { from: "É", to: "e" })
+    fold.push(RulePair { from: "Í", to: "i" })
+    fold.push(RulePair { from: "Ó", to: "o" })
+    fold.push(RulePair { from: "Ú", to: "u" })
+    fold.push(RulePair { from: "Ü", to: "u" })
+    fold.push(RulePair { from: "Ñ", to: "ñ" })
+    upper.push(RulePair { from: "ñ", to: "Ñ" })
+    upper.push(RulePair { from: "á", to: "Á" })
+    upper.push(RulePair { from: "é", to: "É" })
+    upper.push(RulePair { from: "í", to: "Í" })
+    upper.push(RulePair { from: "ó", to: "Ó" })
+    upper.push(RulePair { from: "ú", to: "Ú" })
+    upper.push(RulePair { from: "ü", to: "Ü" })
+    let prefix_fold: Vec<RulePair> = Vec.new()
+    prefix_fold.push(RulePair { from: "ñ", to: "n" })
+    let plural: Vec<RulePair> = Vec.new()
+    plural.push(RulePair { from: "ces", to: "z" })
+    plural.push(RulePair { from: "es", to: "" })
+    plural.push(RulePair { from: "s", to: "" })
+    let r: RulesJson = RulesJson {
+        schema_version: 1u64,
+        word_chars: "abcdefghijklmnñopqrstuvwxyzáéíóúü",
+        fold,
+        prefix_fold,
+        upper,
+        accept_capitalized: true,
+        accept_uppercase: true,
+        accent_edit_cost: 1u64,
+        max_suggestions: limit,
+        max_edits_cap: 4u64,
+        plural_rules: plural,
+    }
+    std.json.encode<RulesJson>(r)
+}
+
+priv fn prop_lexicon_text() -> str {
+    let out: str = std.text.with_capacity(256u64)
+    out.push("casa\t100\n")
+    out.push("canto\t200\n")
+    out.push("ca\t10\n")
+    out.push("hola\t80\n")
+    out.push("perro\t70\n")
+    out.push("perros\t20\n")
+    out.push("luz\t40\n")
+    out.push("mañana\t60\n")
+    out.push("canción\t30\n")
+    out.push("gobierno\t90\n")
+    out.push("acción\t35\n")
+    out.push("son\t500\n")
+    out.push("recomendaciones\t35\n")
+    out.push("muy\t400\n")
+    out.push("los\t300\n")
+    out.push("las\t250\n")
+    out
+}
+
+priv fn prop_ngrams_text() -> str {
+    let out: str = std.text.with_capacity(256u64)
+    out.push("el perro\tcome\t9\n")
+    out.push("el perro\tes\t4\n")
+    out.push("perro\tes\t7\n")
+    out.push("perro\tcome\t3\n")
+    out.push("son recomendaciones\tmuy\t50\n")
+    out.push("son recomendaciones\tlos\t40\n")
+    out.push("son recomendaciones\tlas\t30\n")
+    out.push("recomendaciones\tmuy\t20\n")
+    out.push("recomendaciones\tpara\t10\n")
+    out.push("casa\tde\t5\n")
+    out
+}
+
+priv fn prop_write_pack_text(
+    root: str,
+    rules_text: str,
+    lexicon_text: str,
+    ngrams_text: str
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rf: Vec<u8> = std.bytes.of_str(rules_text)
+    let lf: Vec<u8> = std.bytes.of_str(lexicon_text)
+    let nf: Vec<u8> = std.bytes.of_str(ngrams_text)
+    let files: Vec<ManifestFile> = Vec.new()
+    files.push(ManifestFile {
+        path: "rules.json",
+        size: rf.len(),
+        sha256: std.enc.hex_32(std.crypto.sha256(rf.view_of())),
+    })
+    files.push(ManifestFile {
+        path: "lexicon.txt",
+        size: lf.len(),
+        sha256: std.enc.hex_32(std.crypto.sha256(lf.view_of())),
+    })
+    files.push(ManifestFile {
+        path: "ngrams.txt",
+        size: nf.len(),
+        sha256: std.enc.hex_32(std.crypto.sha256(nf.view_of())),
+    })
+    let manifest: Manifest = Manifest {
+        schema_version: 1u64,
+        id: "prop",
+        version: "0.1.0",
+        layout: "test",
+        license: "CC0-1.0",
+        source: "test",
+        attribution: "test",
+        files,
+    }
+    let manifest_text: str = std.json.encode<Manifest>(manifest)
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.write(std.path.join(root, "manifest.json"), std.bytes.of_str(manifest_text))?
+    std.sys.Fs.write(std.path.join(root, "rules.json"), rf)?
+    std.sys.Fs.write(std.path.join(root, "lexicon.txt"), lf)?
+    std.sys.Fs.write(std.path.join(root, "ngrams.txt"), nf)?
+}
+
+priv fn prop_write_mini_pack(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    prop_write_pack_text(
+        root,
+        prop_rules_json_with_limit(2u64),
+        prop_lexicon_text(),
+        prop_ngrams_text(),
+    )?
+}
+
+priv fn prop_fancy_rules_json() -> str {
+    """
+    {
+      "schema_version": 1,
+      "word_chars": "abcsßñÑáé",
+      "fold": [
+        {"from": "A", "to": "a"}, {"from": "B", "to": "b"}, {"from": "C", "to": "c"},
+        {"from": "S", "to": "s"}, {"from": "N", "to": "n"}, {"from": "Ñ", "to": "n"},
+        {"from": "Á", "to": "a"}, {"from": "É", "to": "e"},
+        {"from": "á", "to": "a"}, {"from": "é", "to": "e"}, {"from": "ñ", "to": "n"},
+        {"from": "ß", "to": "ss"}, {"from": "A", "to": "zz"}
+      ],
+      "prefix_fold": [{"from": "n", "to": "m"}],
+      "upper": [
+        {"from": "a", "to": "A"}, {"from": "b", "to": "B"}, {"from": "c", "to": "C"},
+        {"from": "s", "to": "S"}, {"from": "ñ", "to": "Ñ"}
+      ],
+      "accept_capitalized": true,
+      "accept_uppercase": true,
+      "accent_edit_cost": 1,
+      "max_suggestions": 4,
+      "max_edits_cap": 4,
+      "plural_rules": [
+        {"from": "ces", "to": "z"}, {"from": "es", "to": ""}, {"from": "s", "to": ""},
+        {"from": "s", "to": ""}
+      ]
+    }
+    """
+}
+
+priv fn prop_ref_fold(rules: RuleSet, s: str) -> str {
+    let out: str = std.text.with_capacity(s.len() * 4u64 + 1u64)
+    for ch in s.chars() {
+        let cp: u32 = ch
+        let mapped: bool = for pair in rules.fold_rules {
+            let from_cp: u32 = std.text.decode_char(pair.from, 0u64).c
+            if from_cp == cp {
+                for rep_ch in pair.to.chars() {
+                    let rep_cp: u32 = rep_ch
+                    out.push_scalar(rep_cp)
+                }
+                break true
+            }
+        } else { false }
+        if !mapped { out.push_scalar(cp) }
+    }
+    out
+}
+
+priv fn prop_ref_stems(rules: RuleSet, folded: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for pair in rules.plural_rules {
+        if folded.ends_with(pair.from) {
+            let cut: u64 = folded.len() - pair.from.len()
+            let stem: str = folded[0u64..cut].clone()
+            stem.push(pair.to)
+            if stem.len() > 0u64 {
+                let duplicate: bool = prop_strs_contains(out, stem)
+                if !duplicate { out.push(stem.clone()) }
+            }
+        }
+    }
+    out
+}
+
+priv fn prop_ref_valid_token(rules: RuleSet, s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    let word_cps: Vec<u32> = prop_cps_of(rules.word_chars)
+    for ch in s.chars() {
+        let cp: u32 = ch
+        let ok: bool = for wc in word_cps {
+            if wc == cp { break true }
+            if rules.upper_scalar(wc) == cp { break true }
+        } else { false }
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn prop_check_ruleset_tables(rules: RuleSet, seed: u64, iter: u64) {
+    prop_check(
+        rules.fold_from_cps.len() == rules.fold_rules.len(),
+        seed,
+        iter,
+        "fold_from_cps_len",
+    )
+    let i: u64 = 0u64
+    while i < rules.fold_rules.len() {
+        let from_cp: u32 = std.text.decode_char(rules.fold_rules[i].from, 0u64).c
+        prop_check(rules.fold_from_cps[i] == from_cp, seed, iter, "fold_from_cps_entry")
+        i += 1u64
+    }
+    let expected: Vec<str> = Vec.new()
+    for ch in rules.word_chars.chars() {
+        let cp: u32 = ch
+        let folded: str = rules.fold(std.text.from_scalar(cp))
+        if folded.len() == 0u64 { continue }
+        if prop_strs_contains(expected, folded) { continue }
+        expected.push(folded.clone())
+    }
+    prop_check(expected.len() == rules.alphabet.len(), seed, iter, "alphabet_len")
+    let j: u64 = 0u64
+    while j < expected.len() && j < rules.alphabet.len() {
+        prop_check(rules.alphabet[j] == expected[j], seed, iter, "alphabet_entry")
+        j += 1u64
+    }
+    let a: u64 = 0u64
+    while a < rules.alphabet.len() {
+        let b: u64 = a + 1u64
+        while b < rules.alphabet.len() {
+            prop_check(rules.alphabet[a] != rules.alphabet[b], seed, iter, "alphabet_unique")
+            b += 1u64
+        }
+        a += 1u64
+    }
+}
+
+test "property: ruleset fold tables alphabet and fold match reference on seeded inputs" {
+    let rules: RuleSet = RuleSet.from_json(prop_fancy_rules_json())?
+    let rng: PropRng = PropRng.new(PROP_SEED_RULESET)
+    prop_check_ruleset_tables(rules, PROP_SEED_RULESET, 0u64)
+    let pool: Vec<u32> = prop_cps_of("abcsSßñÑáéNAÁÉ1 !")
+    let i: u64 = 0u64
+    while i < 300u64 {
+        let s: str = rng.token(pool, 0u64, 10u64)
+        let folded: str = rules.fold(s)
+        prop_check(folded == prop_ref_fold(rules, s), PROP_SEED_RULESET, i, "fold_reference")
+        prop_check(rules.fold(folded) == folded, PROP_SEED_RULESET, i, "fold_idempotent")
+        prop_check(
+            rules.is_valid_token(s) == prop_ref_valid_token(rules, s),
+            PROP_SEED_RULESET,
+            i,
+            "is_valid_token_reference",
+        )
+        prop_check(
+            prop_same_strs(rules.plural_stems(folded), prop_ref_stems(rules, folded)),
+            PROP_SEED_RULESET,
+            i,
+            "plural_stems_reference",
+        )
+        i += 1u64
+    }
+    // Realistic table: folding commutes with case transforms and lower is identity.
+    let real: RuleSet = RuleSet.from_json(prop_rules_json_with_limit(4u64))?
+    prop_check_ruleset_tables(real, PROP_SEED_RULESET, 500u64)
+    let cps: Vec<u32> = prop_cps_of(real.word_chars)
+    let j: u64 = 0u64
+    while j < 300u64 {
+        let w: str = rng.token(cps, 1u64, 8u64)
+        let f: str = real.fold(w)
+        prop_check(f == prop_ref_fold(real, w), PROP_SEED_RULESET, j, "real_fold_reference")
+        prop_check(real.fold(f) == f, PROP_SEED_RULESET, j, "real_fold_idempotent")
+        let upper: str = real.apply_case(w, CasePattern.Upper)
+        prop_check(real.fold(upper) == f, PROP_SEED_RULESET, j, "upper_fold_roundtrip")
+        prop_check(real.case_pattern(upper) is CasePattern.Upper, PROP_SEED_RULESET, j, "upper_pattern")
+        let capitalized: str = real.apply_case(w, CasePattern.Capitalized)
+        prop_check(real.fold(capitalized) == f, PROP_SEED_RULESET, j, "capitalized_fold_roundtrip")
+        if w.char_count() > 1u64 {
+            prop_check(
+                real.case_pattern(capitalized) is CasePattern.Capitalized,
+                PROP_SEED_RULESET,
+                j,
+                "capitalized_pattern",
+            )
+        }
+        prop_check(real.apply_case(w, CasePattern.Lower) == w, PROP_SEED_RULESET, j, "lower_identity")
+        let bad: str = w.clone()
+        bad.push("!")
+        prop_check(!real.is_valid_token(bad), PROP_SEED_RULESET, j, "invalid_suffix")
+        j += 1u64
+    }
+}
+
+test "property: real pack rule caches stay aligned with fold rules" {
+    provide { std.sys.SystemFs } {
+        let paths: Vec<str> = Vec.new()
+        paths.push("packs/es/rules.json")
+        paths.push("packs/en/rules.json")
+        paths.push("packs/ru/rules.json")
+        assert paths.len() == 3u64
+        let i: u64 = 0u64
+        while i < paths.len() {
+            let text: str = std.sys.Fs.read_text(paths[i])?
+            let rules: RuleSet = RuleSet.from_json(text)?
+            prop_check_ruleset_tables(rules, PROP_SEED_RULESET, 900u64 + i)
+            let once: str = rules.fold(rules.word_chars)
+            prop_check(rules.fold(once) == once, PROP_SEED_RULESET, 950u64 + i, "real_pack_fold_stable")
+            i += 1u64
+        }
+    }
+}
+
+// Reference model of the real personalization rules: folded-key uniqueness, USER_WORD_FREQ
+// entries, pack knowledge rejecting user_add duplicates, 2000/10000 caps with deterministic
+// pruning, 100-weight units, saturated sums and verbatim learned surfaces.
+priv struct PropModelUser {
+    priv word: str,
+    priv key: str,
+    priv prefix_key: str,
+}
+
+priv struct PropModelLearned {
+    priv prev: str,
+    priv cur: str,
+    priv next: str,
+    priv next_key: str,
+    priv weight: u64,
+}
+
+priv struct PropModel {
+    priv user: Vec<PropModelUser>,
+    priv user_total_freq: u64,
+    priv learned: Vec<PropModelLearned>,
+    priv personalized: bool,
+}
+
+priv fn PropModel.new() -> PropModel {
+    PropModel {
+        user: Vec.new(),
+        user_total_freq: 0u64,
+        learned: Vec.new(),
+        personalized: true,
+    }
+}
+
+priv fn prop_cmp_pair(a1: str, a2: str, b1: str, b2: str) -> Ordering {
+    match std.text.cmp(a1, b1) {
+        Ordering.Equal => std.text.cmp(a2, b2),
+        other => other,
+    }
+}
+
+priv fn prop_cmp_three(a1: str, a2: str, a3: str, b1: str, b2: str, b3: str) -> Ordering {
+    match std.text.cmp(a1, b1) {
+        Ordering.Equal => prop_cmp_pair(a2, a3, b2, b3),
+        other => other,
+    }
+}
+
+priv fn prop_model_lower_bound_user(model: PropModel, key: str) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = model.user.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if std.text.cmp(model.user[mid].key, key) is Ordering.Less {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+priv fn prop_model_has_user_key(model: PropModel, key: str) -> bool {
+    let pos: u64 = prop_model_lower_bound_user(model, key)
+    pos < model.user.len() && model.user[pos].key == key
+}
+
+priv fn prop_model_lower_bound_learned(
+    model: PropModel,
+    prev: str,
+    cur: str,
+    next_key: str
+) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = model.learned.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        let o: Ordering = prop_cmp_three(
+            model.learned[mid].prev,
+            model.learned[mid].cur,
+            model.learned[mid].next_key,
+            prev,
+            cur,
+            next_key,
+        )
+        if o is Ordering.Less {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+priv fn PropModel.clear_user(mut model: PropModel) {
+    model.user.clear()
+    model.user_total_freq = 0u64
+}
+
+priv fn PropModel.clear_learned(mut model: PropModel) {
+    model.learned.clear()
+}
+
+priv fn PropModel.set_personalization(mut model: PropModel, enabled: bool) {
+    model.personalized = enabled
+}
+
+priv fn prop_pack_known(engine: Engine, word: str, key: str) -> bool {
+    if word.len() == 0u64 { return false }
+    for w in engine.words {
+        if w.key == key && w.word == word { return true }
+    }
+    let pattern: CasePattern = engine.rules.case_pattern(word)
+    if pattern is CasePattern.Capitalized && engine.rules.accept_capitalized {
+        for w in engine.words {
+            if w.key == key && engine.rules.apply_case(w.word, CasePattern.Capitalized) == word {
+                return true
+            }
+        }
+    }
+    if pattern is CasePattern.Upper && engine.rules.accept_uppercase {
+        for w in engine.words {
+            if w.key == key && engine.rules.apply_case(w.word, CasePattern.Upper) == word {
+                return true
+            }
+        }
+    }
+    let stems: Vec<str> = engine.rules.plural_stems(key)
+    for stem in stems {
+        for w in engine.words {
+            if w.key == stem { return true }
+        }
+    }
+    false
+}
+
+priv fn prop_expected_is_known(engine: Engine, model: PropModel, word: str) -> bool {
+    if word.len() == 0u64 { return false }
+    let key: str = engine.rules.fold(word)
+    if model.personalized && prop_model_has_user_key(model, key) { return true }
+    prop_pack_known(engine, word, key)
+}
+
+priv fn PropModel.user_add(mut model: PropModel, engine: Engine, word: str) -> i64 {
+    if !model.personalized { return -1i64 }
+    let rules: RuleSet = engine.rules
+    if !rules.is_valid_token(word) { return -1i64 }
+    if word.len() > MAX_USER_WORD_BYTES { return -1i64 }
+    let scalars: u64 = word.char_count()
+    if scalars == 0u64 || scalars > MAX_USER_WORD_SCALARS { return -1i64 }
+    let key: str = rules.fold(word)
+    if prop_pack_known(engine, word, key) { return 0i64 }
+    let pos: u64 = prop_model_lower_bound_user(model, key)
+    if pos < model.user.len() && model.user[pos].key == key { return 0i64 }
+    if model.user.len() >= MAX_USER_WORDS { return -1i64 }
+    let prefix_key: str = rules.prefix_fold(key)
+    let _ = model.user.insert(pos, PropModelUser {
+        word: word.clone(),
+        key: key.clone(),
+        prefix_key: prefix_key.clone(),
+    }) ?? ()
+    model.user_total_freq += USER_WORD_FREQ
+    0i64
+}
+
+priv fn prop_valid_learn_token(rules: RuleSet, token: str) -> bool {
+    if token.len() == 0u64 || token.len() > MAX_USER_WORD_BYTES { return false }
+    if token.char_count() > MAX_USER_WORD_SCALARS { return false }
+    rules.is_valid_token(token)
+}
+
+priv fn PropModel.prune_one_learned(mut model: PropModel) {
+    if model.learned.len() == 0u64 { return }
+    let victim: u64 = 0u64
+    let i: u64 = 1u64
+    while i < model.learned.len() {
+        let w: u64 = model.learned[i].weight
+        let vw: u64 = model.learned[victim].weight
+        let take: bool = if w < vw {
+            true
+        } else if w == vw {
+            prop_cmp_three(
+                model.learned[i].prev,
+                model.learned[i].cur,
+                model.learned[i].next_key,
+                model.learned[victim].prev,
+                model.learned[victim].cur,
+                model.learned[victim].next_key,
+            ) is Ordering.Greater
+        } else {
+            false
+        }
+        if take { victim = i }
+        i += 1u64
+    }
+    let _ = model.learned.try_remove(victim)
+}
+
+priv fn PropModel.learn(
+    mut model: PropModel,
+    engine: Engine,
+    prev2: str,
+    prev1: str,
+    next: str,
+    delta: u64
+) -> i64 {
+    if !model.personalized { return -1i64 }
+    if delta < 1u64 || delta > MAX_LEARN_DELTA { return -1i64 }
+    let rules: RuleSet = engine.rules
+    if !prop_valid_learn_token(rules, prev1) { return -1i64 }
+    if !prop_valid_learn_token(rules, next) { return -1i64 }
+    if prev2.len() > 0u64 && !prop_valid_learn_token(rules, prev2) { return -1i64 }
+    let prev: str = if prev2.len() > 0u64 { rules.fold(prev2) } else { "" }
+    let cur: str = rules.fold(prev1)
+    let next_key: str = rules.fold(next)
+    let increment: u64 = delta * LEARN_WEIGHT_UNIT
+    let pos: u64 = prop_model_lower_bound_learned(model, prev, cur, next_key)
+    if pos < model.learned.len()
+        && model.learned[pos].prev == prev
+        && model.learned[pos].cur == cur
+        && model.learned[pos].next_key == next_key {
+        let w: u64 = model.learned[pos].weight
+        let sum: u64 = if w > MAX_LEARNED_WEIGHT - increment {
+            MAX_LEARNED_WEIGHT
+        } else {
+            w + increment
+        }
+        model.learned[pos].weight = if sum > MAX_LEARNED_WEIGHT { MAX_LEARNED_WEIGHT } else { sum }
+        return 0i64
+    }
+    if model.learned.len() >= MAX_LEARNED_ROWS {
+        model.prune_one_learned()
+    }
+    let weight: u64 = if increment > MAX_LEARNED_WEIGHT { MAX_LEARNED_WEIGHT } else { increment }
+    let insert_pos: u64 = prop_model_lower_bound_learned(model, prev, cur, next_key)
+    let _ = model.learned.insert(insert_pos, PropModelLearned {
+        prev: prev.clone(),
+        cur: cur.clone(),
+        next: next.clone(),
+        next_key: next_key.clone(),
+        weight,
+    }) ?? ()
+    0i64
+}
+
+priv fn prop_compare_model(engine: Engine, model: PropModel, seed: u64, iter: u64) {
+    prop_check(engine.personalized == model.personalized, seed, iter, "personalized_flag")
+    prop_check(engine.user_words.len() == model.user.len(), seed, iter, "user_len")
+    prop_check(engine.user_total_freq == model.user_total_freq, seed, iter, "user_total_freq")
+    let i: u64 = 0u64
+    while i < model.user.len() && i < engine.user_words.len() {
+        let ew: LexWord = engine.user_words[i]
+        let mw: PropModelUser = model.user[i]
+        prop_check(ew.word == mw.word, seed, iter, "user_word")
+        prop_check(ew.key == mw.key, seed, iter, "user_key")
+        prop_check(ew.prefix_key == mw.prefix_key, seed, iter, "user_prefix_key")
+        prop_check(ew.freq == USER_WORD_FREQ, seed, iter, "user_freq")
+        prop_check(ew.scalar_count == ew.key.char_count(), seed, iter, "user_scalar_count")
+        i += 1u64
+    }
+    prop_check(engine.learned.len() == model.learned.len(), seed, iter, "learned_len")
+    let j: u64 = 0u64
+    while j < model.learned.len() && j < engine.learned.len() {
+        let el: LearnedNgram = engine.learned[j]
+        let ml: PropModelLearned = model.learned[j]
+        prop_check(el.prev == ml.prev, seed, iter, "learned_prev")
+        prop_check(el.cur == ml.cur, seed, iter, "learned_cur")
+        prop_check(el.next == ml.next, seed, iter, "learned_next")
+        prop_check(el.next_key == ml.next_key, seed, iter, "learned_next_key")
+        prop_check(el.weight == ml.weight, seed, iter, "learned_weight")
+        j += 1u64
+    }
+    let probes: Vec<str> = Vec.new()
+    probes.push("")
+    probes.push("hola")
+    probes.push("HOLA")
+    probes.push("Hola")
+    probes.push("casas")
+    probes.push("casas!")
+    probes.push("perro")
+    probes.push("perros")
+    probes.push("mañanera")
+    probes.push("MAÑANERA")
+    probes.push("zzz")
+    let u: u64 = 0u64
+    while u < model.user.len() {
+        probes.push(model.user[u].word.clone())
+        u += 1u64
+    }
+    for probe in probes {
+        let got: bool = engine.is_known(probe)
+        let want: bool = prop_expected_is_known(engine, model, probe)
+        prop_check(got == want, seed, iter, "is_known_matches_model")
+    }
+}
+
+priv fn prop_check_engine_invariants(engine: Engine, seed: u64, iter: u64) {
+    let rules: RuleSet = engine.rules
+    prop_check(engine.words.len() > 0u64, seed, iter, "words_nonempty")
+    let i: u64 = 0u64
+    while i < engine.words.len() {
+        let w: LexWord = engine.words[i]
+        prop_check(rules.is_valid_token(w.word), seed, iter, "word_valid")
+        prop_check(w.key == rules.fold(w.word), seed, iter, "word_key")
+        prop_check(w.prefix_key == rules.prefix_fold(w.key), seed, iter, "word_prefix_key")
+        prop_check(w.scalar_count == w.key.char_count(), seed, iter, "word_scalar_count")
+        if i > 0u64 {
+            let prev: LexWord = engine.words[i - 1u64]
+            let o: Ordering = std.text.cmp(prev.key, w.key)
+            prop_check(!(o is Ordering.Greater), seed, iter, "words_key_order")
+            if o is Ordering.Equal {
+                prop_check(std.text.cmp(prev.word, w.word) is Ordering.Less, seed, iter, "words_word_order")
+            }
+        }
+        i += 1u64
+    }
+    let order: Vec<u64> = engine.prefix_order
+    prop_check(order.len() == engine.words.len(), seed, iter, "prefix_order_len")
+    let pi: u64 = 0u64
+    while pi < order.len() {
+        let idx: u64 = order[pi]
+        prop_check(idx < engine.words.len(), seed, iter, "prefix_order_index")
+        let pj: u64 = 0u64
+        while pj < pi {
+            prop_check(order[pj] != idx, seed, iter, "prefix_order_permutation")
+            pj += 1u64
+        }
+        if pi > 0u64 {
+            let prev_w: LexWord = engine.words[order[pi - 1u64]]
+            let cur_w: LexWord = engine.words[idx]
+            prop_check(
+                !(prop_cmp_pair(prev_w.prefix_key, prev_w.key, cur_w.prefix_key, cur_w.key)
+                    is Ordering.Greater),
+                seed,
+                iter,
+                "prefix_order_sorted",
+            )
+        }
+        pi += 1u64
+    }
+    prop_check(engine.user_words.len() <= MAX_USER_WORDS, seed, iter, "user_cap")
+    prop_check(
+        engine.user_total_freq == engine.user_words.len() * USER_WORD_FREQ,
+        seed,
+        iter,
+        "user_total_freq_exact",
+    )
+    let ui: u64 = 0u64
+    while ui < engine.user_words.len() {
+        let uw: LexWord = engine.user_words[ui]
+        prop_check(rules.is_valid_token(uw.word), seed, iter, "user_word_valid")
+        prop_check(uw.word.len() <= MAX_USER_WORD_BYTES, seed, iter, "user_word_bytes")
+        prop_check(uw.word.char_count() <= MAX_USER_WORD_SCALARS, seed, iter, "user_word_scalars")
+        prop_check(uw.key == rules.fold(uw.word), seed, iter, "user_word_key")
+        prop_check(uw.prefix_key == rules.prefix_fold(uw.key), seed, iter, "user_word_prefix_key")
+        prop_check(uw.freq == USER_WORD_FREQ, seed, iter, "user_word_freq")
+        prop_check(uw.scalar_count == uw.key.char_count(), seed, iter, "user_word_scalar_count")
+        if ui > 0u64 {
+            let prev_u: LexWord = engine.user_words[ui - 1u64]
+            prop_check(
+                std.text.cmp(prev_u.key, uw.key) is Ordering.Less,
+                seed,
+                iter,
+                "user_words_strict_key_order",
+            )
+        }
+        ui += 1u64
+    }
+    let up: Vec<u64> = engine.user_prefix_order
+    prop_check(up.len() == engine.user_words.len(), seed, iter, "user_prefix_order_len")
+    let upi: u64 = 0u64
+    while upi < up.len() {
+        let uidx: u64 = up[upi]
+        prop_check(uidx < engine.user_words.len(), seed, iter, "user_prefix_order_index")
+        let upj: u64 = 0u64
+        while upj < upi {
+            prop_check(up[upj] != uidx, seed, iter, "user_prefix_order_permutation")
+            upj += 1u64
+        }
+        if upi > 0u64 {
+            let prev_u: LexWord = engine.user_words[up[upi - 1u64]]
+            let cur_u: LexWord = engine.user_words[uidx]
+            prop_check(
+                prop_cmp_pair(prev_u.prefix_key, prev_u.key, cur_u.prefix_key, cur_u.key)
+                    is Ordering.Less,
+                seed,
+                iter,
+                "user_prefix_order_sorted",
+            )
+        }
+        upi += 1u64
+    }
+    prop_check(engine.learned.len() <= MAX_LEARNED_ROWS, seed, iter, "learned_cap")
+    let li: u64 = 0u64
+    while li < engine.learned.len() {
+        let row: LearnedNgram = engine.learned[li]
+        prop_check(
+            row.weight >= LEARN_WEIGHT_UNIT && row.weight <= MAX_LEARNED_WEIGHT,
+            seed,
+            iter,
+            "learned_weight_range",
+        )
+        prop_check(row.cur.len() > 0u64 && rules.is_valid_token(row.cur), seed, iter, "learned_cur_valid")
+        prop_check(
+            row.prev.len() == 0u64 || rules.is_valid_token(row.prev),
+            seed,
+            iter,
+            "learned_prev_valid",
+        )
+        prop_check(row.next.len() > 0u64 && rules.is_valid_token(row.next), seed, iter, "learned_next_valid")
+        prop_check(row.next.len() <= MAX_USER_WORD_BYTES, seed, iter, "learned_next_bytes")
+        prop_check(row.next.char_count() <= MAX_USER_WORD_SCALARS, seed, iter, "learned_next_scalars")
+        prop_check(row.next_key == rules.fold(row.next), seed, iter, "learned_next_key")
+        if li > 0u64 {
+            let prev_row: LearnedNgram = engine.learned[li - 1u64]
+            prop_check(
+                prop_cmp_three(
+                    prev_row.prev,
+                    prev_row.cur,
+                    prev_row.next_key,
+                    row.prev,
+                    row.cur,
+                    row.next_key,
+                ) is Ordering.Less,
+                seed,
+                iter,
+                "learned_strict_order_unique",
+            )
+        }
+        li += 1u64
+    }
+}
+
+priv fn PropRng.learn_call(mut rng: PropRng, engine: Engine, cps: Vec<u32>) -> PropLearnCall {
+    let rules: RuleSet = engine.rules
+    let r0: u64 = rng.range(100u64)
+    let prev2: str = if r0 < 50u64 {
+        ""
+    } else if r0 < 90u64 {
+        let t: str = rng.token(cps, 2u64, 6u64)
+        rng.variant(rules, t)
+    } else if r0 < 95u64 {
+        prop_invalid_token(mut rng, cps)
+    } else {
+        prop_repeat(97u32, 33u64)
+    }
+    let r1: u64 = rng.range(100u64)
+    let prev1: str = if r1 < 70u64 {
+        let t: str = rng.token(cps, 2u64, 6u64)
+        rng.variant(rules, t)
+    } else if r1 < 80u64 && engine.words.len() > 0u64 {
+        engine.words[rng.range(engine.words.len())].word.clone()
+    } else if r1 < 88u64 {
+        prop_invalid_token(mut rng, cps)
+    } else if r1 < 93u64 {
+        ""
+    } else if r1 < 97u64 {
+        prop_repeat(97u32, 33u64)
+    } else {
+        prop_repeat(120u32, 129u64)
+    }
+    let r2: u64 = rng.range(100u64)
+    let next: str = if r2 < 60u64 {
+        let t: str = rng.token(cps, 2u64, 6u64)
+        rng.variant(rules, t)
+    } else if r2 < 75u64 && engine.words.len() > 0u64 {
+        engine.words[rng.range(engine.words.len())].word.clone()
+    } else if r2 < 85u64 {
+        prop_invalid_token(mut rng, cps)
+    } else if r2 < 90u64 {
+        ""
+    } else if r2 < 95u64 {
+        prop_repeat(97u32, 33u64)
+    } else {
+        prop_repeat(120u32, 129u64)
+    }
+    let r3: u64 = rng.range(100u64)
+    let delta: u64 = if r3 < 70u64 {
+        1u64 + rng.range(10u64)
+    } else if r3 < 80u64 {
+        MAX_LEARN_DELTA
+    } else if r3 < 90u64 {
+        1u64 + rng.range(MAX_LEARN_DELTA)
+    } else if r3 < 96u64 {
+        0u64
+    } else {
+        MAX_LEARN_DELTA + 1u64
+    }
+    PropLearnCall { prev2, prev1, next, delta }
+}
+
+test "property: personalization state invariants hold after random operation prefixes" {
+    provide { std.sys.MemFs } {
+        prop_write_mini_pack("/prop_inv")?
+        let engine: Engine = Engine.load("/prop_inv")?
+        let seed: u64 = PROP_SEED_INVARIANTS
+        let rng: PropRng = PropRng.new(seed)
+        // Two words whose folded key and prefix key orders disagree exercise the
+        // `(prefix_key, key)` index instead of a folded-key-only sort.
+        assert engine.user_add("mañanera") == 0i64
+        assert engine.user_add("manzanal") == 0i64
+        prop_check_engine_invariants(engine, seed, 0u64)
+        let cps: Vec<u32> = prop_cps_of(engine.rules.word_chars)
+        let i: u64 = 0u64
+        while i < 250u64 {
+            let op: u64 = rng.range(100u64)
+            if op < 35u64 {
+                let arg: u64 = rng.range(100u64)
+                let word: str = if arg < 15u64 && engine.words.len() > 0u64 {
+                    engine.words[rng.range(engine.words.len())].word.clone()
+                } else if arg < 25u64 && engine.user_words.len() > 0u64 {
+                    engine.user_words[rng.range(engine.user_words.len())].word.clone()
+                } else if arg < 35u64 {
+                    prop_invalid_token(mut rng, cps)
+                } else if arg < 42u64 {
+                    prop_repeat(97u32, 33u64)
+                } else if arg < 47u64 {
+                    prop_repeat(120u32, 129u64)
+                } else if arg < 50u64 {
+                    ""
+                } else {
+                    let word2: str = rng.token(cps, 2u64, 7u64)
+                    rng.variant(engine.rules, word2)
+                }
+                let _ = engine.user_add(word)
+            } else if op < 75u64 {
+                let call: PropLearnCall = rng.learn_call(engine, cps)
+                let _ = engine.learn(call.prev2, call.prev1, call.next, call.delta)
+            } else if op < 83u64 {
+                engine.user_clear()
+            } else if op < 91u64 {
+                engine.learn_clear()
+            } else {
+                engine.set_personalization(rng.range(2u64) == 0u64)
+            }
+            prop_check_engine_invariants(engine, seed, i + 1u64)
+            i += 1u64
+        }
+    }
+}
+
+test "property: personalization reference model matches engine over random sequences" {
+    provide { std.sys.MemFs } {
+        prop_write_mini_pack("/prop_model")?
+        let engine: Engine = Engine.load("/prop_model")?
+        let baseline: Engine = Engine.load("/prop_model")?
+        let seed: u64 = PROP_SEED_MODEL
+        let rng: PropRng = PropRng.new(seed)
+        let model: PropModel = PropModel.new()
+        let cps: Vec<u32> = prop_cps_of(engine.rules.word_chars)
+        let e0: i64 = engine.user_add("mañanera")
+        let m0: i64 = model.user_add(engine, "mañanera")
+        prop_check(e0 == 0i64 && m0 == 0i64, seed, 0u64, "seed_add_1")
+        let e1: i64 = engine.user_add("manzanal")
+        let m1: i64 = model.user_add(engine, "manzanal")
+        prop_check(e1 == 0i64 && m1 == 0i64, seed, 0u64, "seed_add_2")
+        let i: u64 = 0u64
+        while i < 240u64 {
+            let op: u64 = rng.range(100u64)
+            if op < 35u64 {
+                let arg: u64 = rng.range(100u64)
+                let word: str = if arg < 15u64 && engine.words.len() > 0u64 {
+                    engine.words[rng.range(engine.words.len())].word.clone()
+                } else if arg < 30u64 && model.user.len() > 0u64 {
+                    model.user[rng.range(model.user.len())].word.clone()
+                } else if arg < 40u64 {
+                    prop_invalid_token(mut rng, cps)
+                } else if arg < 45u64 {
+                    prop_repeat(97u32, 33u64)
+                } else if arg < 50u64 {
+                    prop_repeat(120u32, 129u64)
+                } else if arg < 53u64 {
+                    ""
+                } else {
+                    let word2: str = rng.token(cps, 2u64, 7u64)
+                    rng.variant(engine.rules, word2)
+                }
+                let ecode: i64 = engine.user_add(word)
+                let mcode: i64 = model.user_add(engine, word)
+                prop_check(ecode == mcode, seed, i, "user_add_code")
+            } else if op < 75u64 {
+                let call: PropLearnCall = rng.learn_call(engine, cps)
+                let ecode: i64 = engine.learn(call.prev2, call.prev1, call.next, call.delta)
+                let mcode: i64 = model.learn(engine, call.prev2, call.prev1, call.next, call.delta)
+                prop_check(ecode == mcode, seed, i, "learn_code")
+            } else if op < 83u64 {
+                engine.user_clear()
+                model.clear_user()
+            } else if op < 91u64 {
+                engine.learn_clear()
+                model.clear_learned()
+            } else {
+                let enabled: bool = rng.range(2u64) == 0u64
+                engine.set_personalization(enabled)
+                model.set_personalization(enabled)
+            }
+            prop_check_engine_invariants(engine, seed, i + 1u64)
+            prop_compare_model(engine, model, seed, i + 1u64)
+            // Bounded next_words checks: user rows never leak into unigram fallback and
+            // learned rows for ("", hola) only produce their own surfaces while enabled.
+            let base_hola: Vec<str> = baseline.next_words("hola", "")
+            let fold_hola: str = engine.rules.fold("hola")
+            let expected: Vec<str> = Vec.new()
+            for row in model.learned {
+                if row.prev.len() == 0u64 && row.cur == fold_hola {
+                    expected.push(row.next.clone())
+                }
+            }
+            let got: Vec<str> = engine.next_words("hola", "")
+            if !model.personalized || expected.len() == 0u64 {
+                prop_check(prop_same_strs(got, base_hola), seed, i, "next_words_baseline_or_fallback")
+            } else {
+                let cap: u64 = if expected.len() < engine.rules.max_suggestions {
+                    expected.len()
+                } else {
+                    engine.rules.max_suggestions
+                }
+                prop_check(got.len() == cap, seed, i, "next_words_learned_len")
+                let gi: u64 = 0u64
+                while gi < got.len() {
+                    prop_check(prop_strs_contains(expected, got[gi]), seed, i, "next_words_learned_member")
+                    let gj: u64 = gi + 1u64
+                    while gj < got.len() {
+                        prop_check(got[gi] != got[gj], seed, i, "next_words_learned_unique")
+                        gj += 1u64
+                    }
+                    gi += 1u64
+                }
+            }
+            i += 1u64
+        }
+    }
+}
+
+test "property: learned fusion keeps pack candidates and clears restore baseline" {
+    provide { std.sys.MemFs } {
+        prop_write_pack_text(
+            "/prop_fuse",
+            prop_rules_json_with_limit(10u64),
+            prop_lexicon_text(),
+            prop_ngrams_text(),
+        )?
+        let engine: Engine = Engine.load("/prop_fuse")?
+        let baseline_engine: Engine = Engine.load("/prop_fuse")?
+        let seed: u64 = PROP_SEED_FUSION
+        let rng: PropRng = PropRng.new(seed)
+        let cps: Vec<u32> = prop_cps_of(engine.rules.word_chars)
+        let i: u64 = 0u64
+        while i < 200u64 {
+            engine.learn_clear()
+            engine.set_personalization(true)
+            let kind: u64 = rng.range(4u64)
+            let prev: str = if kind == 0u64 {
+                "el"
+            } else if kind == 1u64 {
+                "son"
+            } else {
+                ""
+            }
+            let cur: str = if kind == 0u64 {
+                "perro"
+            } else if kind == 1u64 {
+                "recomendaciones"
+            } else if kind == 2u64 {
+                "perro"
+            } else {
+                "recomendaciones"
+            }
+            let baseline: Vec<str> = baseline_engine.next_words(prev, cur)
+            prop_check(baseline.len() >= 2u64, seed, i, "baseline_has_pack_rows")
+            let rows: u64 = 1u64 + rng.range(3u64)
+            let k: u64 = 0u64
+            while k < rows {
+                let pick: u64 = rng.range(100u64)
+                let next: str = if pick < 25u64 && baseline.len() > 0u64 {
+                    let chosen: str = baseline[rng.range(baseline.len())].clone()
+                    rng.variant(engine.rules, chosen)
+                } else {
+                    let tok: str = rng.token(cps, 3u64, 7u64)
+                    rng.variant(engine.rules, tok)
+                }
+                let d: u64 = rng.range(100u64)
+                let delta: u64 = if d < 70u64 {
+                    1u64 + rng.range(5u64)
+                } else if d < 85u64 {
+                    MAX_LEARN_DELTA
+                } else {
+                    1u64 + rng.range(MAX_LEARN_DELTA)
+                }
+                prop_check(engine.learn(prev, cur, next, delta) == 0i64, seed, i, "fusion_learn_ok")
+                k += 1u64
+            }
+            let fused: Vec<str> = engine.next_words(prev, cur)
+            prop_check(fused.len() >= baseline.len(), seed, i, "fused_keeps_count")
+            prop_check(fused.len() <= engine.rules.max_suggestions, seed, i, "fused_limit")
+            let bi: u64 = 0u64
+            while bi < baseline.len() {
+                prop_check(
+                    prop_strs_contains(fused, baseline[bi]),
+                    seed,
+                    i,
+                    "fused_keeps_pack_candidate",
+                )
+                bi += 1u64
+            }
+            prop_check(prop_strs_contains(fused, baseline[0]), seed, i, "fused_keeps_top_pack")
+            let ui: u64 = 0u64
+            while ui < fused.len() {
+                let uj: u64 = ui + 1u64
+                while uj < fused.len() {
+                    prop_check(fused[ui] != fused[uj], seed, i, "fused_unique")
+                    uj += 1u64
+                }
+                ui += 1u64
+            }
+            engine.set_personalization(false)
+            let off: Vec<str> = engine.next_words(prev, cur)
+            prop_check(prop_same_strs(off, baseline), seed, i, "off_equals_baseline")
+            engine.set_personalization(true)
+            engine.learn_clear()
+            let cleared: Vec<str> = engine.next_words(prev, cur)
+            prop_check(prop_same_strs(cleared, baseline), seed, i, "clear_restores_baseline")
+            i += 1u64
+        }
+    }
+}
+
+test "property: user dictionary cap boundary matches the reference model" {
+    provide { std.sys.MemFs } {
+        prop_write_mini_pack("/prop_ucap")?
+        let engine: Engine = Engine.load("/prop_ucap")?
+        let model: PropModel = PropModel.new()
+        let seed: u64 = PROP_SEED_RULESET
+        let i: u64 = 0u64
+        while i < MAX_USER_WORDS {
+            let token: str = prop_token_with_prefix("q", i)
+            let ecode: i64 = engine.user_add(token)
+            let mcode: i64 = model.user_add(engine, token)
+            prop_check(ecode == 0i64 && mcode == 0i64, seed, i, "user_cap_fill")
+            prop_check(engine.user_words.len() == i + 1u64, seed, i, "user_cap_engine_len")
+            prop_check(model.user.len() == i + 1u64, seed, i, "user_cap_model_len")
+            i += 1u64
+        }
+        prop_check(engine.user_words.len() == MAX_USER_WORDS, seed, 3000u64, "user_cap_reached")
+        prop_check_engine_invariants(engine, seed, 3100u64)
+        prop_compare_model(engine, model, seed, 3100u64)
+        let new_token: str = prop_token_with_prefix("q", MAX_USER_WORDS)
+        let e_new: i64 = engine.user_add(new_token)
+        let m_new: i64 = model.user_add(engine, new_token)
+        prop_check(e_new == -1i64 && m_new == -1i64, seed, 3200u64, "user_cap_rejects_new")
+        let dup_token: str = prop_token_with_prefix("q", 7u64)
+        let e_dup: i64 = engine.user_add(dup_token)
+        let m_dup: i64 = model.user_add(engine, dup_token)
+        prop_check(e_dup == 0i64 && m_dup == 0i64, seed, 3201u64, "user_cap_accepts_duplicate")
+        let e_known: i64 = engine.user_add("hola")
+        let m_known: i64 = model.user_add(engine, "hola")
+        prop_check(e_known == 0i64 && m_known == 0i64, seed, 3202u64, "user_cap_accepts_pack_known")
+        let e_bad: i64 = engine.user_add("hola!")
+        let m_bad: i64 = model.user_add(engine, "hola!")
+        prop_check(e_bad == -1i64 && m_bad == -1i64, seed, 3203u64, "user_cap_rejects_invalid")
+        let up: str = engine.rules.apply_case(dup_token, CasePattern.Upper)
+        let e_up: i64 = engine.user_add(up)
+        let m_up: i64 = model.user_add(engine, up)
+        prop_check(e_up == 0i64 && m_up == 0i64, seed, 3204u64, "user_cap_accepts_case_duplicate")
+        prop_check(engine.user_words.len() == MAX_USER_WORDS, seed, 3205u64, "user_cap_len_stable")
+        prop_check_engine_invariants(engine, seed, 3206u64)
+        prop_compare_model(engine, model, seed, 3206u64)
+        engine.user_clear()
+        model.clear_user()
+        prop_check(engine.user_words.len() == 0u64 && model.user.len() == 0u64, seed, 3207u64, "user_clear_len")
+        prop_check(engine.user_total_freq == 0u64 && model.user_total_freq == 0u64, seed, 3207u64, "user_clear_total")
+        let e_after: i64 = engine.user_add(new_token)
+        let m_after: i64 = model.user_add(engine, new_token)
+        prop_check(e_after == 0i64 && m_after == 0i64, seed, 3208u64, "user_clear_frees_cap")
+        prop_check_engine_invariants(engine, seed, 3209u64)
+        prop_compare_model(engine, model, seed, 3209u64)
+    }
+}
+
+test "property: learned row cap boundary prunes deterministically and matches model" {
+    provide { std.sys.MemFs } {
+        prop_write_mini_pack("/prop_lcap")?
+        let engine: Engine = Engine.load("/prop_lcap")?
+        let model: PropModel = PropModel.new()
+        let seed: u64 = PROP_SEED_FUSION
+        let i: u64 = 0u64
+        while i < MAX_LEARNED_ROWS {
+            let token: str = prop_token_with_prefix("q", i)
+            let ecode: i64 = engine.learn("q", "hola", token, 1u64)
+            let mcode: i64 = model.learn(engine, "q", "hola", token, 1u64)
+            prop_check(ecode == 0i64 && mcode == 0i64, seed, i, "learn_cap_fill")
+            prop_check(engine.learned.len() == i + 1u64, seed, i, "learn_cap_engine_len")
+            prop_check(model.learned.len() == i + 1u64, seed, i, "learn_cap_model_len")
+            i += 1u64
+        }
+        prop_check(engine.learned.len() == MAX_LEARNED_ROWS, seed, 11000u64, "learn_cap_reached")
+        prop_check_engine_invariants(engine, seed, 11001u64)
+        prop_compare_model(engine, model, seed, 11001u64)
+        let dup_token: str = prop_token_with_prefix("q", 123u64)
+        let e_dup: i64 = engine.learn("q", "hola", dup_token, 2u64)
+        let m_dup: i64 = model.learn(engine, "q", "hola", dup_token, 2u64)
+        prop_check(e_dup == 0i64 && m_dup == 0i64, seed, 11002u64, "learn_cap_duplicate_sums")
+        prop_check(engine.learned.len() == MAX_LEARNED_ROWS, seed, 11003u64, "learn_cap_dup_len")
+        prop_check(engine.learned[123u64].weight == 300u64, seed, 11004u64, "learn_cap_dup_weight")
+        let new_token: str = prop_token_with_prefix("q", MAX_LEARNED_ROWS)
+        let e_new: i64 = engine.learn("q", "hola", new_token, 2u64)
+        let m_new: i64 = model.learn(engine, "q", "hola", new_token, 2u64)
+        prop_check(e_new == 0i64 && m_new == 0i64, seed, 11005u64, "learn_cap_prune_ok")
+        prop_check(engine.learned.len() == MAX_LEARNED_ROWS, seed, 11006u64, "learn_cap_prune_len")
+        prop_check(engine.learned[9999u64].next_key == new_token, seed, 11007u64, "learn_cap_new_last")
+        prop_check(
+            engine.learned[9998u64].next_key == prop_token_with_prefix("q", 9998u64),
+            seed,
+            11008u64,
+            "learn_cap_evicted_greatest_tie",
+        )
+        prop_check_engine_invariants(engine, seed, 11009u64)
+        prop_compare_model(engine, model, seed, 11009u64)
+        engine.learn_clear()
+        model.clear_learned()
+        prop_check(engine.learned.len() == 0u64 && model.learned.len() == 0u64, seed, 11010u64, "learn_clear_len")
+        prop_check_engine_invariants(engine, seed, 11011u64)
+        prop_compare_model(engine, model, seed, 11011u64)
+    }
+}
