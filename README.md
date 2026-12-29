@@ -388,9 +388,11 @@ bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> -
 
 ## Typing-trace replay
 
-`scripts/replay_traces.ts` reads a `bloodboard-traces-v1` JSONL export (header
-plus one event per line, as written by the app's `TypingTrace.kt`),
-reconstructs words and per-prefix requests, and reports
+`scripts/replay_traces.ts` reads a `bloodboard-traces-v1` or
+`bloodboard-traces-v2` JSONL export (header plus one event per line, as written
+by the app's `TypingTrace.kt`; v2 adds `RESULT`, `HOST` and `STOP.reason`, and
+unknown extra keys/actions are tolerated), reconstructs words and per-prefix
+requests, and reports
 per-word letters-to-top1/top3, saved keystrokes, prefix buckets, chips
 accepted/ignored, alterations, backspaces and a false-positive proxy. By default
 it replays the app's engine calls (`suggest_ex_ctx` for `ForWord`, `next_words`
@@ -413,7 +415,43 @@ bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --out <di
 
 `scripts/replay_traces_lib.ts` is the shared library module (no CLI) with the
 trace parser, episode extraction, app chip-building mirror and metrics; it is
-imported by `replay_traces.ts`.
+imported by `replay_traces.ts` and `analyze_traces_lib.ts`. Replay accepts both
+v1 and v2 traces and `metrics.json` reports the real trace `format`
+(`trace_format`). v2 metadata events (`RESULT`/`HOST`) are interleaved between
+`CHIP` and `COMMIT`; the episode state machine ignores them (they never cancel
+a pending chip or split an episode), so `CHIP` -> `HOST chip_apply` -> `COMMIT`
+resolves like `CHIP` -> `COMMIT` and an `Ignore` chip without `COMMIT` stays
+unaccepted.
+
+## Typing-trace analyzer
+
+`scripts/analyze_traces.ts` is an offline (no engine/FFI) analyzer for
+`bloodboard-traces-v1`/`v2` traces:
+
+```sh
+bun scripts/analyze_traces.ts --traces <traces.jsonl> --out <dir> [--format auto|v1|v2] [--json]
+```
+
+It writes a deterministic `summary.json` (schema_version 1) and `report.md`
+under `--out` (created if missing) and, with `--json`, prints the same summary
+JSON on stdout. The summary contains only counters, nearest-rank integer-ms
+percentiles (`p50`/`p90`/`p95`/`max`), whitelisted enums and booleans:
+header metadata (`format`, `app`, `app_code`, `android_api`, `abi`), line/event
+counts and `action_counts` (all v1/v2 actions), START/STOP segments (`with_stop`,
+`implicit`, `stop_reasons`; `t` keeps running across fields and a decrease also
+cuts a new segment as a trace-reactivation safeguard), timings for LETTER->LETTER, BOUNDARY/SELECTION->next,
+CHIP->COMMIT and CHIP->HOST chip_apply, RESULT totals by outcome
+(`ok`/`stale`/`error`/`cancelled`) and request with latency percentiles and
+`request_id_gaps`, HOST ops/decisions/failures, chip counters (`without_host`,
+`without_commit`, `commit_without_chip`), and anomalies (selection collapse
+with composition, composition cleared after collapse, chip without HOST, host
+failures, request id gaps, v2 segments missing STOP, recorder caps hit).
+`--format` mismatch fails with exit 1 and a clear message; errors only report
+line/index and kind, never raw trace content. Raw `before`/`after`/`word`/
+`composition`/`prev1`/`prev2`/`char`/`label`/`chips[].label` never appear in
+outputs or errors (covered by a sentinel negative test in
+`scripts/analyze_traces.test.ts`). The `bloodboard-traces-v2` synthetic fixture
+lives at `eval/predictions/traces-synthetic/v2/es/traces.jsonl`.
 
 ## Licenses and provenance
 

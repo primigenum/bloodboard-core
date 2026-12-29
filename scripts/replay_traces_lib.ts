@@ -1,4 +1,4 @@
-// Offline evaluation helpers for `bloodboard-traces-v1` typing traces.
+// Offline evaluation helpers for `bloodboard-traces-v1`/`v2` typing traces.
 //
 // Parses exported traces the way the app's TraceRecorder.load does (one
 // `format` header line; corrupt, wrong-typed or unknown-action lines are
@@ -14,7 +14,12 @@
 // whitelisted enum/metadata strings. Raw words, chip labels, characters and
 // before/after text from the trace never leave this module.
 
-export const TRACE_FORMAT = "bloodboard-traces-v1";
+export const TRACE_FORMAT_V1 = "bloodboard-traces-v1";
+export const TRACE_FORMAT_V2 = "bloodboard-traces-v2";
+// Legacy export kept for the replay CLI report; the parser accepts both formats.
+export const TRACE_FORMAT = TRACE_FORMAT_V1;
+export const TRACE_FORMATS = [TRACE_FORMAT_V1, TRACE_FORMAT_V2] as const;
+export type TraceFormat = (typeof TRACE_FORMATS)[number];
 export const TRACE_ACTIONS = [
     "START",
     "LETTER",
@@ -25,8 +30,23 @@ export const TRACE_ACTIONS = [
     "COMMIT",
     "SELECTION",
     "STOP",
+    "RESULT",
+    "HOST",
 ] as const;
 export type TraceActionName = (typeof TRACE_ACTIONS)[number];
+export const TRACE_OUTCOMES = ["ok", "stale", "error", "cancelled"] as const;
+export type TraceOutcome = (typeof TRACE_OUTCOMES)[number];
+export const TRACE_HOST_OPS = ["chip_apply", "sync_composition", "reset_composition"] as const;
+export type TraceHostOp = (typeof TRACE_HOST_OPS)[number];
+export const TRACE_HOST_FAILURES = [
+    "finish_composing",
+    "delete_surrounding",
+    "commit_text",
+    "set_composing",
+    "set_composing_region",
+] as const;
+export const TRACE_DECISIONS = ["Replace", "Insert", "Ignore"] as const;
+export const TRACE_STOP_REASONS = ["field_end", "disabled"] as const;
 
 export const MAX_BEFORE_SCALARS = 256;
 export const MAX_AFTER_SCALARS = 64;
@@ -38,6 +58,14 @@ export const WORD_LONG_MIN_LETTERS = 7;
 export const WORD_MAX_EDITS_SHORT = 1;
 export const WORD_MAX_EDITS_LONG = 2;
 export const MAX_SUGGESTIONS = 3;
+// App recorder caps (TypingTrace.kt): used to count saturated snapshots.
+export const TRACE_CAPS = {
+    before: MAX_BEFORE_SCALARS,
+    after: MAX_AFTER_SCALARS,
+    word: MAX_FIELD_SCALARS,
+    composition: MAX_FIELD_SCALARS,
+    chips: 8,
+} as const;
 
 const KNOWN_KINDS = new Set(["CORRECTION", "SPLIT", "PREFIX", "NEXT_WORD", "ADD_WORD"]);
 const KNOWN_REQUESTS = new Set(["ForWord", "ForNextWord", "None"]);
@@ -85,6 +113,16 @@ export interface TraceEvent {
     autocorrect: boolean;
     suggestions: boolean;
     chips: TraceChip[];
+    // v2 optional fields (absent on v1 traces).
+    request_id?: number;
+    latency_ms?: number;
+    outcome?: string;
+    op?: string;
+    host_ok?: boolean;
+    failed?: string[];
+    decision?: string;
+    delete_count?: number;
+    reason?: string;
 }
 
 export interface ParseStats {
@@ -175,8 +213,9 @@ export function parseTrace(text: string): ParsedTrace {
                 stats.ignored_lines += 1;
                 continue;
             }
-            if (parsed.format !== TRACE_FORMAT) {
-                fail(`unsupported trace format: ${JSON.stringify(parsed.format)} (expected ${TRACE_FORMAT})`);
+            if (typeof parsed.format !== "string" || !(TRACE_FORMATS as readonly string[]).includes(parsed.format)) {
+                // Never echo the raw value: a malformed header could carry user text.
+                fail(`unsupported trace format (expected ${TRACE_FORMAT_V1} or ${TRACE_FORMAT_V2})`);
             }
             if (
                 typeof parsed.app !== "string" ||
@@ -184,10 +223,10 @@ export function parseTrace(text: string): ParsedTrace {
                 !isInt(parsed.android_api) ||
                 typeof parsed.abi !== "string"
             ) {
-                fail("malformed bloodboard-traces-v1 header");
+                fail(`malformed ${parsed.format} header`);
             }
             header = {
-                format: TRACE_FORMAT,
+                format: parsed.format,
                 app: safeMeta(parsed.app),
                 app_code: parsed.app_code,
                 android_api: parsed.android_api,
@@ -196,7 +235,7 @@ export function parseTrace(text: string): ParsedTrace {
             continue;
         }
         if (header === null) {
-            fail(`missing ${TRACE_FORMAT} header line before event at line ${index + 1}`);
+            fail(`missing trace header line (${TRACE_FORMAT_V1} or ${TRACE_FORMAT_V2}) before event at line ${index + 1}`);
         }
         const event = parseEvent(parsed, index + 1, stats);
         if (event !== null) {
@@ -204,7 +243,7 @@ export function parseTrace(text: string): ParsedTrace {
             stats.events += 1;
         }
     }
-    if (header === null) fail(`missing ${TRACE_FORMAT} header line`);
+    if (header === null) fail(`missing trace header line (${TRACE_FORMAT_V1} or ${TRACE_FORMAT_V2})`);
     return { header, events, stats };
 }
 
@@ -293,10 +332,84 @@ function parseEvent(obj: Record<string, unknown>, line: number, stats: ParseStat
         stats.invalid_events += 1;
         return null;
     }
+    const action = obj.action as TraceActionName;
+    let requestId: number | undefined;
+    let latencyMs: number | undefined;
+    let outcome: string | undefined;
+    let op: string | undefined;
+    let hostOk: boolean | undefined;
+    let failed: string[] | undefined;
+    let decision: string | undefined;
+    let deleteCount: number | undefined;
+    let reason: string | undefined;
+    if (action === "RESULT") {
+        if (
+            !isInt(obj.request_id) ||
+            !isInt(obj.latency_ms) ||
+            obj.latency_ms < 0 ||
+            typeof obj.outcome !== "string" ||
+            !(TRACE_OUTCOMES as readonly string[]).includes(obj.outcome)
+        ) {
+            stats.invalid_events += 1;
+            return null;
+        }
+        requestId = obj.request_id;
+        latencyMs = obj.latency_ms;
+        outcome = obj.outcome;
+    } else if (action === "HOST") {
+        if (
+            typeof obj.op !== "string" ||
+            !(TRACE_HOST_OPS as readonly string[]).includes(obj.op) ||
+            typeof obj.ok !== "boolean"
+        ) {
+            stats.invalid_events += 1;
+            return null;
+        }
+        const failedList: string[] = [];
+        if (obj.failed !== undefined && obj.failed !== null) {
+            if (!Array.isArray(obj.failed)) {
+                stats.invalid_events += 1;
+                return null;
+            }
+            for (const entry of obj.failed) {
+                if (typeof entry !== "string") {
+                    stats.invalid_events += 1;
+                    return null;
+                }
+                failedList.push((TRACE_HOST_FAILURES as readonly string[]).includes(entry) ? entry : "other");
+            }
+        }
+        if (obj.decision !== undefined && obj.decision !== null && typeof obj.decision !== "string") {
+            stats.invalid_events += 1;
+            return null;
+        }
+        if (obj.delete_count !== undefined && obj.delete_count !== null) {
+            if (!isInt(obj.delete_count) || obj.delete_count < 0) {
+                stats.invalid_events += 1;
+                return null;
+            }
+            deleteCount = obj.delete_count;
+        }
+        op = obj.op;
+        hostOk = obj.ok;
+        failed = failedList;
+        if (typeof obj.decision === "string") {
+            decision = (TRACE_DECISIONS as readonly string[]).includes(obj.decision) ? obj.decision : "other";
+        }
+    } else if (action === "STOP") {
+        reason = "unspecified";
+        if (obj.reason !== undefined && obj.reason !== null) {
+            if (typeof obj.reason !== "string") {
+                stats.invalid_events += 1;
+                return null;
+            }
+            reason = (TRACE_STOP_REASONS as readonly string[]).includes(obj.reason) ? obj.reason : "unspecified";
+        }
+    }
     return {
         line,
         t: obj.t,
-        action: obj.action as TraceActionName,
+        action,
         char,
         kind,
         slot,
@@ -313,6 +426,15 @@ function parseEvent(obj: Record<string, unknown>, line: number, stats: ParseStat
         autocorrect,
         suggestions,
         chips,
+        request_id: requestId,
+        latency_ms: latencyMs,
+        outcome,
+        op,
+        host_ok: hostOk,
+        failed,
+        decision,
+        delete_count: deleteCount,
+        reason,
     };
 }
 
@@ -690,7 +812,11 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
             if (e.pack !== "") packsSeen.add(safePack(e.pack));
             if (e.engine !== "") enginesSeen.add(safeEngine(e.engine));
 
-            if (pendingChip !== null) {
+            // v2 metadata events (RESULT/HOST) interleave engine/host outcomes
+            // between CHIP and COMMIT; they must not cancel a pending chip or
+            // alter the v1 episode state machine.
+            const isV2Metadata = e.action === "RESULT" || e.action === "HOST";
+            if (pendingChip !== null && !isV2Metadata) {
                 const isCommit =
                     e.action === "COMMIT" &&
                     (e.kind === "replace" || e.kind === "insert") &&
