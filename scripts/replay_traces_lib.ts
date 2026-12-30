@@ -46,7 +46,7 @@ export const TRACE_HOST_FAILURES = [
     "set_composing_region",
 ] as const;
 export const TRACE_DECISIONS = ["Replace", "Insert", "Ignore"] as const;
-export const TRACE_STOP_REASONS = ["field_end", "disabled"] as const;
+export const TRACE_STOP_REASONS = ["field_end", "disabled", "destroy"] as const;
 
 export const MAX_BEFORE_SCALARS = 256;
 export const MAX_AFTER_SCALARS = 64;

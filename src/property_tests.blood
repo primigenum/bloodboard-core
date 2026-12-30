@@ -333,15 +333,25 @@ priv fn prop_ref_stems(rules: RuleSet, folded: str) -> Vec<str> {
 priv fn prop_ref_valid_token(rules: RuleSet, s: str) -> bool {
     if s.len() == 0u64 { return false }
     let word_cps: Vec<u32> = prop_cps_of(rules.word_chars)
+    let count: u64 = s.char_count()
+    let idx: u64 = 0u64
+    let prev_was_word: bool = false
     for ch in s.chars() {
         let cp: u32 = ch
-        let ok: bool = for wc in word_cps {
-            if wc == cp { break true }
-            if rules.upper_scalar(wc) == cp { break true }
-        } else { false }
-        if !ok { return false }
+        if cp == 45u32 {
+            if !(prev_was_word && idx + 1u64 < count) { return false }
+            prev_was_word = false
+        } else {
+            let ok: bool = for wc in word_cps {
+                if wc == cp { break true }
+                if rules.upper_scalar(wc) == cp { break true }
+            } else { false }
+            if !ok { return false }
+            prev_was_word = true
+        }
+        idx += 1u64
     }
-    true
+    prev_was_word
 }
 
 priv fn prop_check_ruleset_tables(rules: RuleSet, seed: u64, iter: u64) {
@@ -386,7 +396,7 @@ test "property: ruleset fold tables alphabet and fold match reference on seeded 
     let rules: RuleSet = RuleSet.from_json(prop_fancy_rules_json())?
     let rng: PropRng = PropRng.new(PROP_SEED_RULESET)
     prop_check_ruleset_tables(rules, PROP_SEED_RULESET, 0u64)
-    let pool: Vec<u32> = prop_cps_of("abcsSßñÑáéNAÁÉ1 !")
+    let pool: Vec<u32> = prop_cps_of("abcsSßñÑáéNAÁÉ1 !-")
     let i: u64 = 0u64
     while i < 300u64 {
         let s: str = rng.token(pool, 0u64, 10u64)

@@ -559,6 +559,31 @@ priv fn sx_auto_text(items: Vec<SuggestExItem>, kind: u8, text: str) -> bool {
     false
 }
 
+priv fn same_texts(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+/// Pack with a frequent short exact-free prefix (`ca`: 10) and heavier pack
+/// completions (`casa`: 5000, `canto`: 3000) so a user word (freq 500) would rank
+/// last without the user-prefix priority rule.
+priv fn write_user_prefix_pack(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lex: str = std.text.with_capacity(96u64)
+    lex.push("ca\t10\n")
+    lex.push("casa\t5000\n")
+    lex.push("canto\t3000\n")
+    lex.push("hola\t80\n")
+    lex.push("perro\t70\n")
+    let ng: str = std.text.with_capacity(96u64)
+    ng.push("hola\tcasa\t50\n")
+    ng.push("hola\tcanto\t40\n")
+    ng.push("hola\tperro\t30\n")
+    write_pack_text(root, rules_json_with_limit(4u64), lex, ng)?
+}
+
 priv fn sx_any_auto(items: Vec<SuggestExItem>) -> bool {
     for it in items {
         if it.auto { return true }
@@ -1241,6 +1266,201 @@ test "user dictionary marks words known, predicts them and ignores C and S" {
         engine.user_clear()
         assert !engine.is_known("Xkopr")
         assert engine.predict("xk").len() == 0u64
+    }
+}
+
+test "compound hyphen tokens are known, learned and suggested by prefix" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        assert engine.user_add("-deep") == -1i64
+        assert engine.user_add("deep-") == -1i64
+        assert engine.user_add("deep--research") == -1i64
+        assert engine.user_add("--") == -1i64
+        assert engine.user_add("-") == -1i64
+        assert engine.user_add("a_b") == -1i64
+        assert engine.user_add("casa!") == -1i64
+        assert engine.user_add("mundo1") == -1i64
+        assert !engine.is_known("deep-research")
+        assert engine.user_add("deep-research") == 0i64
+        assert engine.is_known("deep-research")
+        assert engine.is_known("DEEP-RESEARCH")
+        assert !engine.is_known("deep")
+        let sx: Vec<SuggestExItem> = engine.suggest_ex("deep", "", 1u64, true)
+        let p: Vec<str> = sx_kind_texts(sx, SUGGEST_EX_P)
+        assert p.len() == 1u64 && p[0] == "deep-research"
+        // Invalid hyphen prefixes never inherit hyphenated user words.
+        assert engine.suggest_ex("deep-", "", 1u64, true).len() == 0u64
+        assert engine.suggest_ex("--", "", 1u64, true).len() == 0u64
+        assert engine.suggest_ex("-research", "", 1u64, true).len() == 0u64
+        assert engine.suggest_ex("deep--research", "", 1u64, true).len() == 0u64
+        engine.user_clear()
+        assert !engine.is_known("deep-research")
+        assert engine.learn("", "deep", "deep-research", 1u64) == 0i64
+        assert engine.learn("", "deep", "-research", 1u64) == -1i64
+        assert engine.learn("", "deep-", "research", 1u64) == -1i64
+        let nw: Vec<str> = engine.next_words("deep", "")
+        assert vec_contains_text(nw, "deep-research")
+        let ctx: Vec<SuggestExItem> = engine.suggest_ex_ctx("deep", "deep", "", 1u64, false)
+        assert vec_contains_text(sx_kind_texts(ctx, SUGGEST_EX_P), "deep-research")
+        assert engine.suggest_ex_ctx("deep-", "deep", "", 1u64, false).len() == 0u64
+        assert engine.suggest_ex_ctx("--", "deep", "", 1u64, false).len() == 0u64
+    }
+}
+
+test "user dictionary prefix words rank before pack words and clear restores pack order" {
+    provide { std.sys.MemFs } {
+        write_user_prefix_pack("/up")?
+        let engine: Engine = Engine.load("/up")?
+        let base_pred: Vec<str> = engine.predict("ca")
+        assert base_pred.len() == 3u64
+        assert base_pred[0] == "casa" && base_pred[1] == "canto" && base_pred[2] == "ca"
+        let base_ex: Vec<str> = sx_kind_texts(engine.suggest_ex("ca", "", 1u64, true), SUGGEST_EX_P)
+        assert same_texts(base_ex, base_pred)
+        let base_ctx: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("ca", "hola", "", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        assert base_ctx.len() == 3u64 && base_ctx[0] == "casa" && base_ctx[1] == "canto"
+        let base_empty: Vec<str> = sx_kind_texts(engine.suggest_ex("", "", 1u64, true), SUGGEST_EX_P)
+        assert base_empty.len() == 4u64 && base_empty[0] == "casa" && base_empty[1] == "canto"
+        let base_next: Vec<str> = engine.next_words("hola", "")
+
+        assert !engine.is_known("casamiento")
+        assert !vec_contains_text(base_ex, "casamiento")
+        assert engine.user_add("casamiento") == 0i64
+        assert engine.is_known("casamiento")
+
+        let pred: Vec<str> = engine.predict("ca")
+        assert pred.len() == 4u64 && pred[0] == "casamiento"
+        assert pred[1] == base_pred[0] && pred[2] == base_pred[1] && pred[3] == base_pred[2]
+        let ex: Vec<str> = sx_kind_texts(engine.suggest_ex("ca", "", 1u64, true), SUGGEST_EX_P)
+        assert ex.len() == 4u64 && ex[0] == "casamiento"
+        assert ex[1] == base_ex[0] && ex[2] == base_ex[1] && ex[3] == base_ex[2]
+        let ctx: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("ca", "hola", "", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        assert ctx.len() == 4u64 && ctx[0] == "casamiento"
+        assert ctx[1] == base_ctx[0] && ctx[2] == base_ctx[1] && ctx[3] == base_ctx[2]
+
+        // Input case pattern applies like pack surfaces.
+        let cap: Vec<str> = sx_kind_texts(engine.suggest_ex("Ca", "", 1u64, true), SUGGEST_EX_P)
+        assert cap.len() > 0u64 && cap[0] == "Casamiento"
+        let up: Vec<str> = sx_kind_texts(engine.suggest_ex("CA", "", 1u64, true), SUGGEST_EX_P)
+        assert up.len() > 0u64 && up[0] == "CASAMIENTO"
+        let ctx_cap: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("Ca", "hola", "", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        assert ctx_cap.len() > 0u64 && ctx_cap[0] == "Casamiento"
+
+        // A non-matching prefix never shows the user word; pack prefixes stay identical.
+        let other: Vec<str> = sx_kind_texts(engine.suggest_ex("ho", "", 1u64, true), SUGGEST_EX_P)
+        assert other.len() == 1u64 && other[0] == "hola"
+        assert !vec_contains_text(other, "casamiento")
+        let other_ctx: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("ho", "hola", "", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        assert !vec_contains_text(other_ctx, "casamiento")
+
+        // Invalid tokens emit nothing; with an empty prefix user words rank like pack words (no user priority).
+        assert engine.suggest_ex("ca-", "", 1u64, true).len() == 0u64
+        assert engine.suggest_ex("ca!", "", 1u64, true).len() == 0u64
+        assert engine.suggest_ex_ctx("ca-", "hola", "", 1u64, true).len() == 0u64
+        assert engine.suggest_ex_ctx("ca!", "hola", "", 1u64, true).len() == 0u64
+        let empty: Vec<str> = sx_kind_texts(engine.suggest_ex("", "", 1u64, true), SUGGEST_EX_P)
+        assert empty.len() == 4u64 && empty[0] == base_empty[0] && empty[1] == base_empty[1]
+
+        // next_words semantics are untouched.
+        let next_after: Vec<str> = engine.next_words("hola", "")
+        assert same_texts(next_after, base_next)
+
+        // Clearing the user dictionary restores the original pack output and order.
+        engine.user_clear()
+        assert !engine.is_known("casamiento")
+        let pred_after: Vec<str> = engine.predict("ca")
+        assert same_texts(pred_after, base_pred)
+        let ex_after: Vec<str> = sx_kind_texts(engine.suggest_ex("ca", "", 1u64, true), SUGGEST_EX_P)
+        assert same_texts(ex_after, base_ex)
+        let ctx_after: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("ca", "hola", "", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        assert same_texts(ctx_after, base_ctx)
+    }
+}
+
+test "real spanish user dictionary primigenum leads pri prefixes and keeps pack order" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let pri_base: Vec<str> = sx_kind_texts(engine.suggest_ex("pri", "", 1u64, true), SUGGEST_EX_P)
+        let ca_base: Vec<str> = sx_kind_texts(engine.suggest_ex("ca", "", 1u64, true), SUGGEST_EX_P)
+        let de_base: Vec<str> = sx_kind_texts(engine.suggest_ex("de", "", 1u64, true), SUGGEST_EX_P)
+        let hola_base: Vec<str> = sx_kind_texts(engine.suggest_ex("hola", "", 1u64, true), SUGGEST_EX_P)
+        let pri_ctx_base: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("pri", "que", "hola", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        let next_base: Vec<str> = engine.next_words("el", "perro")
+        assert !engine.is_known("primigenum")
+        assert !vec_contains_text(pri_base, "primigenum")
+        assert pri_base.len() == 10u64
+
+        assert engine.user_add("primigenum") == 0i64
+        assert engine.is_known("primigenum")
+        let pri: Vec<str> = sx_kind_texts(engine.suggest_ex("pri", "", 1u64, true), SUGGEST_EX_P)
+        let prim: Vec<str> = sx_kind_texts(engine.suggest_ex("prim", "", 1u64, true), SUGGEST_EX_P)
+        let primi: Vec<str> = sx_kind_texts(engine.suggest_ex("primi", "", 1u64, true), SUGGEST_EX_P)
+        let primig: Vec<str> = sx_kind_texts(engine.suggest_ex("primig", "", 1u64, true), SUGGEST_EX_P)
+        assert pri.len() > 0u64 && pri[0] == "primigenum"
+        assert prim.len() > 0u64 && prim[0] == "primigenum"
+        assert primi.len() > 0u64 && primi[0] == "primigenum"
+        assert primig.len() > 0u64 && primig[0] == "primigenum"
+        // The pack keeps its own relative order after the user word, within the same cap.
+        assert pri.len() == 10u64
+        for i in 0u64..9u64 {
+            assert pri[i + 1u64] == pri_base[i]
+        }
+        let pri_ctx: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("pri", "que", "hola", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        assert pri_ctx.len() > 0u64 && pri_ctx[0] == "primigenum"
+        assert pri_ctx_base.len() > 0u64
+
+        // Case variants follow the pack case pattern.
+        let pri_cap: Vec<str> = sx_kind_texts(engine.suggest_ex("Pri", "", 1u64, true), SUGGEST_EX_P)
+        let pri_up: Vec<str> = sx_kind_texts(engine.suggest_ex("PRI", "", 1u64, true), SUGGEST_EX_P)
+        assert pri_cap.len() > 0u64 && pri_cap[0] == "Primigenum"
+        assert pri_up.len() > 0u64 && pri_up[0] == "PRIMIGENUM"
+        let ctx_cap: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("Pri", "que", "hola", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        assert ctx_cap.len() > 0u64 && ctx_cap[0] == "Primigenum"
+
+        // Unrelated pack prefixes and next_words do not change with the user word.
+        let ca: Vec<str> = sx_kind_texts(engine.suggest_ex("ca", "", 1u64, true), SUGGEST_EX_P)
+        let de: Vec<str> = sx_kind_texts(engine.suggest_ex("de", "", 1u64, true), SUGGEST_EX_P)
+        let hola: Vec<str> = sx_kind_texts(engine.suggest_ex("hola", "", 1u64, true), SUGGEST_EX_P)
+        assert same_texts(ca, ca_base)
+        assert same_texts(de, de_base)
+        assert same_texts(hola, hola_base)
+        let next_after: Vec<str> = engine.next_words("el", "perro")
+        assert same_texts(next_after, next_base)
+
+        // Clearing restores the pack prefix order.
+        engine.user_clear()
+        assert !engine.is_known("primigenum")
+        let pri_after: Vec<str> = sx_kind_texts(engine.suggest_ex("pri", "", 1u64, true), SUGGEST_EX_P)
+        assert same_texts(pri_after, pri_base)
+        let pri_ctx_after: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("pri", "que", "hola", 1u64, true),
+            SUGGEST_EX_P,
+        )
+        assert same_texts(pri_ctx_after, pri_ctx_base)
     }
 }
 

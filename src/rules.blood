@@ -276,12 +276,30 @@ pub fn RuleSet.is_word_char(rules: RuleSet, cp: u32) -> bool {
     false
 }
 
+/// `-` only joins two word scalars: it cannot open or close a token, and it cannot
+/// follow another `-` (`prev_was_word` is true only right after a word scalar).
+priv fn token_hyphen_allowed(prev_was_word: bool, idx: u64, count: u64) -> bool {
+    prev_was_word && idx + 1u64 < count
+}
+
 pub fn RuleSet.is_valid_token(rules: RuleSet, s: str) -> bool {
     if s.len() == 0u64 { return false }
+    let count: u64 = s.char_count()
+    let idx: u64 = 0u64
+    let prev_was_word: bool = false
     for ch in s.chars() {
-        if !rules.is_word_char(ch) { return false }
+        let cp: u32 = ch
+        if cp == 45u32 {
+            if !token_hyphen_allowed(prev_was_word, idx, count) { return false }
+            prev_was_word = false
+        } else if rules.is_word_char(cp) {
+            prev_was_word = true
+        } else {
+            return false
+        }
+        idx += 1u64
     }
-    true
+    prev_was_word
 }
 
 /// Folded singular stems proposed by every matching plural rule, in `rules.json` order
