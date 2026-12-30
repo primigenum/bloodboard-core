@@ -6,6 +6,7 @@ priv struct PredCand {
     priv bytes: u64,
     priv extra: u64,
     priv exact: bool,
+    priv user: bool,
 }
 
 priv struct NextCand {
@@ -369,7 +370,8 @@ pub fn Engine.set_personalization(mut engine: Engine, enabled: bool) {
 /// and candidates below the frequency floor `cand.freq * 20 >= exact.freq` are dropped;
 /// for short prefixes (at most two scalars) candidates with at most two extra scalars
 /// are ranked before the rest, both groups by frequency. Longer prefixes keep the
-/// frequency ranking after the exact word.
+/// frequency ranking after the exact word. User-dictionary words matching a non-empty
+/// folded prefix are emitted before pack words, each group in its existing order.
 pub fn Engine.predict(engine: Engine, prefix: str) -> Vec<str> {
     let pkey: str = engine.rules.fold(prefix)
     engine.predict_folded(prefix, pkey)
@@ -414,6 +416,7 @@ priv fn push_pred_at(
         bytes: engine.words[i].word.len(),
         extra,
         exact: is_exact,
+        user: false,
     })
 }
 
@@ -456,6 +459,7 @@ priv fn push_user_pred_at(
         bytes: engine.user_words[i].word.len(),
         extra,
         exact: is_exact,
+        user: pkey.len() > 0u64,
     })
 }
 
@@ -533,7 +537,11 @@ priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str
         }
     }
     cands.sort_by(|a: PredCand, b: PredCand| -> Ordering {
-        if exact_priority && a.exact != b.exact {
+        // User-dictionary matches outrank pack words but keep their relative order;
+        // with no user candidates every flag is false and the pack ranking is unchanged.
+        if a.user != b.user {
+            if a.user { Ordering.Less } else { Ordering.Greater }
+        } else if exact_priority && a.exact != b.exact {
             if a.exact { Ordering.Less } else { Ordering.Greater }
         } else if exact_priority && short_prefix && !a.exact {
             let ga: bool = a.extra <= 2u64
@@ -1028,6 +1036,7 @@ pub fn Engine.next_words(engine: Engine, prev: str, current: str) -> Vec<str> {
             text: c.text.clone(),
             score,
             freq,
+            user: false,
         })
     }
     ranked.sort_by(|a: PrefixCand, b: PrefixCand| -> Ordering {
@@ -1296,6 +1305,7 @@ priv struct PrefixCand {
     priv text: str,
     priv score: i64,
     priv freq: u64,
+    priv user: bool,
 }
 
 priv struct CtxSurface {
@@ -2395,15 +2405,32 @@ priv fn ctx_collect(
     total
 }
 
+/// True when a candidate surface (already folded into `cps`) is a user-dictionary word
+/// matching the folded prefix through `key` or `prefix_key`, mirroring the user ranges
+/// of `predict_folded`. Returns false without scanning when the layer is off or empty.
+priv fn ctx_user_prefix_match(engine: Engine, cps: Vec<u32>, pkey: str) -> bool {
+    if pkey.len() == 0u64 || !engine.personalized || engine.user_words.len() == 0u64 {
+        return false
+    }
+    let pos: u64 = lower_bound_words_cps(engine.user_words, cps)
+    if pos >= engine.user_words.len() || !cps_eq_str(cps, engine.user_words[pos].key) {
+        return false
+    }
+    engine.user_words[pos].key.starts_with(pkey)
+        || engine.user_words[pos].prefix_key.starts_with(pkey)
+}
+
 /// Contextual prefix candidates: prefix completions from `predict` fused with n-gram
 /// continuations of the bigram `(prev1)` and, when `prev2` is non-empty, the trigram
 /// `(prev2, prev1)`. Scores are a deterministic interpolation of trigram, bigram and
-/// unigram probabilities; rank is score desc, frequency desc, text asc.
+/// unigram probabilities; rank is score desc, frequency desc, text asc, except that
+/// user-dictionary words matching a non-empty prefix are emitted before pack candidates.
 priv fn predict_folded_ctx(
     engine: Engine,
     input: CtxPrefixInput
 ) -> Vec<PrefixCand> {
     let pattern: CasePattern = engine.rules.case_pattern(input.word)
+    let pkey: str = input.key.clone()
     let surfaces: Vec<CtxSurface> = Vec.new()
     let has_big: bool = input.prev1_key.len() > 0u64
     let has_tri: bool = has_big && input.prev2_key.len() > 0u64
@@ -2469,6 +2496,7 @@ priv fn predict_folded_ctx(
             text: s.text.clone(),
             score,
             freq,
+            user: ctx_user_prefix_match(engine, key_cps, pkey),
         })
     }
     cands.sort_by(|a: PrefixCand, b: PrefixCand| -> Ordering {
@@ -2481,13 +2509,41 @@ priv fn predict_folded_ctx(
         }
     })
     let out: Vec<PrefixCand> = Vec.with_capacity(SUGGEST_EX_MAX_P)
-    for c in cands {
-        if out.len() >= SUGGEST_EX_MAX_P { break }
-        out.push(PrefixCand {
-            text: c.text.clone(),
-            score: c.score,
-            freq: c.freq,
-        })
+    if engine.personalized && engine.user_words.len() > 0u64 {
+        // Stable partition: user matches first, then the rest, preserving the ranked
+        // order inside each group and the same cap.
+        for i in 0u64..cands.len() {
+            if out.len() >= SUGGEST_EX_MAX_P { break }
+            if cands[i].user {
+                out.push(PrefixCand {
+                    text: cands[i].text.clone(),
+                    score: cands[i].score,
+                    freq: cands[i].freq,
+                    user: true,
+                })
+            }
+        }
+        for i in 0u64..cands.len() {
+            if out.len() >= SUGGEST_EX_MAX_P { break }
+            if !cands[i].user {
+                out.push(PrefixCand {
+                    text: cands[i].text.clone(),
+                    score: cands[i].score,
+                    freq: cands[i].freq,
+                    user: false,
+                })
+            }
+        }
+    } else {
+        for c in cands {
+            if out.len() >= SUGGEST_EX_MAX_P { break }
+            out.push(PrefixCand {
+                text: c.text.clone(),
+                score: c.score,
+                freq: c.freq,
+                user: false,
+            })
+        }
     }
     out
 }
@@ -2534,7 +2590,14 @@ priv fn Engine.suggest_ex_impl(
     let key: str = engine.rules.fold(word)
     let prev_key: str = engine.rules.fold(prev1)
     let prev2_key: str = if use_context { engine.rules.fold(prev2) } else { "" }
-    let prefixes: Vec<str> = engine.predict_folded(word, key)
+    // A non-empty prefix must be a valid token to complete; invalid input such as
+    // `deep-` or `--` must not inherit hyphenated user words through raw string match.
+    let token_ok: bool = word.len() == 0u64 || engine.rules.is_valid_token(word)
+    let prefixes: Vec<str> = if token_ok {
+        engine.predict_folded(word, key)
+    } else {
+        Vec.new()
+    }
     let short_ctx: Vec<CorrCand> = if use_context {
         collect_ctx_short_corrections(
             engine,
@@ -2635,24 +2698,26 @@ priv fn Engine.suggest_ex_impl(
     }
 
     if use_context && prev_key.len() > 0u64 {
-        let ctx_prefixes: Vec<PrefixCand> = predict_folded_ctx(
-            engine,
-            CtxPrefixInput {
-                word: word.clone(),
-                key: key.clone(),
-                prev1_key: prev_key.clone(),
-                prev2_key,
-                prefixes,
-            },
-        )
-        for i in 0u64..ctx_prefixes.len() {
-            if i >= SUGGEST_EX_MAX_P { break }
-            out.push(SuggestExItem {
-                kind: SUGGEST_EX_P,
-                text: ctx_prefixes[i].text.clone(),
-                score: ctx_prefixes[i].score,
-                auto: false,
-            })
+        if token_ok {
+            let ctx_prefixes: Vec<PrefixCand> = predict_folded_ctx(
+                engine,
+                CtxPrefixInput {
+                    word: word.clone(),
+                    key: key.clone(),
+                    prev1_key: prev_key.clone(),
+                    prev2_key,
+                    prefixes,
+                },
+            )
+            for i in 0u64..ctx_prefixes.len() {
+                if i >= SUGGEST_EX_MAX_P { break }
+                out.push(SuggestExItem {
+                    kind: SUGGEST_EX_P,
+                    text: ctx_prefixes[i].text.clone(),
+                    score: ctx_prefixes[i].score,
+                    auto: false,
+                })
+            }
         }
         return out
     }

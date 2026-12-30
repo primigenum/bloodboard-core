@@ -23,7 +23,10 @@ see `PACK_FORMAT.md`, "One-edit split fallback"). `suggest_ex_ctx` adds contextu
 trigram `(prev2, prev1)`, context weight margin 1.5, always `auto = false`; e.g.
 `Hola que tsl` -> `tal`, `qe` after `por` -> `que`, `boy` after `me` -> `voy`,
 while `boy` after `yo` returns `soy` and `voy` by corpus weights; see
-`PACK_FORMAT.md`, "`Engine.suggest_ex_ctx`"). `next_words` (K25b) interpolates
+`PACK_FORMAT.md`, "`Engine.suggest_ex_ctx`"). For a non-empty folded prefix,
+`predict_folded`/`predict_folded_ctx` emit matching user-dictionary words before
+pack words (stable internal order, same caps; `PACK_FORMAT.md`, "Personal dictionary
+and local learning"). `next_words` (K25b) interpolates
 trigram/bigram/unigram candidates with the `CTX_LAMBDA_*` constants and falls
 back to deterministic unigrams when no context rows exist (never empty unless
 `max_suggestions = 0`); the C ABI and header are unchanged (19 symbols).
@@ -35,7 +38,7 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 ## Structure
 
 - `src/{rules,pack,engine,cabi}.blood`: engine sources and C ABI (including the 6
-  K14 personalization exports); `src/*_tests.blood`: Blood tests (73/73 expected,
+  K14 personalization exports); `src/*_tests.blood`: Blood tests (77/77 expected,
   including `src/alloc_budget_tests.blood` and `src/property_tests.blood`).
 - `packs/{es,en,ru}/`: `manifest.json` (inventory with size + SHA-256 per payload),
   `rules.json`, `lexicon.txt`, `ngrams.txt`.
@@ -65,12 +68,11 @@ bun scripts/validate_packs.ts                       # manifests, payload hashes,
 bun scripts/validate_packs.ts --zips build/packs     # also verify downloaded release zips
 ```
 
-Blood toolchain (not public; 0.0.26 is the current default and the toolchain that
-ran the gates below, while the K25b arm64 prebuilt was produced with 0.0.21 and
-the K25b host prebuilt with 0.0.23; both toolchains revalidate the same sources
-byte-identically) is required for compilation, tests and evals; CI only runs the
-Bun validation above. Expected results: `load`/`check` ok, `blood test
-teclado_blood_core --frozen` 73/73 (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
+Blood toolchain (not public; 0.0.27 is the current default and the toolchain that
+ran the gates below and built the 2026-12-30 prebuilts) is required for
+compilation, tests and evals; CI only runs the Bun validation above. Expected
+results: `load`/`check` ok, `blood test
+teclado_blood_core --frozen` 77/77 (49 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
 + 1 allocation budget + 7 properties), `lint` 0, eval 285/285:
 
 ```sh
@@ -82,14 +84,13 @@ blood --db <tmp-db> run teclado_blood_core_eval.main
 ```
 
 Build the shared library and header as documented in `PACK_FORMAT.md`; arm64
-builds set `ANDROID_NDK_HOME` to an Android NDK r28c install. K25b artifacts
-(2026-12-27/28, evidence in `tb-k25/b/` and `tb-k25/b-tester/`): arm64 (Blood
-0.0.21 + NDK r28c) `a01efc97c8c51e08421675293db004dc505f9524b6b2a5160a33668e436650c5`
-526240 B and host (0.0.23) `d0895e2a8c4dc902f17f9f371e8583bc3fb36a5d6413f4f9fc285ad5d33b97a2`
-595168 B; `teclado_blood.h` `6ac566d1…` 3444 B and the 19 exported symbols are
-unchanged. K22 artifacts (arm64 `0bba37bb…` 502048 B, host `268628c1…` 568160 B)
-are historical and superseded by K25b. Regenerating packs
-needs the Tatoeba exports (CC BY 2.0 FR), which are not in the repo:
+builds set `ANDROID_NDK_HOME` to an Android NDK r28c install. Current prebuilts
+(2026-12-30, Blood 0.0.27 + NDK r28c): arm64
+`0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba` 459312 B and
+host `1930fdb62e6beebcb0831179dd217a354895bb38fc10019c0088c5f6734979b5` 537976 B;
+`teclado_blood.h` `6ac566d1…` 3444 B and the 19 exported symbols are unchanged.
+Regenerating packs needs the Tatoeba exports
+(CC BY 2.0 FR), which are not in the repo:
 
 ```sh
 bun scripts/build_pack_data.ts es <spa_sentences.tsv> packs/es
@@ -141,9 +142,9 @@ under tag `v0.2.3`; EN and RU under tag `v0.1.0`) because the catalog URLs are
 embedded in the app. Both releases are published on `primigenum/bloodboard`
 (tags on the app repository `main` commit
 `dd85f5f3f5dec4effb79ab357a416ceb00a98b85`): `v0.1.0` holds the app APK
-`bloodboard-0.1.31-blood.apk` (0.1.31-blood, versionCode 32, 1,314,545 bytes,
+`bloodboard-0.1.32-blood.apk` (0.1.32-blood, versionCode 33, 1,264,337 bytes,
 SHA-256
-`0a41b5e81d9f055c479e23ef0c7427987ddf7b3e174eb8b178b27ee42b2ba5eb`), the
+`05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c`), the
 EN/RU 0.1.0 zips, `catalog.json` and `SHA256SUMS`; `v0.2.3` holds the ES 0.2.3
 zip, `catalog.json` and `SHA256SUMS`. Do not move files between those tags.
 

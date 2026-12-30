@@ -536,6 +536,23 @@ test "cabi is_known user dictionary learning and personalization work without tr
         assert c_user_add(h, b"Xkopr1") == -1i64
         assert c_user_add(h, bad.view_of()) == -1i64
         assert c_user_add(h, b"hola") == 0i64
+        assert c_user_add(h, b"-deep") == -1i64
+        assert c_user_add(h, b"deep-") == -1i64
+        assert c_user_add(h, b"deep--research") == -1i64
+        assert c_user_add(h, b"deep-research") == 0i64
+        assert c_is_known(h, b"deep-research") == 1i64
+        assert c_is_known(h, b"DEEP-RESEARCH") == 1i64
+        let dplen: i64 = c_predict(h, b"deep", mut buf)
+        assert dplen > 0i64
+        let dpredicted: str = match cb_decode(buf[0u64..dplen.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert vec_contains_text(dpredicted.split("\n"), "deep-research")
+        assert c_learn(h, b"", b"deep", b"deep-research", 1u32) == 0i64
+        let nw_deep: i64 = c_next_words(h, b"deep", b"", mut buf)
+        assert nw_deep == 13i64
+        assert cb_bytes_eq(buf[0u64..13u64], "deep-research")
         assert c_user_add(h, b"Xkopr") == 0i64
         assert c_is_known(h, b"Xkopr") == 1i64
         assert c_is_known(h, b"xkopr") == 1i64
@@ -546,6 +563,25 @@ test "cabi is_known user dictionary learning and personalization work without tr
             .None => "",
         }
         assert vec_contains_text(predicted.split("\n"), "Xkopr")
+
+        // User prefix words lead the suggest_ex/suggest_ex_ctx P lines over the pack.
+        assert c_user_add(h, b"primigenum") == 0i64
+        let n_pri: i64 = c_suggest_ex(h, b"pri", b"", 1u32, 1i32, mut buf)
+        assert n_pri > 0i64
+        let pri_text: str = match cb_decode(buf[0u64..n_pri.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(pri_text, true)
+        assert cb_ex_has_kind_text(pri_text, "P", "primigenum")
+        let n_pri_ctx: i64 = c_suggest_ex_ctx(h, b"pri", b"que", b"hola", 1u32, 0i32, mut buf)
+        assert n_pri_ctx > 0i64
+        let pri_ctx_text: str = match cb_decode(buf[0u64..n_pri_ctx.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(pri_ctx_text, true)
+        assert cb_ex_has_kind_text(pri_ctx_text, "P", "primigenum")
 
         let nw_unknown: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
         assert nw_unknown == 30i64

@@ -72,7 +72,7 @@ All fields are required for schema 1. Arrays that carry replacement pairs use `{
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | Must be `1`. |
-| `word_chars` | Allowed word scalars. Upper forms are accepted through `upper`; every scalar in a lexicon token or n-gram token must pass `is_valid_token`. `=` (U+003D) is rejected because it is the reserved `suggest` wire header marker. ES uses `a-z` plus `ñ` and accented vowels (`áéíóúü`); EN uses `a-z` plus `'`; RU uses the full lowercase Cyrillic alphabet including `ё`, `ъ`, `ь` and `й`. |
+| `word_chars` | Allowed word scalars. Upper forms are accepted through `upper`. `is_valid_token` accepts a non-empty token whose scalars are all a `word_char` (or its accepted upper form) or an internal `-` (U+002D) strictly between two word scalars: no leading, trailing or consecutive `-`, and several internal hyphens are allowed (`deep-research`, `a-b-c`). `-` is not a word scalar in the three shipped packs, which exclude it from `word_chars`, so `is_word_char` and `alphabet` omit it; the same token rule applies to lexicon tokens, n-gram tokens, `user_add` and `learn`; invalid inputs such as `deep-`, `--` or `-research` emit no `suggest_ex`/`suggest_ex_ctx` candidates. `=` (U+003D) is rejected because it is the reserved `suggest` wire header marker. ES uses `a-z` plus `ñ` and accented vowels (`áéíóúü`); EN uses `a-z` plus `'`; RU uses the full lowercase Cyrillic alphabet including `ё`, `ъ`, `ь` and `й`. |
 | `fold` | Scalar-to-string folding table applied one Unicode scalar at a time. Unmapped scalars pass through. Used for case folding and diacritic folding (ES 0.2.3 maps uppercase to lowercase and accents/umlaut to plain vowels but keeps `ñ`/`Ñ` folded to `ñ`, distinct from `n`; EN maps `A-Z` to `a-z` and `’` to `'`; RU maps uppercase Cyrillic `А-Я` and `Ё` to lowercase, keeping `ё` distinct from `е`). Each `from` must be exactly one scalar; `to` must be non-empty. |
 | `prefix_fold` | Optional list (default empty, so older packs remain valid) applied only when matching prefix candidates, after `fold`. ES maps `ñ` to `n` here so typing `manan` still reaches `mañana` while exact corrections keep `ñ` distinct. Same `{from, to}` shape and validation as `fold`. |
 | `upper` | Lowercase-to-uppercase scalar table. Defines case detection (`Lower`, `Capitalized`, `Upper`, `Mixed`) and the uppercase applied to suggestions/corrections. Each `from` and `to` must be one scalar; `to` cannot be `=` (reserved `suggest` header marker). |
@@ -291,6 +291,8 @@ EN 768,721 B, RU 1,256,632 B).
       short pieces (`holaqu`, `holaq`) and words with an exact split never reach the fallback.
   - **P (prefixes)**: for `suggest_ex`, and for `suggest_ex_ctx` when the folded `prev1` is empty,
     the same ranked list as `predict`, truncated to 10, with the folded max frequency as score.
+    User-dictionary words matching a non-empty prefix lead the list while pack words keep their
+    relative order (see "Personal dictionary and local learning").
 - `Engine.suggest_ex_ctx(engine, word, prev1, prev2, max_edits, want_autocorrect) -> Vec<SuggestExItem>`:
   contextual variant of `suggest_ex`. `S` (splits) and `auto` keep the exact `suggest_ex` rules using
   `prev1` as the previous word; `prev2` never affects them. With an empty folded `prev1` (including
@@ -343,7 +345,10 @@ EN 768,721 B, RU 1,256,632 B).
     drop their weight and the remaining weights renormalize, so a missing trigram falls back to
     bigram+unigram, unknown context falls back to unigram (without emptying the prefix list), and a
     missing `P` frequency surface contributes 0. `score = round(1e9 * p)` (non-negative `i64`).
-  - Rank order is score desc, frequency desc, text ascending, truncated to 10 `P`. Contextual
+  - Rank order is score desc, frequency desc, text ascending, truncated to 10 `P`, except that,
+    for a non-empty folded prefix, user-dictionary words matching it are emitted before pack
+    candidates (stable partition of that order, same 10 cap; see "Personal dictionary and local
+    learning"). Contextual
     candidates outside the frequency top-10 can enter the list. A `prev1` with no n-gram rows
     renormalizes to the unigram term (frequency ranking); because that path skips the exact-word/
     short-extension ordering applied by `predict`, an unknown `prev1` can reorder short prefixes
@@ -389,8 +394,16 @@ Limits and constants (`src/pack.blood`):
   Accepted words store the surface verbatim, `key = fold(word)`, `prefix_key = prefix_fold(key)` and
   `freq = USER_WORD_FREQ`; `user_total_freq` grows by `USER_WORD_FREQ`. User words participate in
   `is_known` by folded key (case/accent-folded equality, any accepted surface), in `predict`/`suggest_ex`
-  prefix completion with the same ranking, exact-word priority/floor and short-prefix rules as pack
-  words, and in `lex_max_freq` when an exact key is frequent enough to trigger the priority path.
+  prefix completion with the same intra-group ranking, exact-word priority/floor and short-prefix
+  rules as pack words (same folded prefix), and in `lex_max_freq` when an exact key is frequent
+  enough to trigger the priority path. For a non-empty folded prefix, `predict_folded` and
+  `predict_folded_ctx` emit the matching user words before pack words (user words first, then pack
+  words, each group in its existing order) within the same caps (`max_suggestions` / 10 `P`) and
+  with the pack case pattern applied. With an empty
+  prefix, matching user words compete in the same ranking as pack words with `USER_WORD_FREQ` and no
+  user priority (the sorting `user` flag is only set for a non-empty prefix), subject to the same
+  caps and `exact_priority` filter; an empty user dictionary leaves the pack output and order
+  unchanged.
 - `Engine.user_clear(mut engine)`: empties `user_words`, `user_prefix_order` and `user_total_freq`;
   learned rows are untouched.
 - `Engine.learn(mut engine, prev2, prev1, next, delta) -> i64`: records a local n-gram increment and
@@ -584,12 +597,25 @@ ANDROID_NDK_HOME=<ndk-r28c-install> \
   -o build/libteclado_blood.so
 ```
 
-Resulting artifact properties (K25b measured 2026-12-27/28 with Blood 0.0.21, `#ecd70744` +
-NDK r28c for the arm64 build and default Blood 0.0.23 for the host build; gates with the
-0.0.23 toolchain: `load`/`check` ok, tests 63/63 at K25b (45 base + 10 K14 + 3 K22a + 5 K25b;
-current suite 73/73 including 2 K25d, 1 allocation budget and 7 properties),
-`lint` 0 findings, eval 285/285, `bun scripts/validate_packs.ts --zips build/packs` 3
-packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical):
+Resulting artifact properties. Current prebuilts (2026-12-30, Blood 0.0.27 + NDK r28c;
+gates: `load`/`check` ok, tests 77/77, `lint` 0 findings, eval 285/285; independent tester
+rebuilds byte-identical):
+
+- Android arm64 `libteclado_blood.so`: 459,312 bytes, SHA-256
+  `0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba`.
+- Host x86_64 `libteclado_blood_host.so`: 537,976 bytes, SHA-256
+  `1930fdb62e6beebcb0831179dd217a354895bb38fc10019c0088c5f6734979b5`.
+- `teclado_blood.h`: 3,444 bytes, SHA-256
+  `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f`; generated
+  header, byte-identical between host and arm64 builds, 19 exported symbols.
+
+Historical K25b measurements (2026-12-27/28 with Blood 0.0.21, `#ecd70744` + NDK r28c for
+the arm64 build and default Blood 0.0.23 for the host build; gates with the 0.0.23
+toolchain: `load`/`check` ok, tests 63/63 at K25b (45 base + 10 K14 + 3 K22a + 5 K25b;
+current suite 77/77 including 2 K25d, 1 allocation budget, 7 properties and the 2
+compound-hyphen tests and the 2 user-prefix tests); `bun scripts/validate_packs.ts --zips
+build/packs` 3 packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical;
+superseded by the current 2026-12-30 (Blood 0.0.27) prebuilts above, see AGENTS.md):
 
 - Android arm64 `libteclado_blood.so`: 526,240 bytes, SHA-256
   `a01efc97c8c51e08421675293db004dc505f9524b6b2a5160a33668e436650c5`; ELF 64-bit LSB shared
@@ -616,7 +642,8 @@ packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical):
   positive, no-op, boundary, invalid UTF-8, invalid/zero/closed handle, clear-separation and
   disable/re-enable cases; it reports `driver: PASS (6 new ABI functions, trap code 0)` with
   `blood_last_trap_code()` and `blood_cdylib_last_trap()` both `0`.
-- K22 artifacts are historical and superseded by the K25b ones above: arm64 `0bba37bb…`
+- K22 artifacts are historical and superseded by the K25b list above and by the current
+  2026-12-30 (Blood 0.0.27) prebuilts listed at the top of this section: arm64 `0bba37bb…`
   502,048 bytes and host `268628c1…` 568,160 bytes.
 
 Blood 0.0.26 measurements (2026-12-29, C1-C3 sources; the build commands above are unchanged):

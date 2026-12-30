@@ -67,6 +67,22 @@ test "token validation uses the pack alphabet" {
     assert !rules.is_valid_token("perro")
 }
 
+test "token validation accepts internal hyphens only between word scalars" {
+    let rules: RuleSet = RuleSet.from_json(synthetic_rules_json())?
+    assert rules.is_valid_token("can-cion")
+    assert rules.is_valid_token("CAN-CION")
+    assert rules.is_valid_token("ca-na-ca")
+    assert !rules.is_word_char(45u32)
+    assert !rules.is_valid_token("-cancion")
+    assert !rules.is_valid_token("cancion-")
+    assert !rules.is_valid_token("can--cion")
+    assert !rules.is_valid_token("-")
+    assert !rules.is_valid_token("--")
+    assert !rules.is_valid_token("ca_n")
+    assert !rules.is_valid_token("cancion!")
+    assert !rules.is_valid_token("cancion1")
+}
+
 test "plural rules propose deduplicated stems in order on folded forms" {
     let rules: RuleSet = RuleSet.from_json(synthetic_rules_json())?
     let luces: Vec<str> = rules.plural_stems("luces")
