@@ -1196,7 +1196,8 @@ test "cabi suggest_ex_ctx validates utf8, buffers, handles and emits contextual 
         let lines: Vec<str> = text.split("\n")
         assert lines.len() >= 10u64
         let parts: Vec<str> = lines[0].split("\t")
-        assert parts.len() == 4u64 && parts[0] == "P" && parts[1] == "te" && parts[3] == "0"
+        assert parts.len() == 5u64 && parts[0] == "P" && parts[1] == "te" && parts[3] == "0"
+        assert parts[4] == "p"
         let n_tri: i64 = c_suggest_ex_ctx(h, b"t", b"casa", b"a", 1u32, 0i32, mut buf)
         assert n_tri > 0i64
         let tri_text: str = match wire_strict_utf8(buf[0u64..n_tri.to_u64()]) {
@@ -1205,7 +1206,8 @@ test "cabi suggest_ex_ctx validates utf8, buffers, handles and emits contextual 
         }
         let tri_lines: Vec<str> = tri_text.split("\n")
         let tri_parts: Vec<str> = tri_lines[0].split("\t")
-        assert tri_parts.len() == 4u64 && tri_parts[0] == "P" && tri_parts[1] == "temprano"
+        assert tri_parts.len() == 5u64 && tri_parts[0] == "P" && tri_parts[1] == "temprano"
+        assert tri_parts[4] == "p"
         c_close(h)
         assert c_suggest_ex_ctx(h, b"t", b"que", b"", 1u32, 1i32, mut buf) == -1i64
         provide { CtxCabiHeap } { CtxCabiHeap.release(slot_ptr) }
@@ -1246,12 +1248,11 @@ test "user dictionary marks words known, predicts them and ignores C and S" {
         assert sx_kind_texts(sxc, SUGGEST_EX_S).len() == 0u64
         let pxc: Vec<SuggestExItem> = engine.suggest_ex_ctx("Xk", "hola", "", 1u64, false)
         assert vec_contains_text(sx_kind_texts(pxc, SUGGEST_EX_P), "Xkopr")
+        // Unknown contexts fall back to user words first, then pack unigrams.
         let unknown_cur: Vec<str> = engine.next_words("hola", "Xkopr")
-        assert unknown_cur.len() == 2u64 && unknown_cur[0] == "son" && unknown_cur[1] == "muy"
-        assert !vec_contains_text(unknown_cur, "Xkopr")
+        assert unknown_cur.len() == 2u64 && unknown_cur[0] == "Xkopr" && unknown_cur[1] == "son"
         let unknown_prev: Vec<str> = engine.next_words("Xkopr", "")
-        assert unknown_prev.len() == 2u64 && unknown_prev[0] == "son" && unknown_prev[1] == "muy"
-        assert !vec_contains_text(unknown_prev, "Xkopr")
+        assert unknown_prev.len() == 2u64 && unknown_prev[0] == "Xkopr" && unknown_prev[1] == "son"
         // Same folded key is a no-op and does not add a second surface.
         assert engine.user_add("xkopr") == 0i64
         let dup: Vec<str> = engine.predict("xk")
@@ -1373,9 +1374,12 @@ test "user dictionary prefix words rank before pack words and clear restores pac
         let empty: Vec<str> = sx_kind_texts(engine.suggest_ex("", "", 1u64, true), SUGGEST_EX_P)
         assert empty.len() == 4u64 && empty[0] == base_empty[0] && empty[1] == base_empty[1]
 
-        // next_words semantics are untouched.
+        // The learned/bigram ranking keeps pack order and adds the user word last
+        // (zero n-gram weight, unigram term only).
         let next_after: Vec<str> = engine.next_words("hola", "")
-        assert same_texts(next_after, base_next)
+        assert next_after.len() == base_next.len() + 1u64
+        assert next_after[0] == base_next[0] && next_after[1] == base_next[1]
+        assert next_after[2] == base_next[2] && next_after[3] == "casamiento"
 
         // Clearing the user dictionary restores the original pack output and order.
         engine.user_clear()
@@ -1448,8 +1452,14 @@ test "real spanish user dictionary primigenum leads pri prefixes and keeps pack 
         assert same_texts(ca, ca_base)
         assert same_texts(de, de_base)
         assert same_texts(hola, hola_base)
+        // The contextual list keeps its pack order and the user word enters the pool
+        // with zero n-gram weight at the tail.
         let next_after: Vec<str> = engine.next_words("el", "perro")
-        assert same_texts(next_after, next_base)
+        assert next_after.len() == next_base.len() + 1u64
+        for i in 0u64..next_base.len() {
+            assert next_after[i] == next_base[i]
+        }
+        assert next_after[next_base.len()] == "primigenum"
 
         // Clearing restores the pack prefix order.
         engine.user_clear()
@@ -1478,6 +1488,107 @@ test "user dictionary enforces the 2000 word cap" {
     }
 }
 
+test "user dictionary later sibling wins on short prefix regardless of length and exact_priority" {
+    provide { std.sys.MemFs } {
+        // Prefix without pack matches: `exact_priority` is false, so the old
+        // equal-frequency bytes-ascending order put the shorter sibling first.
+        let lex_free: str = std.text.with_capacity(32u64)
+        lex_free.push("zzz\t10\n")
+        write_pack_text("/urank_a", rules_json_with_limit(4u64), lex_free, "zzz\tzzz\t1\n")?
+        let free: Engine = Engine.load("/urank_a")?
+        assert free.predict("q").len() == 0u64
+        assert free.user_add("qa") == 0i64
+        assert free.user_add("qaaaa") == 0i64
+        let free_pred: Vec<str> = free.predict("q")
+        assert free_pred.len() == 2u64
+        assert free_pred[0] == "qaaaa" && free_pred[1] == "qa"
+        // Exact pack word at the priority floor enables the short-prefix extra
+        // heuristic; the newer longer user sibling must still rank first.
+        let lex_exact: str = std.text.with_capacity(32u64)
+        lex_exact.push("q\t500\n")
+        write_pack_text("/urank_b", rules_json_with_limit(4u64), lex_exact, "q\tq\t1\n")?
+        let exact: Engine = Engine.load("/urank_b")?
+        assert exact.user_add("qa") == 0i64
+        assert exact.user_add("qaaaa") == 0i64
+        let pred: Vec<str> = exact.predict("q")
+        assert pred.len() == 3u64
+        assert pred[0] == "qaaaa" && pred[1] == "qa" && pred[2] == "q"
+    }
+}
+
+test "user dictionary exact word ranks before newer heavier siblings" {
+    provide { std.sys.MemFs } {
+        let lex: str = std.text.with_capacity(32u64)
+        lex.push("zzz\t10\n")
+        write_pack_text("/urank_exact", rules_json_with_limit(4u64), lex, "zzz\tzzz\t1\n")?
+        let engine: Engine = Engine.load("/urank_exact")?
+        assert engine.user_add("qa") == 0i64
+        assert engine.user_add("qab") == 0i64
+        let pred: Vec<str> = engine.predict("qa")
+        assert pred.len() == 2u64
+        assert pred[0] == "qa" && pred[1] == "qab"
+        // The newer sibling carries the heavier weight; only the explicit
+        // exact-first user rule keeps the exact word at the top.
+        assert engine.user_words[0].key == "qa" && engine.user_words[0].freq == USER_WORD_FREQ
+        assert engine.user_words[1].key == "qab"
+        assert engine.user_words[1].freq == USER_WORD_FREQ + USER_WORD_FREQ_STEP
+    }
+}
+
+test "user dictionary duplicate ignores insertion weight and leaves ranking intact" {
+    provide { std.sys.MemFs } {
+        let lex: str = std.text.with_capacity(32u64)
+        lex.push("zzz\t10\n")
+        write_pack_text("/urank_dup", rules_json_with_limit(4u64), lex, "zzz\tzzz\t1\n")?
+        let engine: Engine = Engine.load("/urank_dup")?
+        assert engine.user_add("qa") == 0i64
+        assert engine.user_add("qaaaa") == 0i64
+        let before: Vec<str> = engine.predict("q")
+        let total_before: u64 = engine.user_total_freq
+        assert total_before == 2u64 * USER_WORD_FREQ + USER_WORD_FREQ_STEP
+        assert engine.user_words.len() == 2u64
+        assert engine.user_add("qa") == 0i64
+        assert engine.user_add("QA") == 0i64
+        assert engine.user_add("Qaaaa") == 0i64
+        assert engine.user_words.len() == 2u64
+        assert engine.user_total_freq == total_before
+        let after: Vec<str> = engine.predict("q")
+        assert same_texts(after, before)
+        assert after.len() == 2u64 && after[0] == "qaaaa" && after[1] == "qa"
+        assert engine.user_words[0].freq == USER_WORD_FREQ
+        assert engine.user_words[1].freq == USER_WORD_FREQ + USER_WORD_FREQ_STEP
+    }
+}
+
+test "user dictionary clear resets weights and replay reproduces the ranking" {
+    provide { std.sys.MemFs } {
+        let lex: str = std.text.with_capacity(32u64)
+        lex.push("zzz\t10\n")
+        write_pack_text("/urank_replay", rules_json_with_limit(4u64), lex, "zzz\tzzz\t1\n")?
+        let engine: Engine = Engine.load("/urank_replay")?
+        assert engine.user_add("qb") == 0i64
+        assert engine.user_add("qaaaa") == 0i64
+        assert engine.user_add("qa") == 0i64
+        let first: Vec<str> = engine.predict("q")
+        assert first.len() == 3u64
+        assert first[0] == "qa" && first[1] == "qaaaa" && first[2] == "qb"
+        let total_first: u64 = engine.user_total_freq
+        assert total_first == 3u64 * USER_WORD_FREQ + 3u64 * USER_WORD_FREQ_STEP
+        engine.user_clear()
+        assert engine.user_words.len() == 0u64
+        assert engine.user_total_freq == 0u64
+        assert engine.predict("q").len() == 0u64
+        assert engine.user_add("qb") == 0i64
+        assert engine.user_add("qaaaa") == 0i64
+        assert engine.user_add("qa") == 0i64
+        let replayed: Vec<str> = engine.predict("q")
+        assert same_texts(replayed, first)
+        assert engine.user_total_freq == total_first
+        assert engine.user_words[2].key == "qb"
+        assert engine.user_words[2].freq == USER_WORD_FREQ
+    }
+}
+
 test "personalization flag hides layers and blocks mutations until re-enabled" {
     provide { std.sys.MemFs } {
         write_mini_pack("/mini")?
@@ -1495,7 +1606,7 @@ test "personalization flag hides layers and blocks mutations until re-enabled" {
         engine.set_personalization(true)
         assert engine.is_known("Xkopr")
         let restored: Vec<str> = engine.next_words("hola", "")
-        assert restored.len() == 1u64 && restored[0] == "mundo"
+        assert restored.len() == 2u64 && restored[0] == "mundo" && restored[1] == "Xkopr"
         engine.set_personalization(false)
         engine.user_clear()
         engine.learn_clear()
@@ -1579,7 +1690,7 @@ test "learning and user dictionary clear independently" {
         assert engine.user_add("Xkopr") == 0i64
         engine.learn_clear()
         let after_clear: Vec<str> = engine.next_words("hola", "")
-        assert after_clear.len() == 2u64 && after_clear[0] == "son" && after_clear[1] == "muy"
+        assert after_clear.len() == 2u64 && after_clear[0] == "Xkopr" && after_clear[1] == "son"
         assert engine.is_known("Xkopr")
         assert engine.user_add("Xkopr") == 0i64
     }
@@ -1762,13 +1873,16 @@ test "next_words unknown or empty contexts fall back to deterministic unigrams" 
         // "hola" has no pack context rows, so the fallback repeats the same list.
         let empty_cur: Vec<str> = engine.next_words("hola", "")
         assert empty_cur.len() == 10u64 && empty_cur[0] == "son"
-        // The fallback reads only the pack lexicon, never the user dictionary.
+        // The fallback emits user words first and fills the rest of the cap from pack unigrams.
         assert engine.user_add("Xkopr") == 0i64
         let with_user: Vec<str> = engine.next_words("", "Xkopr")
-        assert with_user.len() == 10u64 && with_user[0] == "son"
-        assert !vec_contains_text(with_user, "Xkopr")
+        assert with_user.len() == 10u64
+        assert with_user[0] == "Xkopr" && with_user[1] == "son"
+        assert with_user[9] == "perro"
+        assert !vec_contains_text(with_user, "mañana")
         let again: Vec<str> = engine.next_words("zzz", "qqq")
-        assert again.len() == unknown.len() && again[0] == "son" && again[9] == "mañana"
+        assert again.len() == 10u64 && again[0] == "Xkopr" && again[1] == "son"
+        assert again[9] == "perro"
     }
 }
 
@@ -1842,6 +1956,140 @@ test "next_words tie breaks by text and honors max_suggestions" {
         assert out.len() == 2u64 && out[0] == "aaa" && out[1] == "bbb"
         let out_prev: Vec<str> = engine.next_words("x", "")
         assert out_prev.len() == 2u64 && out_prev[0] == "aaa" && out_prev[1] == "bbb"
+    }
+}
+
+test "user dictionary prefix is exempt from pack exact_priority frequency floor" {
+    provide { std.sys.MemFs } {
+        let lex: str = "pri\t20000\nprial\t500\nprima\t3000\n"
+        let ng: str = "hola\tpri\t5\n"
+        write_pack_text("/exact_u", rules_json_with_limit(4u64), lex, ng)?
+        let engine: Engine = Engine.load("/exact_u")?
+        // Pack-only: `prial` (500 * 20 < 20000) is still dropped by the pack floor.
+        let base_pred: Vec<str> = engine.predict("pri")
+        assert same_texts(base_pred, ["pri", "prima"])
+        let base_sx: Vec<str> = sx_kind_texts(engine.suggest_ex("pri", "", 1u64, false), SUGGEST_EX_P)
+        let base_ctx: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("pri", "hola", "", 1u64, false),
+            SUGGEST_EX_P,
+        )
+        assert same_texts(base_ctx, ["pri", "prima"])
+        // A longer user word (freq 500) would fail the pack floor (500 * 20 < 20000).
+        assert engine.user_add("primigenum") == 0i64
+        let expected: Vec<str> = Vec.new()
+        expected.push("primigenum")
+        expected.push("pri")
+        expected.push("prima")
+        assert same_texts(engine.predict("pri"), expected)
+        let sx_p: Vec<str> = sx_kind_texts(engine.suggest_ex("pri", "", 1u64, false), SUGGEST_EX_P)
+        assert same_texts(sx_p, expected)
+        let ctx_p: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("pri", "hola", "", 1u64, false),
+            SUGGEST_EX_P,
+        )
+        assert same_texts(ctx_p, expected)
+        // Clearing the user layer restores the exact pack-only output.
+        engine.user_clear()
+        assert same_texts(engine.predict("pri"), base_pred)
+        let sx_after: Vec<str> = sx_kind_texts(engine.suggest_ex("pri", "", 1u64, false), SUGGEST_EX_P)
+        assert same_texts(sx_after, base_sx)
+        let ctx_after: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("pri", "hola", "", 1u64, false),
+            SUGGEST_EX_P,
+        )
+        assert same_texts(ctx_after, base_ctx)
+        // With the user layer disabled the user word stays hidden.
+        assert engine.user_add("primigenum") == 0i64
+        engine.set_personalization(false)
+        assert same_texts(engine.predict("pri"), base_pred)
+        assert same_texts(
+            sx_kind_texts(engine.suggest_ex_ctx("pri", "hola", "", 1u64, false), SUGGEST_EX_P),
+            base_ctx,
+        )
+    }
+}
+
+test "next_words unigram fallback layers user words before pack words" {
+    provide { std.sys.MemFs } {
+        write_pack_text(
+            "/nw_user",
+            rules_json_with_limit(4u64),
+            mini_lexicon_text(),
+            mini_ngrams_text(),
+        )?
+        let engine: Engine = Engine.load("/nw_user")?
+        let base: Vec<str> = engine.next_words("zzz", "qqq")
+        assert same_texts(base, ["son", "muy", "los", "las"])
+        assert engine.user_add("Xkopr") == 0i64
+        assert engine.user_add("Ykopr") == 0i64
+        let expected: Vec<str> = Vec.new()
+        expected.push("Ykopr")
+        expected.push("Xkopr")
+        expected.push("son")
+        expected.push("muy")
+        assert same_texts(engine.next_words("zzz", "qqq"), expected)
+        // Empty current token with an unknown predecessor uses the same fallback.
+        assert same_texts(engine.next_words("zzz", ""), expected)
+        engine.set_personalization(false)
+        assert same_texts(engine.next_words("zzz", "qqq"), base)
+        engine.set_personalization(true)
+        engine.user_clear()
+        assert same_texts(engine.next_words("zzz", "qqq"), base)
+    }
+}
+
+test "next_words context pool adds user words and skips folded duplicates" {
+    provide { std.sys.MemFs } {
+        let lex: str = "hola\t100\n"
+        let ng: str = "hola\taa\t50\n"
+        write_pack_text("/nw_ctx", rules_json_with_limit(4u64), lex, ng)?
+        let engine: Engine = Engine.load("/nw_ctx")?
+        assert same_texts(engine.next_words("", "hola"), ["aa"])
+        // "Aa" folds to the pack continuation key "aa", so only its pack surface
+        // stays; "mundo" enters the pool with zero context weight.
+        assert engine.user_add("Aa") == 0i64
+        assert engine.user_add("mundo") == 0i64
+        assert same_texts(engine.next_words("", "hola"), ["aa", "mundo"])
+        engine.set_personalization(false)
+        assert same_texts(engine.next_words("", "hola"), ["aa"])
+    }
+}
+
+test "contextual prefix scan adds user words beyond the top-N prefix cap" {
+    provide { std.sys.MemFs } {
+        write_user_prefix_pack("/qctx")?
+        let engine: Engine = Engine.load("/qctx")?
+        let base_pred: Vec<str> = engine.predict("q")
+        assert base_pred.len() == 0u64
+        let base_ctx: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("q", "hola", "", 1u64, false),
+            SUGGEST_EX_P,
+        )
+        assert base_ctx.len() == 0u64
+        let i: u64 = 0u64
+        while i < 6u64 {
+            assert engine.user_add(token_with_prefix("q", i)) == 0i64
+            i += 1u64
+        }
+        // predict is capped at max_suggestions (4), so the two oldest words disappear.
+        let pred: Vec<str> = engine.predict("q")
+        assert pred.len() == 4u64 && pred[0] == "qaaf" && pred[3] == "qaac"
+        assert !vec_contains_text(pred, "qaaa") && !vec_contains_text(pred, "qaab")
+        // The contextual scan reads the user ranges directly and emits all six.
+        let ctx_p: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("q", "hola", "", 1u64, false),
+            SUGGEST_EX_P,
+        )
+        assert ctx_p.len() == 6u64
+        assert ctx_p[0] == "qaaf" && ctx_p[5] == "qaaa"
+        assert vec_contains_text(ctx_p, "qaaa") && vec_contains_text(ctx_p, "qaab")
+        engine.user_clear()
+        assert same_texts(engine.predict("q"), base_pred)
+        let ctx_after: Vec<str> = sx_kind_texts(
+            engine.suggest_ex_ctx("q", "hola", "", 1u64, false),
+            SUGGEST_EX_P,
+        )
+        assert same_texts(ctx_after, base_ctx)
     }
 }
 

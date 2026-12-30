@@ -43,6 +43,20 @@ priv fn encode_candidates(candidates: Vec<str>) -> Vec<u8> {
     out
 }
 
+/// Wire for `next_words`: `text\torigin` lines joined by `\n` (no trailing newline),
+/// where origin is `p` pack, `u` user dictionary or `l` local learning.
+priv fn encode_next_words(items: Vec<NextWordItem>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(64u64)
+    for i in 0u64..items.len() {
+        if i > 0u64 { out.push_byte(10u8) }
+        let text: str = items[i].text.clone()
+        out.push_str(text)
+        out.push_byte(9u8)
+        out.push_byte(items[i].origin)
+    }
+    out
+}
+
 /// Wire for `suggest`: a `=`/`=<correction>` header line terminated by `\n`, followed
 /// by the same newline-separated candidate bytes as `predict`.
 priv fn encode_suggest(correction: Option<str>, candidates: Vec<str>) -> Vec<u8> {
@@ -119,7 +133,8 @@ pub fn c_predict(handle: u64, prefix: [u8], mut out: [u8]) -> i64 {
     wire_write_out(mut out, encoded)
 }
 
-/// Next-word candidates for the two-word context `(prev, current)`, newline separated.
+/// Next-word candidates for the two-word context `(prev, current)`: `text\torigin`
+/// lines separated by `\n` (no trailing newline).
 @export("teclado_blood_next_words")
 pub fn c_next_words(
     handle: u64,
@@ -138,7 +153,7 @@ pub fn c_next_words(
     let encoded: Vec<u8> = match std.hot.try_with_box<Engine, Vec<u8>>(
         handle,
         |engine: Engine| -> Vec<u8> {
-            encode_candidates(engine.next_words(prev_str, cur_str))
+            encode_next_words(engine.next_words_with_origin(prev_str, cur_str))
         },
     ) {
         .Some(value) => value,
@@ -202,7 +217,9 @@ pub fn c_suggest(
 }
 
 /// Extended suggestions wire, bounded to complete lines: each line is
-/// `kind\ttext\tscore\tauto\n` (`C` correction, `S` split, `P` prefix; `auto` 0/1).
+/// `kind\ttext\tscore\tauto\torigin\n` (`C` correction, `S` split, `P` prefix; `auto`
+/// 0/1; `origin` `p` pack, `u` user dictionary, `l` local learning). The origin byte
+/// counts toward the 8192-byte cap.
 priv fn encode_suggest_ex(items: Vec<SuggestExItem>) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(256u64)
     let cap: u64 = 8192u64
@@ -215,6 +232,8 @@ priv fn encode_suggest_ex(items: Vec<SuggestExItem>) -> Vec<u8> {
         line.push_i64(items[i].score)
         line.push_byte(9u8)
         line.push_byte(if items[i].auto { 49u8 } else { 48u8 })
+        line.push_byte(9u8)
+        line.push_byte(items[i].origin)
         line.push_byte(10u8)
         if out.len() + line.len() > cap { break }
         out.push_bytes(line.view_of())

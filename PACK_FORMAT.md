@@ -7,8 +7,9 @@ so the same binary can load any compatible pack without recompiling. Segmentatio
 Blood API and tests; the C ABI exposes prefix prediction, next-word prediction, autocorrection, the
 fused legacy `suggest` (prefix candidates plus optional correction) and the extended
 `teclado_blood_suggest_ex` (ranked corrections `C`, space-separated splits `S` and prefix completions
-`P`, with scores and an `auto` flag), the contextual `teclado_blood_suggest_ex_ctx` (two-word
-context for prefix ranking), the user dictionary (`teclado_blood_is_known`,
+`P`, with scores, an `auto` flag and a candidate `origin` byte), the contextual
+`teclado_blood_suggest_ex_ctx` (two-word context for prefix ranking), the user dictionary
+(`teclado_blood_is_known`,
 `teclado_blood_user_add`, `teclado_blood_user_clear`) and local n-gram learning
 (`teclado_blood_learn`, `teclado_blood_learn_clear`, `teclado_blood_set_personalization`).
 
@@ -166,15 +167,31 @@ context<TAB>next<TAB>weight
      where `active` is the sum of the lambdas of the orders with rows (missing orders renormalize
      away), `freq` is the maximum folded-lexicon frequency of the candidate surface (including user
      words while personalized) and `total` is the lexicon frequency sum (plus `user_total_freq` while
-     personalized).
+     personalized). While personalized with a non-empty user dictionary, each user word whose folded
+     key is not already offered by a context candidate joins the pool with trigram and bigram weights
+     `0`, so it competes through `freq`/unigram only and never displaces a pack candidate with a higher
+     score.
   4. If neither a trigram nor a bigram context has rows, `next_words` does not return empty (unless
-     `max_suggestions = 0`): it falls back to deterministic unigrams, up to `max_suggestions`, one
-     surface per folded lexicon key (highest frequency, then text ascending), ordered by frequency
-     descending then text ascending.
+     `max_suggestions = 0`): it falls back to deterministic unigrams up to `max_suggestions`. While
+     personalized with a non-empty user dictionary, the fallback first emits the user words ordered by
+     insertion weight descending then text ascending (capped by `max_suggestions`) and fills the
+     remaining slots with pack unigrams, one surface per folded lexicon key (highest frequency, then
+     text ascending), ordered by frequency descending then text ascending, skipping folded keys already
+     offered by the user layer. With no active user words (or personalization disabled) the fallback is
+     pack-only.
   5. Ranked candidates are ordered by score descending, then lexicographic text ascending, and
      truncated to `max_suggestions`. Learned rows fuse in as documented in "Personal dictionary and
      local learning" (`merge_learned_next`). Decontaminated ES/EN/RU metrics, `empty_rate` and host
      latency for this contract are in `eval/predictions_k25b.md`.
+  6. Candidate origin (`p` pack, `u` user dictionary, `l` local learning): a candidate whose folded
+     key is in an active user dictionary is `u`, including user words that joined the context pool
+     with zero n-gram weight and user words in the unigram fallback; otherwise a candidate backed by
+     a pack context row or a pack lexicon key is `p`; otherwise a candidate that exists only as a
+     learned row (absent from the queried pack context rows and from the pack lexicon) is `l`. The
+     fallback emits user words as `u` and pack unigrams as `p`; there is no `l` in the fallback
+     because learned rows are context rows only. `user_add` rejects words already known by the pack
+     (including accepted case/plural forms), so a folded-key collision between the layers resolves
+     to `u`.
 
 The ES pack `ngrams.txt` (0.2.3) contains 135,081 entries (2,096,687 bytes): the 81 curated entries
 (the 75 earlier rows plus the 6 curated `hola`/`hola que` rows) plus 135,000 entries mined from the
@@ -202,8 +219,9 @@ EN 768,721 B, RU 1,256,632 B).
 - `Engine.predict(engine, prefix)`: all lexicon words whose folded form starts with the folded prefix,
   with the prefix's case pattern applied (`Lower`, `Capitalized`, `Upper`; `Mixed` keeps the stored
   spelling). When the folded prefix is itself a lexicon key with maximum frequency `>= 500`, the exact
-  word is placed first and any other candidate with `candidate.freq * 20 < exact.freq` is dropped
-  (relative frequency floor). For prefixes of at most two Unicode scalars the remaining candidates with
+  word is placed first and any other pack candidate with `candidate.freq * 20 < exact.freq` is dropped
+  (relative frequency floor); user-dictionary candidates are exempt from this floor while personalized
+  (see "Personal dictionary and local learning"). For prefixes of at most two Unicode scalars the remaining candidates with
   at most two extra scalars are ranked before the rest, both groups by frequency; longer prefixes rank
   the remaining candidates by frequency. Ties use UTF-8 byte length ascending, then lexicographic order;
   prefixes without a prioritized exact word keep the same frequency-first ranking. Matching also
@@ -230,12 +248,20 @@ EN 768,721 B, RU 1,256,632 B).
   `is_known` entry points delegate to the same folded helpers, so results are exact and no export
   changes behaviour.
 - `Engine.suggest_ex(engine, word, prev, max_edits, want_autocorrect) -> Vec<SuggestExItem>` (fields
-  `kind`, `text`, `score`, `auto`): deterministic extended suggestions ranked `C` then `S` then `P`,
-  max 3 `C`, 3 `S` and 10 `P`; all scores are non-negative and larger is better (`C` score
+  `kind`, `text`, `score`, `auto`, `origin`): deterministic extended suggestions ranked `C` then `S`
+  then `P`, max 3 `C`, 3 `S` and 10 `P`; all scores are non-negative and larger is better (`C` score
   `(100 - min(rank_cost, 99)) * 10^12 + min(freq, 999999999) * 1000 + min(ctx, 999)`, `S` score
   `max(0, 1_000_000 - round(cost * 1000))`, `P` score = folded max frequency in `suggest_ex` and in
   `suggest_ex_ctx` without context (interpolated score documented under `suggest_ex_ctx`). `auto` is true only
   for the top `C` candidate when `want_autocorrect` is true. Empty input returns 10 `P` prefixes.
+  `origin` is the provenance byte: `p` (pack lexicon or pack n-gram), `u` (user dictionary while
+  personalization is enabled) or `l` (local learning). `suggest_ex` and `suggest_ex_ctx` emit only
+  `u` or `p`: `C` and `S` report `u` when the candidate text, or any space-separated piece of a split,
+  folds to a key held by the active user dictionary (`S` and `C` surfaces otherwise come from the
+  pack lexicon); `P` reports `u` when the candidate's folded key is in the active user dictionary
+  (both user and pack prefix candidates) and `p` otherwise. Local learning never surfaces as a `C`/`S`
+  surface, so `l` is not emitted by `suggest_ex`/`suggest_ex_ctx`; it appears only in `next_words`
+  context candidates whose only source is a learned row.
   - **C (corrections)**: skipped for empty/invalid/Mixed-case input, known surface forms (including
     accepted case/plural) and folded scalar length `< 4`; `max_edits` is capped to
     `min(max_edits, max_edits_cap, 2)` and to `1` below 7 scalars. Candidates come from (a) exact
@@ -335,12 +361,20 @@ EN 768,721 B, RU 1,256,632 B).
     surfaces in one context keep the maximum weight. Each continuation surface keeps its raw spelling
     (`qué` vs `que`) and the input case pattern is applied with `apply_input_case` (`q` after `por` ->
     `qué`; `Q` -> `QUÉ`; `Qu` -> `Qué`). Context candidates are filtered by `fold(prefix)` (vowel
-    accents fold, `ñ` stays distinct from `n`) and exact-text duplicates are removed.
+    accents fold, `ñ` stays distinct from `n`) and exact-text duplicates are removed. While
+    personalized with a non-empty folded prefix and a non-empty user dictionary,
+    `predict_folded_ctx` also scans the user-dictionary ranges directly (`key` starts with the folded
+    prefix plus `prefix_key` starts with it without repeating the `key` hits, mirroring
+    `predict_folded`) instead of relying on the capped `predict_folded` list; matching surfaces get the
+    input case pattern and are added with trigram/bigram weights `0` only when absent (existing
+    surfaces keep their context weights).
   - Score (deterministic interpolation, constants `CTX_LAMBDA_*` and `CTX_SCORE_SCALE`):
     `p = (λ3·I3·p3 + λ2·I2·p2 + λ1·p1) / (λ3·I3 + λ2·I2 + λ1)` with `λ3 = 0.65`, `λ2 = 0.25`,
     `λ1 = 0.10`; `p3 = w3 / T3` when the trigram context total `T3 > 0` (`I3 = 1`, else 0),
     `p2 = w2 / T2` when the bigram total `T2 > 0` (`I2 = 1`, else 0), and
-    `p1 = lex_max_freq(fold(text)) / total_freq` (`total_freq` is the sum of lexicon frequencies).
+    `p1 = lex_max_freq(fold(text)) / total_freq` (`total_freq` is the sum of lexicon frequencies,
+    plus `user_total_freq` while personalized; user words are included in `lex_max_freq` while
+    personalized).
     Context totals are the sum of deduplicated raw-surface weights for that context. Missing orders
     drop their weight and the remaining weights renormalize, so a missing trigram falls back to
     bigram+unigram, unknown context falls back to unigram (without emptying the prefix list), and a
@@ -377,7 +411,9 @@ Limits and constants (`src/pack.blood`):
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
-| `USER_WORD_FREQ` | `500` | Frequency assigned to every user-dictionary word. |
+| `USER_WORD_FREQ` | `500` | Base frequency of the first user-dictionary word. |
+| `USER_WORD_FREQ_STEP` | `1` | Frequency increment per previously accepted user word. |
+| `USER_WORD_FREQ_MAX_RANK` | `2000` (`MAX_USER_WORDS`) | Rank cap for the insertion-order frequency; the weight saturates at `USER_WORD_FREQ + MAX_USER_WORDS * USER_WORD_FREQ_STEP`. |
 | `MAX_USER_WORDS` | `2000` | Maximum user-dictionary entries; adding a new key beyond this returns `-1`. |
 | `MAX_USER_WORD_SCALARS` | `32` | Maximum Unicode scalars in a user-dictionary word. |
 | `MAX_USER_WORD_BYTES` | `128` | Maximum UTF-8 bytes in a user-dictionary word. |
@@ -392,20 +428,33 @@ Limits and constants (`src/pack.blood`):
   (including accepted case/plural forms) or whose folded key already exists in `user_words` is a no-op
   returning `0` (the first stored surface is kept). A new key beyond `MAX_USER_WORDS` returns `-1`.
   Accepted words store the surface verbatim, `key = fold(word)`, `prefix_key = prefix_fold(key)` and
-  `freq = USER_WORD_FREQ`; `user_total_freq` grows by `USER_WORD_FREQ`. User words participate in
+  `freq = user_word_weight(n)` where `n = user_words.len()` before insertion:
+  `USER_WORD_FREQ + min(n, USER_WORD_FREQ_MAX_RANK) * USER_WORD_FREQ_STEP` with overflow-safe
+  saturation. Every accepted dictionary entry therefore has a distinct, strictly increasing frequency
+  (later additions win among siblings, including across a clear/replay of `lexicon.txt`), and the
+  weight stays bounded by `USER_WORD_FREQ + MAX_USER_WORDS * USER_WORD_FREQ_STEP`; `user_total_freq`
+  grows by that `freq` with saturation. Duplicates and pack-known words remain no-ops and do not
+  consume a weight. User words participate in
   `is_known` by folded key (case/accent-folded equality, any accepted surface), in `predict`/`suggest_ex`
-  prefix completion with the same intra-group ranking, exact-word priority/floor and short-prefix
-  rules as pack words (same folded prefix), and in `lex_max_freq` when an exact key is frequent
-  enough to trigger the priority path. For a non-empty folded prefix, `predict_folded` and
-  `predict_folded_ctx` emit the matching user words before pack words (user words first, then pack
-  words, each group in its existing order) within the same caps (`max_suggestions` / 10 `P`) and
-  with the pack case pattern applied. With an empty
-  prefix, matching user words compete in the same ranking as pack words with `USER_WORD_FREQ` and no
-  user priority (the sorting `user` flag is only set for a non-empty prefix), subject to the same
-  caps and `exact_priority` filter; an empty user dictionary leaves the pack output and order
+  prefix completion, in `lex_max_freq` (including the `exact_priority` calculation), and in
+  `next_words` (user-first unigram fallback and zero-n-gram-weight candidates in context pools).
+  User words are exempt from the pack `exact_priority` relative-frequency floor: a matching user word
+  is emitted even when the pack has a more frequent exact key (`freq * 20 < exact_freq` only filters
+  pack candidates in `push_pred_at`). For a non-empty folded prefix, `predict_folded` and
+  `predict_folded_ctx` emit the matching user words before pack words within the same caps
+  (`max_suggestions` / 10 `P`) and with the pack case pattern applied; among user words an exact key
+  match ranks first, then `freq` descending, then shorter UTF-8 byte
+  length, then lexicographic text, without the pack short-prefix `extra <= 2` heuristic. Pack-only
+  ranking is unchanged. `predict_folded_ctx` finds the matching user words with a direct scan of the
+  user-dictionary ranges, so all of them enter the `P` pool even when `predict_folded`'s
+  `max_suggestions` cap leaves them out. With an empty
+  prefix, matching user words compete in the same ranking as pack words with their insertion weight
+  and no user priority (the sorting `user` flag is only set for a non-empty prefix), subject to the
+  same caps; surviving pack candidates are still filtered by `exact_priority`, while user candidates
+  are not. An empty user dictionary (or personalization disabled) leaves the pack output and order
   unchanged.
 - `Engine.user_clear(mut engine)`: empties `user_words`, `user_prefix_order` and `user_total_freq`;
-  learned rows are untouched.
+  learned rows are untouched and a replay starts again from `USER_WORD_FREQ`.
 - `Engine.learn(mut engine, prev2, prev1, next, delta) -> i64`: records a local n-gram increment and
   returns `0` on success or `-1` without mutating when personalization is disabled, `delta` is outside
   `1..=1_000_000`, or a token fails validation (non-empty, at most 32 scalars / 128 bytes and
@@ -438,8 +487,11 @@ Limits and constants (`src/pack.blood`):
     pack bigram only when that pack pair exists, capped by the pack weight (`min(learned, pack)`), so
     a learned row amplifies an existing pack context but cannot invent context support; it feeds `C`
     ranking, the autocorrect margin and `S` split costs.
-  - `predict_folded_ctx` includes user words through `predict_folded` and adds `user_total_freq` to
-    the unigram denominator only while personalized.
+  - `predict_folded_ctx` scans the matching user-dictionary ranges directly (not only the
+    `predict_folded` top-`max_suggestions` prefixes) and adds `user_total_freq` to the unigram
+    denominator only while personalized; `next_words` adds active user words to its candidate pool
+    with zero n-gram weight and emits them first in its unigram fallback, as documented under
+    "Lookup in `next_words`".
 
 ## C API (`build/teclado_blood.h`)
 
@@ -498,10 +550,15 @@ Runtime helpers generated in the same header: `blood_thread_enter`, `blood_threa
   by `\n` (no trailing newline). Returns the number of bytes written (`> 0`), `0` when no candidate fits
   the prefix, `-1` for invalid handle/arguments (including invalid UTF-8), or `-2` when the encoded
   result does not fit in `out_len` bytes (nothing is written in that case).
-- `teclado_blood_next_words(handle, prev, current, out, out_len)`: same encoding/return rules as
-  `predict`; ranks the interpolated trigram `(prev, current)`, bigram `(prev)`/`(current)` and
-  unigram candidates described in "Lookup in `next_words(prev, current)`", with the deterministic
-  unigram fallback when no context rows exist and the same `max_suggestions` cap.
+- `teclado_blood_next_words(handle, prev, current, out, out_len)`: writes candidates as
+  `text\torigin` lines separated by `\n` (no trailing newline), where `origin` is `p` (pack), `u`
+  (user dictionary) or `l` (local learning), with the same return rules as `predict` (`> 0` bytes
+  written, `0` when no candidate fits, `-1` invalid handle/arguments/UTF-8, `-2` when the complete
+  wire does not fit `out_len`, buffer untouched); ranks the interpolated trigram `(prev, current)`,
+  bigram `(prev)`/`(current)` and unigram candidates described in "Lookup in `next_words(prev,
+  current)`", with the deterministic unigram fallback when no context rows exist and the same
+  `max_suggestions` cap. Origin rules are documented in "Lookup in `next_words(prev, current)`"
+  step 6.
 - `teclado_blood_autocorrect(handle, word, max_edits, out, out_len)`: writes the corrected word bytes
   (not NUL-terminated) and returns the byte count (`> 0`); returns `0` when the word is valid or no
   correction fits `max_edits` (including `max_edits = 0`); `-1` invalid handle/arguments or invalid
@@ -519,23 +576,31 @@ Runtime helpers generated in the same header: `blood_thread_enter`, `blood_threa
   `=` in `word_chars` and as `upper` `to`, so `=` never occurs inside a candidate or correction word.
 - `teclado_blood_suggest_ex(handle, word, word_len, prev, prev_len, max_edits, want_autocorrect, out,
   out_len)`: extended deterministic suggestions. `prev` may be `(NULL, 0)` or an empty slice for no
-  context. Wire lines are `kind\ttext\tscore\tauto\n` (`C` correction, `S` split with spaces, `P`
-  prefix; `auto` is `0`/`1`), ordered all `C` then all `S` then all `P`, at most 3 `C`, 3 `S` and 10
-  `P`; scores are non-negative integers where larger is better. Returns the number of bytes written
-  (`0` when there are no items), `-1` for invalid handle/arguments or invalid UTF-8 (word or
-  prev), and `-2` when the complete wire does not fit `out_len` (buffer untouched). Internal encoding
-  is capped at 8,192 bytes at a complete-line boundary; packing truncates only whole lines. The old
-  `suggest`/`predict`/`autocorrect`/`next_words` contracts are unchanged.
+  context. Wire lines are `kind\ttext\tscore\tauto\torigin\n` (`C` correction, `S` split with spaces,
+  `P` prefix; `auto` is `0`/`1`; `origin` is `p` pack, `u` user dictionary or `l` local learning),
+  ordered all `C` then all `S` then all `P`, at most 3 `C`, 3 `S` and 10 `P`; scores are non-negative
+  integers where larger is better. The `origin` byte counts toward the 8,192-byte internal cap.
+  Returns the number of bytes written (`0` when there are no items), `-1` for invalid
+  handle/arguments or invalid UTF-8 (word or prev), and `-2` when the complete wire does not fit
+  `out_len` (buffer untouched). Internal encoding is capped at 8,192 bytes at a complete-line
+  boundary; packing truncates only whole lines. `origin` semantics are documented under
+  `Engine.suggest_ex` (`l` never appears in this wire). `predict` and `suggest` keep their exact
+  wire; `next_words` gained the `origin` column as documented above. This `suggest_ex`/
+  `suggest_ex_ctx`/`next_words` wire is a breaking change for existing consumers: the app's
+  `WireDecoder` and `next_words` parser must be updated to read the new `origin` field and to split
+  `next_words` on `\t` before these libraries are shipped.
 - `teclado_blood_suggest_ex_ctx(handle, word, word_len, prev1, prev1_len, prev2, prev2_len,
   max_edits, want_autocorrect, out, out_len)`: contextual extended suggestions with the same wire
-  (`kind\ttext\tscore\tauto\n`, `C`/`S`/`P`, max 3/3/10), ordering, 8,192-byte cap, return codes and
-  buffer rules as `suggest_ex`. `prev1` is the nearest previous word and `prev2` the older one; each
-  may be `(NULL, 0)` or an empty slice for no context, and `prev2` is ignored when `prev1` is empty.
-  Invalid UTF-8 in `word`, `prev1` or `prev2` returns `-1`; `-2` leaves `out` untouched. `S` and
-  `auto` keep the `prev1` semantics; `C` keeps the legacy `suggest_ex` corrections for 4+ scalars and,
-  when `prev1` is non-empty, adds the contextual `C` chips for unknown 2-3 scalar tokens (margin 1.5,
-  always `auto = 0`, at most 3 `C`); `P` uses the bigram/trigram fusion above. The old
-  `teclado_blood_suggest_ex` contract and output are unchanged (no short contextual `C`).
+  (`kind\ttext\tscore\tauto\torigin\n`, `C`/`S`/`P`, max 3/3/10), ordering, 8,192-byte cap, return
+  codes and buffer rules as `suggest_ex`. `prev1` is the nearest previous word and `prev2` the older
+  one; each may be `(NULL, 0)` or an empty slice for no context, and `prev2` is ignored when `prev1`
+  is empty. Invalid UTF-8 in `word`, `prev1` or `prev2` returns `-1`; `-2` leaves `out` untouched.
+  `S` and `auto` keep the `prev1` semantics; `C` keeps the legacy `suggest_ex` corrections for 4+
+  scalars and, when `prev1` is non-empty, adds the contextual `C` chips for unknown 2-3 scalar tokens
+  (margin 1.5, always `auto = 0`, at most 3 `C`); `P` uses the bigram/trigram fusion above. The
+  ranking, scores and texts of `teclado_blood_suggest_ex` and `teclado_blood_suggest_ex_ctx` are
+  otherwise unchanged (compared with the pre-origin wire, only the trailing `\torigin` column was
+  added); legacy `suggest_ex` still emits no short contextual `C`.
 - `teclado_blood_is_known(handle, word, word_len)`: returns `1` when `word` is known by the pack or,
   while personalization is enabled, by the user dictionary; `0` for an empty or invalid token, a valid
   token not in the lexicon, or a user word while personalization is disabled; `-1` for an
@@ -598,13 +663,14 @@ ANDROID_NDK_HOME=<ndk-r28c-install> \
 ```
 
 Resulting artifact properties. Current prebuilts (2026-12-30, Blood 0.0.27 + NDK r28c;
-gates: `load`/`check` ok, tests 77/77, `lint` 0 findings, eval 285/285; independent tester
-rebuilds byte-identical):
+gates: `load`/`check` ok, tests 87/87 at that build, `lint` 0 findings, eval 285/285,
+`bun test scripts/analyze_traces.test.ts` 35 pass, `validate_packs.ts` 3 packs ok;
+independent tester rebuilds byte-identical):
 
-- Android arm64 `libteclado_blood.so`: 459,312 bytes, SHA-256
-  `0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba`.
-- Host x86_64 `libteclado_blood_host.so`: 537,976 bytes, SHA-256
-  `1930fdb62e6beebcb0831179dd217a354895bb38fc10019c0088c5f6734979b5`.
+- Android arm64 `libteclado_blood.so`: 465,264 bytes, SHA-256
+  `5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`.
+- Host x86_64 `libteclado_blood_host.so`: 547,640 bytes, SHA-256
+  `0c24c0a0f0ee59b030dd860dddc47167b13ae7c85797307d82db2fa77d2cd53f`.
 - `teclado_blood.h`: 3,444 bytes, SHA-256
   `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f`; generated
   header, byte-identical between host and arm64 builds, 19 exported symbols.
@@ -612,8 +678,8 @@ rebuilds byte-identical):
 Historical K25b measurements (2026-12-27/28 with Blood 0.0.21, `#ecd70744` + NDK r28c for
 the arm64 build and default Blood 0.0.23 for the host build; gates with the 0.0.23
 toolchain: `load`/`check` ok, tests 63/63 at K25b (45 base + 10 K14 + 3 K22a + 5 K25b;
-current suite 77/77 including 2 K25d, 1 allocation budget, 7 properties and the 2
-compound-hyphen tests and the 2 user-prefix tests); `bun scripts/validate_packs.ts --zips
+current suite 82/82 including 2 K25d, 1 allocation budget, 8 properties, the 2
+compound-hyphen tests, the 2 user-prefix tests and the 4 insertion-weight tests); `bun scripts/validate_packs.ts --zips
 build/packs` 3 packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical;
 superseded by the current 2026-12-30 (Blood 0.0.27) prebuilts above, see AGENTS.md):
 

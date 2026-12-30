@@ -99,15 +99,16 @@ skips only that mode.
 
 Measured 2026-12-27/28 for K25b with the Blood 0.0.23 toolchain (the K25b arm64
 prebuilt was produced with 0.0.21 + NDK r28c): `load`/`check` ok, tests 63/63 at
-K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 77/77), `lint` 0, eval
+K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 87/87), `lint` 0, eval
 285/285, exit code 0:
 
 - Blood gates: `load`, `check`, tests **63/63** at K25b (45 base + 10 K14 + 3 K22a
   + 5 K25b) and `lint` 0. K25d re-ran the gates on 2026-12-28 with Blood 0.0.23:
   tests **65/65** at K25d (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), `lint` 0,
-  eval 285/285 and `validate_packs.ts` 3 packs ok; the current suite is 77/77
-  including 2 compound-hyphen tests, 2 user-prefix tests, 1 allocation budget and 7 properties; see
-  [`eval/predictions_k25d.md`](eval/predictions_k25d.md).
+  eval 285/285 and `validate_packs.ts` 3 packs ok; the current suite is 87/87
+  (58 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d + 1 allocation budget + 8 properties),
+  including the compound-hyphen, user-dictionary prefix/ranking and `next_words`
+  personalization tests; see [`eval/predictions_k25d.md`](eval/predictions_k25d.md).
 - Eval: **285/285** cases (ES **182/182** with `prefix` 20/20, `next_words` 18/18,
   `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71, `suggest_ex_ctx` 28/28
   and `phrases` 16/16; EN 55, RU 48), exit code 0. K21a adds 13 `suggest_ex` cases
@@ -129,8 +130,12 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 77/77), `lint` 0, eval
   `teclado_blood_learn_clear`, `teclado_blood_set_personalization`). Limits:
   user lexicon 2000 words, 32 scalars / 128 bytes per word; learned table 10000
   rows, weight <= 1e12, delta 1..=1e6. Both layers are in memory, empty at
-  start, independent, and ignored while personalization is disabled. See
-  `PACK_FORMAT.md` (`Personal dictionary and local learning`).
+  start, independent, and ignored while personalization is disabled. User words
+  rank before pack words on non-empty prefix completion (exempt from the pack
+  `exact_priority` frequency floor), join `next_words` (user-first unigram fallback
+  and zero-n-gram-weight candidates in context pools) and enter `suggest_ex_ctx` `P`
+  through a direct prefix scan. See `PACK_FORMAT.md` (`Personal dictionary and local
+  learning`).
 - K21a engine changes: one-edit split fallback in `S`, run only when the exact
   split pass returns no split: two pieces (2..16 scalars), one edit total
   (insertion, deletion, substitution or adjacent transposition) in one piece
@@ -168,9 +173,12 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 77/77), `lint` 0, eval
   rows by weight (totals over the full context), surfaces are deduplicated across
   contexts, ranked by score desc then text asc and truncated to `max_suggestions`.
   Unknown or empty contexts no longer return empty: they fall back to deterministic
-  unigrams (up to `max_suggestions`, one surface per folded key, frequency desc then
-  text asc; empty only when `max_suggestions = 0`), giving `empty_rate` 0% on the
-  decontaminated ES/EN/RU heldout. Learned rows fuse through `merge_learned_next`
+  unigrams (up to `max_suggestions`; active user words first by insertion weight desc
+  then text asc, then one pack surface per folded key, frequency desc then text asc;
+  empty only when `max_suggestions = 0`), giving `empty_rate` 0% on the
+  decontaminated ES/EN/RU heldout. While personalized, user-dictionary words join the
+  candidate pool with zero n-gram weight (folded duplicates skipped), so they compete
+  through the unigram term. Learned rows fuse through `merge_learned_next`
   with a budget capped by the pack context total (effective weight
   `min(weight, remaining)`, at most `NEXT_MAX_ROWS` rows, saturated), so they cannot
   hide the pack bigram/trigram. The C ABI and header are unchanged (19 symbols). ES
@@ -190,8 +198,7 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 77/77), `lint` 0, eval
   (`min(learned, pack)`), so it amplifies a pack context but cannot invent one.
   Two Blood tests added (`history feeding policy replays deterministically`,
   `contextual P bounds learned rows and mass`), total 65/65 at K25d (current suite
-  77/77, adding 2 compound-hyphen tests, 2 user-prefix tests, 1 allocation budget and 7 properties);
-  the C ABI, header and `LearnedNgram` layout are unchanged (19 exported symbols). Personalized
+  87/87); the C ABI exports, header and `LearnedNgram` layout are unchanged (19 exported symbols). Personalized
   `next_words` with a 500-per-mille history improves EN top1 (+0.22 points) and
   slightly lowers ES (-0.57) and RU (-0.12); `autoBAD` stays at the clean baseline
   in all groups ES/EN/RU. Metrics, split hashes, `autoBAD` comparison and commands:
@@ -235,17 +242,17 @@ while the K25b reference artifacts were produced with 0.0.21/0.0.23) is not
 publicly distributed, so this repository's CI does not compile the core. Build
 outputs are not committed; the app repository ships the prebuilt
 `libteclado_blood.so` (arm64-v8a) used by the APK (Blood 0.0.27 arm64 build,
-459,312 bytes, SHA-256
-`0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba`).
+465,264 bytes, SHA-256
+`5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`).
 
 Current artifacts (2026-12-30, Blood 0.0.27 + NDK r28c, reproducible byte for
 byte):
 
-- Android arm64 `libteclado_blood.so`: 459,312 bytes, SHA-256
-  `0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba`; the app
+- Android arm64 `libteclado_blood.so`: 465,264 bytes, SHA-256
+  `5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`; the app
   repository ships this prebuilt.
-- Host x86_64 `libteclado_blood_host.so`: 537,976 bytes, SHA-256
-  `1930fdb62e6beebcb0831179dd217a354895bb38fc10019c0088c5f6734979b5`.
+- Host x86_64 `libteclado_blood_host.so`: 547,640 bytes, SHA-256
+  `0c24c0a0f0ee59b030dd860dddc47167b13ae7c85797307d82db2fa77d2cd53f`.
 - Generated header `teclado_blood.h`: 3444 bytes, SHA-256
   `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f` (unchanged
   since K22; includes `teclado_blood_suggest_ex`, `teclado_blood_suggest_ex_ctx`
@@ -253,9 +260,10 @@ byte):
   `jni/teclado_blood.h` stays byte-identical; 19 exported symbols unchanged).
 
 Gates for the current sources ran with Blood 0.0.27 (load/check ok, `test
-teclado_blood_core --frozen` 77/77, `lint` 0, eval 285/285, `validate_packs.ts`
-3 packs ok, `analyze_traces.test.ts` 28 pass) and rebuilds of the same sources
-are byte-identical with the same packs and C ABI. Historical K25b reference
+teclado_blood_core --frozen` 87/87, `lint` 0, eval 285/285; `validate_packs.ts`
+3 packs ok and `analyze_traces.test.ts` 35 pass) and rebuilds of the prebuilt
+sources are byte-identical with the same packs and C ABI.
+Historical K25b reference
 artifacts measured 2026-12-27/28 (host build in `tb-k25/b/new/` and arm64 build
 in `tb-k25/b/arm/`, not regenerated into this repository's `build/`),
 superseded by the 2026-12-30 artifacts above:
@@ -438,10 +446,20 @@ trace parser, episode extraction, app chip-building mirror and metrics; it is
 imported by `replay_traces.ts` and `analyze_traces_lib.ts`. Replay accepts both
 v1 and v2 traces and `metrics.json` reports the real trace `format`
 (`trace_format`). v2 metadata events (`RESULT`/`HOST`) are interleaved between
-`CHIP` and `COMMIT`; the episode state machine ignores them (they never cancel
-a pending chip or split an episode), so `CHIP` -> `HOST chip_apply` -> `COMMIT`
-resolves like `CHIP` -> `COMMIT` and an `Ignore` chip without `COMMIT` stays
-unaccepted.
+`CHIP` and `COMMIT`; the episode state machine ignores them for chip pairing
+(they never cancel a pending chip or split an episode), so `CHIP` -> `HOST
+chip_apply` -> `COMMIT` resolves like `CHIP` -> `COMMIT` and an `Ignore` chip
+without `COMMIT` stays unaccepted. Recorded candidates (`--recorded` and the
+recorded side of the comparison) only use the chips a v2 trace stores on
+`RESULT` events with `outcome === "ok"`: each such `RESULT` attaches its chips
+to the most recent unclaimed unit with the same `request` and prefix
+(`composition` when non-empty, else `word`), or for `ForNextWord` to the pending
+next-word context that yields the 0-letter unit; `stale`/`error`/`cancelled`
+results and `RESULT`s with no matching unit attach nothing, and chips on
+`LETTER`/`BOUNDARY`/`COMMIT`/`CHIP`/`ADD_WORD` state snapshots are never
+candidates in v2. v1 has no `RESULT` events and keeps its chips on `LETTER`
+events. Chips may carry an optional trailing `origin` (`pack`/`user`/`learned`);
+traces without it and unrecognized values parse without error.
 
 ## Typing-trace analyzer
 
@@ -462,10 +480,21 @@ counts and `action_counts` (all v1/v2 actions), START/STOP segments (`with_stop`
 cuts a new segment as a trace-reactivation safeguard), timings for LETTER->LETTER, BOUNDARY/SELECTION->next,
 CHIP->COMMIT and CHIP->HOST chip_apply, RESULT totals by outcome
 (`ok`/`stale`/`error`/`cancelled`) and request with latency percentiles and
-`request_id_gaps`, HOST ops/decisions/failures, chip counters (`without_host`,
-`without_commit`, `commit_without_chip`), and anomalies (selection collapse
-with composition, composition cleared after collapse, chip without HOST, host
-failures, request id gaps, v2 segments missing STOP, recorder caps hit).
+`request_id_gaps`, `result_chips` (chips carried by `RESULT` events: `total`,
+`results_with_chips`, `by_origin` for `pack`/`user`/`learned`/`unknown` with
+missing or unrecognized `origin` counted as `unknown`, and `by_kind` over the
+chip kind enum), HOST ops/decisions/failures, chip counters (`without_host`,
+`without_commit`, `commit_without_chip`), `add_word` (`ADD_WORD` events, their
+distinct words folded with `toLowerCase()` kept in memory only, `later_in_chips`
+counting how many of those folded words reappear later in the same epoch as a
+chip label in chip-source events — v2 `RESULT` with `outcome === "ok"`, v1
+`LETTER`/`CHIP` — and `by_kind`, the number of distinct added words seen with
+each chip kind, so one word can count under several kinds), and anomalies
+(selection collapse with composition, composition cleared after collapse, chip
+without HOST, host failures, request id gaps, v2 segments missing STOP,
+recorder caps hit). `result_chips` and `add_word` are also reported per epoch
+and pooled globally (folded ADD_WORD words are unioned across epochs, chips are
+never matched across an epoch boundary).
 `--format` mismatch fails with exit 1 and a clear message; errors only report
 line/index and kind, never raw trace content. Raw `before`/`after`/`word`/
 `composition`/`prev1`/`prev2`/`char`/`label`/`chips[].label` never appear in

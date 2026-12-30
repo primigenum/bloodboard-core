@@ -302,7 +302,16 @@ function main(): void {
             if (rc === 0n) return { candidates: [], error: false };
             if (rc < 0n) return { candidates: [], error: true };
             const text = decoder.decode(outBuf.subarray(0, Number(rc)));
-            return { candidates: text.split("\n"), error: false };
+            const candidates: string[] = [];
+            for (const line of text.split("\n")) {
+                if (!line) continue;
+                const fields = line.split("\t");
+                if (fields.length !== 2) fail("bad next_words wire line");
+                const origin = fields[1]!;
+                if (origin !== "p" && origin !== "u" && origin !== "l") fail("bad next_words origin");
+                candidates.push(fields[0]!);
+            }
+            return { candidates, error: false };
         }
     }
 

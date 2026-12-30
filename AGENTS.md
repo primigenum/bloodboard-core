@@ -25,11 +25,22 @@ trigram `(prev2, prev1)`, context weight margin 1.5, always `auto = false`; e.g.
 while `boy` after `yo` returns `soy` and `voy` by corpus weights; see
 `PACK_FORMAT.md`, "`Engine.suggest_ex_ctx`"). For a non-empty folded prefix,
 `predict_folded`/`predict_folded_ctx` emit matching user-dictionary words before
-pack words (stable internal order, same caps; `PACK_FORMAT.md`, "Personal dictionary
-and local learning"). `next_words` (K25b) interpolates
-trigram/bigram/unigram candidates with the `CTX_LAMBDA_*` constants and falls
-back to deterministic unigrams when no context rows exist (never empty unless
-`max_suggestions = 0`); the C ABI and header are unchanged (19 symbols).
+pack words (among user words an exact key match first, then insertion weight
+descending, shorter text and lexicographic order; pack order unchanged; same caps;
+user words are exempt from the pack `exact_priority` frequency floor, and the ctx
+path scans user ranges directly so all matching words enter `P` beyond the
+`predict_folded` cap; `PACK_FORMAT.md`, "Personal dictionary and local learning").
+`next_words` (K25b) interpolates trigram/bigram/unigram candidates with the
+`CTX_LAMBDA_*` constants; while personalized it adds user words with zero n-gram
+weight to context pools (skipping folded duplicates) and falls back to
+deterministic unigrams when no context rows exist: user words first (insertion
+weight desc, text asc, capped), then pack unigrams (frequency desc, text asc, one
+surface per folded key; never empty unless `max_suggestions = 0`). The C ABI
+exports and header are unchanged (19 symbols). The `suggest_ex`/`suggest_ex_ctx`
+wire carries a trailing `origin` column (`kind\ttext\tscore\tauto\torigin\n`) and
+`next_words` emits `text\torigin` lines separated by `\n`, where `origin` is `p`
+(pack), `u` (user dictionary) or `l` (local learning, only in `next_words`); see
+`PACK_FORMAT.md` for the exact rules. Consumers must read the new column.
 
 Engine package: `teclado_blood_core` 0.1.0 (`package.blood`). Packs: ES 0.2.3,
 EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
@@ -38,7 +49,7 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 ## Structure
 
 - `src/{rules,pack,engine,cabi}.blood`: engine sources and C ABI (including the 6
-  K14 personalization exports); `src/*_tests.blood`: Blood tests (77/77 expected,
+  K14 personalization exports); `src/*_tests.blood`: Blood tests (87/87 expected,
   including `src/alloc_budget_tests.blood` and `src/property_tests.blood`).
 - `packs/{es,en,ru}/`: `manifest.json` (inventory with size + SHA-256 per payload),
   `rules.json`, `lexicon.txt`, `ngrams.txt`.
@@ -72,8 +83,8 @@ Blood toolchain (not public; 0.0.27 is the current default and the toolchain tha
 ran the gates below and built the 2026-12-30 prebuilts) is required for
 compilation, tests and evals; CI only runs the Bun validation above. Expected
 results: `load`/`check` ok, `blood test
-teclado_blood_core --frozen` 77/77 (49 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
-+ 1 allocation budget + 7 properties), `lint` 0, eval 285/285:
+teclado_blood_core --frozen` 87/87 (58 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
++ 1 allocation budget + 8 properties), `lint` 0, eval 285/285:
 
 ```sh
 blood --db <tmp-db> load .
@@ -86,8 +97,8 @@ blood --db <tmp-db> run teclado_blood_core_eval.main
 Build the shared library and header as documented in `PACK_FORMAT.md`; arm64
 builds set `ANDROID_NDK_HOME` to an Android NDK r28c install. Current prebuilts
 (2026-12-30, Blood 0.0.27 + NDK r28c): arm64
-`0f2a27a46e54e7e62f712e711081e882a2366ad365200a688cd20ed72bd7d5ba` 459312 B and
-host `1930fdb62e6beebcb0831179dd217a354895bb38fc10019c0088c5f6734979b5` 537976 B;
+`5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096` 465264 B and
+host `0c24c0a0f0ee59b030dd860dddc47167b13ae7c85797307d82db2fa77d2cd53f` 547640 B;
 `teclado_blood.h` `6ac566d1…` 3444 B and the 19 exported symbols are unchanged.
 Regenerating packs needs the Tatoeba exports
 (CC BY 2.0 FR), which are not in the repo:
@@ -125,14 +136,21 @@ hashes, never raw trace text; run it on real traces with
 `summary.json`/`report.md` with counters, nearest-rank integer-ms percentiles
 and whitelisted enums (actions, START/STOP segments with implicit ranges,
 LETTER/BOUNDARY/SELECTION/CHIP timings, RESULT latency by outcome/request,
-HOST decisions/failures, STOP reasons, caps and anomalies); raw trace text
-never appears in outputs or errors. Segments are START..STOP fields (events
-outside them form implicit segments) and a `t` decrease additionally cuts a new
-segment as a trace-reactivation safeguard. In replay, v2 metadata events
-(`RESULT`/`HOST`) are ignored by the episode state machine so they never cancel
-a pending chip or split an episode (`CHIP` -> `HOST chip_apply` -> `COMMIT`
-resolves like `CHIP` -> `COMMIT`; an `Ignore` chip without `COMMIT` stays
-unaccepted). Synthetic fixtures live under `eval/predictions/traces-synthetic/`
+`result_chips` by origin (`pack`/`user`/`learned`/`unknown`, missing or
+unrecognized optional chip `origin` counted as `unknown`) and kind, `add_word`
+(events, folded distinct words kept in memory only, later chip reappearance
+within the same epoch — v2 `RESULT` ok, v1 `LETTER`/`CHIP` — and added words
+per chip kind), HOST decisions/failures, STOP reasons, caps and anomalies); raw
+trace text never appears in outputs or errors. Segments are START..STOP fields
+(events outside them form implicit segments) and a `t` decrease additionally
+cuts a new segment as a trace-reactivation safeguard. In replay, v2 metadata
+events (`RESULT`/`HOST`) do not cancel a pending chip or split an episode
+(`CHIP` -> `HOST chip_apply` -> `COMMIT` resolves like `CHIP` -> `COMMIT`; an
+`Ignore` chip without `COMMIT` stays unaccepted), and recorded v2 candidates
+come only from chips on `RESULT` events with `outcome === "ok"`, attached to
+the most recent unclaimed unit with the same request and prefix (or to the
+pending `ForNextWord` context for the 0-letter unit); v1 keeps its chips on
+`LETTER` events. Synthetic fixtures live under `eval/predictions/traces-synthetic/`
 (`es`, `en`, `ru`, and `v2/es` for `bloodboard-traces-v2`), versioned synthetic results under
 `eval/predictions/traces-k25h/` and the definitions/results in
 `eval/predictions_k25h.md`.

@@ -206,9 +206,11 @@ function openEngine(libPath: string, packAbs: string): EngineHandle {
             for (const line of text.split("\n")) {
                 if (!line) continue;
                 const fields = line.split("\t");
-                if (fields.length !== 4) fail("bad suggest_ex_ctx wire line");
+                if (fields.length !== 5) fail("bad suggest_ex_ctx wire line");
                 const kind = fields[0]!;
                 if (kind !== "C" && kind !== "S" && kind !== "P") fail(`unknown suggest kind: ${kind}`);
+                const origin = fields[4]!;
+                if (origin !== "p" && origin !== "u" && origin !== "l") fail("bad suggest_ex_ctx origin");
                 items.push({
                     kind,
                     text: fields[1]!,
@@ -242,7 +244,16 @@ function openEngine(libPath: string, packAbs: string): EngineHandle {
             if (rcN === 0) return [];
             if (rcN < 0) fail(`next_words rc=${rcN}`);
             const text = decoder.decode(outBuf.subarray(0, rcN));
-            return text.split("\n").filter((w) => w.length > 0);
+            const words: string[] = [];
+            for (const line of text.split("\n")) {
+                if (!line) continue;
+                const fields = line.split("\t");
+                if (fields.length !== 2) fail("bad next_words wire line");
+                const origin = fields[1]!;
+                if (origin !== "p" && origin !== "u" && origin !== "l") fail("bad next_words origin");
+                words.push(fields[0]!);
+            }
+            return words;
         }
     }
 
@@ -528,7 +539,7 @@ function main(): void {
         );
         md.push("");
         md.push(
-            "Definitions: letters count code points of the typed prefix; visible chips are ordered by strip slot [1,0,2] (centre, left, right), the strip mirrors the app's buildWordChips + placeInSlots (max 3; NEXT_WORD prefers right with left fallback, other kinds prefer left with right fallback); a word is top1/top3 reached at the first unit whose visible chips have the final word at the centre/among the visible chips; saved keystrokes = final word length minus letters reached (0 if not reached); a 0-letter unit is added only for ForNextWord context chips (BOUNDARY/COMMIT/SELECTION with request ForNextWord feed the context). Recorded mode uses only the visible chips stored in the trace (the trace does not keep the full engine candidate list); replay mode calls suggest_ex_ctx (ForWord: max_edits 2 for 7+ scalars else 1, want_corrections from 2 scalars) and next_words (ForNextWord: prev=prev2, current=prev1) and rebuilds visible chips with the app rules. JSON null in optional fields is treated like the app's TraceRecorder.load: absent/default (chips -> empty list), not an invalid event. Chip-closed episodes take flags from the CHIP/last unit. The algorithm reports top1/top3 over visible chips; recorded-vs-replay snapshot counters compare visible chips only (same centre, same visible set, same ordered visible list). The false-positive proxy counts recorded words changed at the boundary without an accepted chip only when autocorrect=true (other unexplained changes stay in alterations.unexplained). Backspace groups reconcile with total (completed + incomplete + outside). Only counters, ratios, whitelisted labels and the user-supplied --label are reported; raw trace text is never written.",
+            "Definitions: letters count code points of the typed prefix; visible chips are ordered by strip slot [1,0,2] (centre, left, right), the strip mirrors the app's buildWordChips + placeInSlots (max 3; NEXT_WORD prefers right with left fallback, other kinds prefer left with right fallback); a word is top1/top3 reached at the first unit whose visible chips have the final word at the centre/among the visible chips; saved keystrokes = final word length minus letters reached (0 if not reached); a 0-letter unit is added only for ForNextWord context chips (BOUNDARY/COMMIT/SELECTION with request ForNextWord feed the context). Recorded mode uses only the visible chips stored in the trace (the trace does not keep the full engine candidate list): in v2 those are the chips of RESULT events with outcome ok, attached to the most recent unclaimed unit with the same request and prefix (composition if non-empty else word) or, for ForNextWord, to the pending next-word context; chips on LETTER/BOUNDARY/COMMIT/CHIP/ADD_WORD snapshots are never candidates and non-ok RESULTs attach nothing; v1 has no RESULT and keeps its chips on LETTER events; replay mode calls suggest_ex_ctx (ForWord: max_edits 2 for 7+ scalars else 1, want_corrections from 2 scalars) and next_words (ForNextWord: prev=prev2, current=prev1) and rebuilds visible chips with the app rules. JSON null in optional fields is treated like the app's TraceRecorder.load: absent/default (chips -> empty list), not an invalid event. Chip-closed episodes take flags from the CHIP/last unit. The algorithm reports top1/top3 over visible chips; recorded-vs-replay snapshot counters compare visible chips only (same centre, same visible set, same ordered visible list). The false-positive proxy counts recorded words changed at the boundary without an accepted chip only when autocorrect=true (other unexplained changes stay in alterations.unexplained). Backspace groups reconcile with total (completed + incomplete + outside). Only counters, ratios, whitelisted labels and the user-supplied --label are reported; raw trace text is never written.",
         );
         md.push("");
         writeFileSync(join(opts.outDir, "report.md"), md.join("\n"), "utf8");

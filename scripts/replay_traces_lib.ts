@@ -67,6 +67,9 @@ export const TRACE_CAPS = {
     chips: 8,
 } as const;
 
+export const TRACE_CHIP_KINDS = ["CORRECTION", "SPLIT", "PREFIX", "NEXT_WORD", "ADD_WORD", "OTHER"] as const;
+export const TRACE_CHIP_ORIGINS = ["pack", "user", "learned"] as const;
+export type TraceChipOrigin = (typeof TRACE_CHIP_ORIGINS)[number] | "unknown";
 const KNOWN_KINDS = new Set(["CORRECTION", "SPLIT", "PREFIX", "NEXT_WORD", "ADD_WORD"]);
 const KNOWN_REQUESTS = new Set(["ForWord", "ForNextWord", "None"]);
 const KNOWN_ENGINES = new Set(["READY", "IDLE", "UNAVAILABLE"]);
@@ -91,6 +94,10 @@ export interface TraceChip {
     kind: string;
     slot: number;
     label: string;
+    // Optional provenance (pack/user/learned) of the candidate behind the chip.
+    // Older traces have no field and unrecognized values normalize to "unknown"
+    // so the raw string never leaks into outputs.
+    origin?: TraceChipOrigin;
 }
 
 export interface TraceEvent {
@@ -301,7 +308,21 @@ function parseEvent(obj: Record<string, unknown>, line: number, stats: ParseStat
                 stats.invalid_events += 1;
                 return null;
             }
-            list.push({ kind: item.kind, slot: item.slot, label: item.label });
+            let origin: TraceChipOrigin | undefined;
+            if (item.origin !== undefined && item.origin !== null) {
+                if (typeof item.origin !== "string") {
+                    stats.invalid_events += 1;
+                    return null;
+                }
+                origin = (TRACE_CHIP_ORIGINS as readonly string[]).includes(item.origin)
+                    ? (item.origin as TraceChipOrigin)
+                    : "unknown";
+            }
+            list.push(
+                origin === undefined
+                    ? { kind: item.kind, slot: item.slot, label: item.label }
+                    : { kind: item.kind, slot: item.slot, label: item.label, origin },
+            );
         }
         chips = list;
     }
@@ -590,7 +611,7 @@ function boundaryWord(e: TraceEvent, wordChars: string): string {
     return "";
 }
 
-function contextFromBoundary(e: TraceEvent, wordChars: string): NextContext {
+function contextFromBoundary(e: TraceEvent, wordChars: string, includeEventChips: boolean): NextContext {
     let prev1 = e.prev1;
     let prev2 = e.prev2;
     if (e.request !== "ForNextWord") {
@@ -606,7 +627,9 @@ function contextFromBoundary(e: TraceEvent, wordChars: string): NextContext {
         request: e.request,
         prev1,
         prev2,
-        chips: e.chips,
+        // v2 keeps the visible strip only on RESULT events; the state snapshots
+        // of BOUNDARY/CHIP events must not feed recorded candidates.
+        chips: includeEventChips ? e.chips : [],
         autocorrect: e.autocorrect,
         suggestions: e.suggestions,
         pack: e.pack,
@@ -614,12 +637,12 @@ function contextFromBoundary(e: TraceEvent, wordChars: string): NextContext {
     };
 }
 
-function contextFromEvent(e: TraceEvent): NextContext {
+function contextFromEvent(e: TraceEvent, includeEventChips: boolean): NextContext {
     return {
         request: e.request,
         prev1: e.prev1,
         prev2: e.prev2,
-        chips: e.chips,
+        chips: includeEventChips ? e.chips : [],
         autocorrect: e.autocorrect,
         suggestions: e.suggestions,
         pack: e.pack,
@@ -627,7 +650,7 @@ function contextFromEvent(e: TraceEvent): NextContext {
     };
 }
 
-function makeUnit(e: TraceEvent, source: string, prefix: string): Unit {
+function makeUnit(e: TraceEvent, source: string, prefix: string, chips: TraceChip[]): Unit {
     return {
         source,
         letters: cpCount(prefix),
@@ -639,7 +662,7 @@ function makeUnit(e: TraceEvent, source: string, prefix: string): Unit {
         suggestions: e.suggestions,
         pack: e.pack,
         engine: e.engine,
-        chips: e.chips,
+        chips,
     };
 }
 
@@ -684,6 +707,11 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
     }
     if (current !== null) groups.push(current);
 
+    // v2 records the visible chip strip on RESULT events (only when outcome is
+    // "ok"); the state snapshots on LETTER/CHIP/ADD_WORD events are not the
+    // prediction source. v1 has no RESULT and keeps its chips on LETTER events.
+    const isV2 = trace.header.format === TRACE_FORMAT_V2;
+
     let fieldIndex = 0;
     for (const group of groups) {
         segments += 1;
@@ -697,6 +725,16 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
         let open: OpenEpisode | null = null;
         let pendingChip: { tap: ChipTap; event: TraceEvent } | null = null;
         let lastNextCtx: NextContext | null = null;
+        // Units created in this field (open or already closed) in order, and
+        // the subset that already received a RESULT, so a late RESULT attaches
+        // to the most recent unit with matching request/prefix.
+        const groupUnits: Unit[] = [];
+        const attachedUnits = new Set<Unit>();
+        const trackUnit = (unit: Unit): Unit => {
+            groupUnits.push(unit);
+            return unit;
+        };
+        const unitChips = (e: TraceEvent): TraceChip[] => (isV2 ? [] : e.chips);
 
         const pushEpisode = (episode: WordEpisode): void => {
             episode.index = episodes.length;
@@ -711,25 +749,27 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
         ): void => {
             const units = ep.units.slice();
             // A word typed after a ForNextWord state gets a 0-letter unit using
-            // that state's recorded chips (normally empty for the real app
-            // because the async engine result renders no event).
+            // that state's recorded chips (in v2 the chips attached to the
+            // context by the ForNextWord RESULT with outcome ok).
             if (completed && ep.initialContext !== null && ep.initialContext.request === "ForNextWord") {
                 const hasZero = units.some((u) => u.letters === 0 && u.request === "ForNextWord");
                 if (!hasZero) {
                     const ctx = ep.initialContext;
-                    units.unshift({
-                        source: "next_word_context",
-                        letters: 0,
-                        prefix: "",
-                        request: ctx.request,
-                        prev1: ctx.prev1,
-                        prev2: ctx.prev2,
-                        autocorrect: ctx.autocorrect,
-                        suggestions: ctx.suggestions,
-                        pack: ctx.pack,
-                        engine: ctx.engine,
-                        chips: ctx.chips,
-                    });
+                    units.unshift(
+                        trackUnit({
+                            source: "next_word_context",
+                            letters: 0,
+                            prefix: "",
+                            request: ctx.request,
+                            prev1: ctx.prev1,
+                            prev2: ctx.prev2,
+                            autocorrect: ctx.autocorrect,
+                            suggestions: ctx.suggestions,
+                            pack: ctx.pack,
+                            engine: ctx.engine,
+                            chips: ctx.chips,
+                        }),
+                    );
                 }
             }
             const flags = boundaryEvent !== null
@@ -845,7 +885,7 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
                         if (open === null) open = newOpen(e);
                         open.letter_events += 1;
                         open.typed = prefix;
-                        open.units.push(makeUnit(e, "LETTER", prefix));
+                        open.units.push(trackUnit(makeUnit(e, "LETTER", prefix, unitChips(e))));
                         open.lastFlags = {
                             autocorrect: e.autocorrect,
                             suggestions: e.suggestions,
@@ -863,7 +903,7 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
                         const prefix = prefixOf(e);
                         if (prefix !== "") {
                             open.typed = prefix;
-                            open.units.push(makeUnit(e, "BACKSPACE", prefix));
+                            open.units.push(trackUnit(makeUnit(e, "BACKSPACE", prefix, unitChips(e))));
                             open.lastFlags = {
                                 autocorrect: e.autocorrect,
                                 suggestions: e.suggestions,
@@ -892,7 +932,7 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
                     };
                     if (open !== null) {
                         open.chip_taps.push(tap);
-                        open.units.push(makeUnit(e, "CHIP", prefix));
+                        open.units.push(trackUnit(makeUnit(e, "CHIP", prefix, unitChips(e))));
                         open.lastFlags = {
                             autocorrect: e.autocorrect,
                             suggestions: e.suggestions,
@@ -909,7 +949,7 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
                     if (open !== null) {
                         open.add_word_taps += 1;
                         const prefix = prefixOf(e);
-                        if (prefix !== "") open.units.push(makeUnit(e, "ADD_WORD", prefix));
+                        if (prefix !== "") open.units.push(trackUnit(makeUnit(e, "ADD_WORD", prefix, unitChips(e))));
                     }
                     break;
                 }
@@ -933,10 +973,10 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
                         } else {
                             const ce = pendingChip.event;
                             const ep = newOpen(ce);
-                            ep.initialContext = contextFromEvent(ce);
+                            ep.initialContext = contextFromEvent(ce, !isV2);
                             const prefix = prefixOf(ce);
                             if (prefix !== "") ep.typed = prefix;
-                            ep.units.push(makeUnit(ce, "CHIP", prefix));
+                            ep.units.push(trackUnit(makeUnit(ce, "CHIP", prefix, unitChips(ce))));
                             ep.chip_taps.push(pendingChip.tap);
                             ep.lastAcceptedChipKind = pendingChip.tap.kind;
                             if (prefix !== "") ep.letter_events = 0;
@@ -953,6 +993,33 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
                     }
                     break;
                 }
+                case "RESULT": {
+                    // v2: only RESULT events with outcome "ok" record what the
+                    // user actually saw; attach those chips to the matching
+                    // unit (or next-word context), never to state snapshots.
+                    if (isV2 && e.outcome === "ok") {
+                        const prefix = prefixOf(e);
+                        let target: Unit | null = null;
+                        for (let i = groupUnits.length - 1; i >= 0; i--) {
+                            const u = groupUnits[i]!;
+                            if (!attachedUnits.has(u) && u.request === e.request && u.prefix === prefix) {
+                                target = u;
+                                break;
+                            }
+                        }
+                        if (target !== null) {
+                            target.chips = e.chips;
+                            attachedUnits.add(target);
+                        } else if (
+                            e.request === "ForNextWord" &&
+                            lastNextCtx !== null &&
+                            lastNextCtx.request === "ForNextWord"
+                        ) {
+                            lastNextCtx.chips = e.chips;
+                        }
+                    }
+                    break;
+                }
                 case "BOUNDARY": {
                     const word = boundaryWord(e, wordChars);
                     if (open !== null) {
@@ -962,7 +1029,7 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
                     } else if (word !== "") {
                         boundaryOrphans += 1;
                     }
-                    lastNextCtx = e.request === "ForNextWord" ? contextFromBoundary(e, wordChars) : null;
+                    lastNextCtx = e.request === "ForNextWord" ? contextFromBoundary(e, wordChars, !isV2) : null;
                     break;
                 }
                 case "SELECTION": {
@@ -972,7 +1039,7 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
                             closeOpen(open, false, "", null);
                             open = null;
                         } else if (prefix !== "") {
-                            open.units.push(makeUnit(e, "SELECTION", prefix));
+                            open.units.push(trackUnit(makeUnit(e, "SELECTION", prefix, unitChips(e))));
                             open.lastFlags = {
                                 autocorrect: e.autocorrect,
                                 suggestions: e.suggestions,
@@ -990,7 +1057,7 @@ export function extractEpisodes(trace: ParsedTrace, wordChars: string): Extracti
             // carries the context for the next word; boundary is handled above and
             // ignored CHIP taps cannot overwrite it (CHIP/ADD_WORD/LETTER/None do not).
             if ((e.action === "COMMIT" || e.action === "SELECTION") && e.request === "ForNextWord") {
-                lastNextCtx = contextFromEvent(e);
+                lastNextCtx = contextFromEvent(e, !isV2);
             }
         }
         if (pendingChip !== null) {
