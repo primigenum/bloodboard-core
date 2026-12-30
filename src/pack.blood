@@ -75,14 +75,39 @@ pub struct Engine {
 }
 
 pub const MAX_WORD_FREQ: u64 = 1_000_000_000_000_000u64
+/// Base frequency of the first user-dictionary word; later insertions add
+/// `USER_WORD_FREQ_STEP` per prior entry up to the rank cap.
 pub const USER_WORD_FREQ: u64 = 500u64
+pub const USER_WORD_FREQ_STEP: u64 = 1u64
 pub const MAX_USER_WORDS: u64 = 2000u64
+/// Saturation cap for the insertion-order weight; matches the dictionary limit
+/// so every accepted word keeps a distinct frequency.
+pub const USER_WORD_FREQ_MAX_RANK: u64 = MAX_USER_WORDS
 pub const MAX_USER_WORD_SCALARS: u64 = 32u64
 pub const MAX_USER_WORD_BYTES: u64 = 128u64
 pub const LEARN_WEIGHT_UNIT: u64 = 100u64
 pub const MAX_LEARNED_ROWS: u64 = 10000u64
 pub const MAX_LEARNED_WEIGHT: u64 = 1_000_000_000_000u64
 pub const MAX_LEARN_DELTA: u64 = 1_000_000u64
+
+/// Frequency for a user word inserted at zero-based `insert_index` (the
+/// `user_words.len()` before insertion): strictly increasing by
+/// `USER_WORD_FREQ_STEP` until `USER_WORD_FREQ_MAX_RANK`, then saturated.
+/// Arithmetic is overflow-checked so a larger caller value cannot wrap.
+pub fn user_word_weight(insert_index: u64) -> u64 {
+    let steps: u64 = if insert_index < USER_WORD_FREQ_MAX_RANK {
+        insert_index
+    } else {
+        USER_WORD_FREQ_MAX_RANK
+    }
+    let max_delta: u64 = std.u64.MAX - USER_WORD_FREQ
+    let delta: u64 = if steps > max_delta / USER_WORD_FREQ_STEP {
+        max_delta
+    } else {
+        steps * USER_WORD_FREQ_STEP
+    }
+    USER_WORD_FREQ + delta
+}
 
 pub fn vec_contains_text(xs: Vec<str>, s: str) -> bool {
     for x in xs {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeTraceText, percentileStats, renderReport } from "./analyze_traces_lib";
 import {
+    evaluateMode,
     extractEpisodes,
     parseTrace,
     TRACE_FORMAT_V1,
@@ -130,6 +131,70 @@ describe("parseTrace v1/v2", () => {
         expect(host?.delete_count).toBe(0);
         expect(host?.failed).toEqual(["commit_text"]);
     });
+
+    test("chip origin is optional, validated and unrecognized values normalize to unknown", () => {
+        const sentinel = "CENTINELA_ORIGIN_QZ";
+        const text = [
+            HEADER_V2,
+            JSON.stringify({ t: 0, action: "START" }),
+            JSON.stringify({
+                t: 10,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 1,
+                latency_ms: 1,
+                outcome: "ok",
+                chips: [{ kind: "PREFIX", slot: 0, label: "aa", origin: "user" }],
+            }),
+            JSON.stringify({
+                t: 20,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 2,
+                latency_ms: 1,
+                outcome: "ok",
+                chips: [
+                    { kind: "PREFIX", slot: 0, label: "bb" },
+                    { kind: "PREFIX", slot: 1, label: "cc", origin: null },
+                ],
+            }),
+            JSON.stringify({
+                t: 30,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 3,
+                latency_ms: 1,
+                outcome: "ok",
+                chips: [{ kind: "PREFIX", slot: 0, label: "dd", origin: sentinel }],
+            }),
+            JSON.stringify({
+                t: 40,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 4,
+                latency_ms: 1,
+                outcome: "ok",
+                chips: [{ kind: "PREFIX", slot: 0, label: "ee", origin: 5 }],
+            }),
+            JSON.stringify({ t: 50, action: "STOP", reason: "field_end" }),
+        ].join("\n");
+        const parsed = parseTrace(text);
+        expect(parsed.stats.invalid_events).toBe(1);
+        const results = parsed.events.filter((e) => e.action === "RESULT");
+        expect(results.length).toBe(3);
+        expect(results[0]!.chips[0]).toEqual({ kind: "PREFIX", slot: 0, label: "aa", origin: "user" });
+        // Missing or null origin keeps the chip shape without the field.
+        expect(Object.keys(results[1]!.chips[0]!)).toEqual(["kind", "slot", "label"]);
+        expect(Object.keys(results[1]!.chips[1]!)).toEqual(["kind", "slot", "label"]);
+        // Unrecognized origin normalizes to unknown and never echoes the raw value.
+        expect(results[2]!.chips[0]!.origin).toBe("unknown");
+        expect(JSON.stringify(parsed.events)).not.toContain(sentinel);
+        // Older traces without origin keep parsing unchanged.
+        const old = parseTrace(readFileSync(V2_FIXTURE, "utf8"));
+        expect(old.stats.invalid_events).toBe(0);
+        const firstResultChip = old.events.find((e) => e.action === "RESULT" && e.chips.length > 0)!.chips[0]!;
+        expect(Object.keys(firstResultChip)).toEqual(["kind", "slot", "label"]);
+    });
 });
 
 describe("percentiles", () => {
@@ -219,6 +284,35 @@ describe("fixture v2 summary", () => {
         });
     });
 
+    test("result chip blocks and ADD_WORD default to zero/unknown on traces without the fields", () => {
+        expect(summary.result_chips.total).toBe(2);
+        expect(summary.result_chips.results_with_chips).toBe(2);
+        expect(summary.result_chips.by_origin).toEqual({ pack: 0, user: 0, learned: 0, unknown: 2 });
+        expect(summary.result_chips.by_kind).toEqual({
+            CORRECTION: 1,
+            SPLIT: 0,
+            PREFIX: 0,
+            NEXT_WORD: 1,
+            ADD_WORD: 0,
+            OTHER: 0,
+        });
+        expect(summary.add_word).toEqual({
+            events: 0,
+            distinct: 0,
+            later_in_chips: 0,
+            by_kind: { CORRECTION: 0, SPLIT: 0, PREFIX: 0, NEXT_WORD: 0, ADD_WORD: 0, OTHER: 0 },
+        });
+        const [first, second] = summary.epochs.items;
+        expect(first!.result_chips.total).toBe(2);
+        expect(first!.result_chips.by_origin.unknown).toBe(2);
+        expect(second!.result_chips.total).toBe(0);
+        const report = renderReport(summary);
+        expect(report).toContain(
+            "- RESULT chips: total 2; RESULTS with chips 2; by origin: pack 0, user 0, learned 0, unknown 2",
+        );
+        expect(report).toContain("- ADD_WORD: events 0; distinct words 0; seen later as chip 0");
+    });
+
     test("epochs split on the t reset and keep per-epoch percentiles", () => {
         expect(summary.epochs.total).toBe(2);
         expect(summary.epochs.restarts).toEqual([
@@ -253,6 +347,11 @@ describe("fixture v1 summary", () => {
         expect(summary.trace.corrupt_lines).toBe(1);
         expect(summary.trace.skipped_unknown_actions).toBe(1);
         expect(summary.results.total).toBe(0);
+        expect(summary.result_chips.total).toBe(0);
+        expect(summary.result_chips.by_origin.unknown).toBe(0);
+        expect(summary.add_word.events).toBe(1);
+        expect(summary.add_word.distinct).toBe(1);
+        expect(summary.add_word.later_in_chips).toBe(0);
         expect(summary.host.events).toBe(0);
         expect(summary.chips.without_host).toBe(0);
         expect(summary.timings_ms.chip_to_host.n).toBe(0);
@@ -485,7 +584,9 @@ describe("epoch analysis", () => {
         expect(item.segments).toEqual(single.segments);
         expect(item.timings_ms).toEqual(single.timings_ms);
         expect(item.results).toEqual(single.results);
+        expect(item.result_chips).toEqual(single.result_chips);
         expect(item.chips).toEqual(single.chips);
+        expect(item.add_word).toEqual(single.add_word);
         expect(item.host).toEqual(single.host);
         expect(item.anomalies).toEqual(single.anomalies);
         expect(single.timings_ms.letter_to_letter).toEqual({ n: 2, p50: 80, p90: 80, p95: 80, max: 80 });
@@ -515,6 +616,163 @@ describe("epoch analysis", () => {
         expect(report).toContain("  - epoch 1: event_index 3, line 5, cause t_decrease");
         expect(report).toContain("### Epoch 1");
         expect(report).toContain("Events: 3, duration max t 20 ms; START 1, STOP 1; orphan START 0, orphan STOP 0");
+    });
+});
+
+describe("ADD_WORD and RESULT chip counters", () => {
+    const textOf = (header: string, events: unknown[]) =>
+        [header, ...events.map((event) => JSON.stringify(event))].join("\n");
+
+    test("v2 counts RESULT chip origins/kinds and later chip reappearance of ADD_WORD words", () => {
+        const events = [
+            { t: 0, action: "START" },
+            { t: 10, action: "LETTER", char: "c", word: "ca", composition: "ca", request: "ForWord" },
+            {
+                t: 15,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 1,
+                latency_ms: 1,
+                outcome: "ok",
+                word: "ca",
+                composition: "ca",
+                chips: [{ kind: "CORRECTION", slot: 1, label: "nunca", origin: "learned" }],
+            },
+            { t: 20, action: "ADD_WORD", label: "Casa", word: "casa" },
+            {
+                t: 25,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 2,
+                latency_ms: 1,
+                outcome: "ok",
+                word: "ca",
+                composition: "ca",
+                chips: [
+                    { kind: "PREFIX", slot: 0, label: "CaSa", origin: "user" },
+                    { kind: "CORRECTION", slot: 1, label: "cosa" },
+                ],
+            },
+            { t: 30, action: "ADD_WORD", label: "NUNCA", word: "nunca" },
+            { t: 35, action: "ADD_WORD", label: "", word: "Falta" },
+            {
+                t: 40,
+                action: "CHIP",
+                kind: "PREFIX",
+                slot: 0,
+                label: "falta",
+                word: "falta",
+                composition: "falta",
+                request: "ForWord",
+                chips: [{ kind: "PREFIX", slot: 0, label: "Falta" }],
+            },
+            { t: 50, action: "STOP", reason: "field_end" },
+        ];
+        const summary = analyzeTraceText(textOf(HEADER_V2, events));
+        expect(summary.result_chips).toEqual({
+            total: 3,
+            results_with_chips: 2,
+            by_origin: { pack: 0, user: 1, learned: 1, unknown: 1 },
+            by_kind: { CORRECTION: 2, SPLIT: 0, PREFIX: 1, NEXT_WORD: 0, ADD_WORD: 0, OTHER: 0 },
+        });
+        // "Casa" reappears later as PREFIX (folded match); "NUNCA" only appears
+        // before its ADD_WORD; "Falta" only appears on a v2 CHIP snapshot, which
+        // is not a chip source in v2.
+        expect(summary.add_word).toEqual({
+            events: 3,
+            distinct: 3,
+            later_in_chips: 1,
+            by_kind: { CORRECTION: 0, SPLIT: 0, PREFIX: 1, NEXT_WORD: 0, ADD_WORD: 0, OTHER: 0 },
+        });
+        const report = renderReport(summary);
+        expect(report).toContain(
+            "- RESULT chips: total 3; RESULTS with chips 2; by origin: pack 0, user 1, learned 1, unknown 1; by kind: CORRECTION 2, SPLIT 0, PREFIX 1, NEXT_WORD 0, ADD_WORD 0, OTHER 0",
+        );
+        expect(report).toContain(
+            "- ADD_WORD: events 3; distinct words 3; seen later as chip 1; by kind: CORRECTION 0, SPLIT 0, PREFIX 1, NEXT_WORD 0, ADD_WORD 0, OTHER 0",
+        );
+        const serialized = JSON.stringify(summary);
+        for (const raw of ["Casa", "casa", "CaSa", "cosa", "NUNCA", "nunca", "Falta", "falta"]) {
+            expect(serialized).not.toContain(raw);
+        }
+    });
+
+    test("ADD_WORD chips match only later events inside the same epoch, with folded distinct words", () => {
+        const events = [
+            { t: 0, action: "START" },
+            { t: 10, action: "ADD_WORD", label: "Solo", word: "solo" },
+            { t: 20, action: "STOP", reason: "field_end" },
+            // Service restart: the same folded word added in the new epoch.
+            { t: 5, action: "START" },
+            { t: 10, action: "LETTER", char: "s", word: "s", composition: "s", request: "ForWord" },
+            { t: 15, action: "ADD_WORD", label: "SOLO", word: "solo" },
+            {
+                t: 20,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 1,
+                latency_ms: 1,
+                outcome: "ok",
+                word: "s",
+                composition: "s",
+                chips: [{ kind: "PREFIX", slot: 0, label: "solo" }],
+            },
+            { t: 30, action: "STOP", reason: "field_end" },
+        ];
+        const summary = analyzeTraceText(textOf(HEADER_V2, events));
+        expect(summary.epochs.total).toBe(2);
+        const [first, second] = summary.epochs.items;
+        expect(first!.add_word).toEqual({
+            events: 1,
+            distinct: 1,
+            later_in_chips: 0,
+            by_kind: { CORRECTION: 0, SPLIT: 0, PREFIX: 0, NEXT_WORD: 0, ADD_WORD: 0, OTHER: 0 },
+        });
+        expect(second!.add_word.events).toBe(1);
+        expect(second!.add_word.later_in_chips).toBe(1);
+        expect(second!.add_word.by_kind.PREFIX).toBe(1);
+        expect(second!.result_chips.total).toBe(1);
+        expect(second!.result_chips.by_origin.unknown).toBe(1);
+        // Global merge unions the folded word across epochs: distinct 1, events 2.
+        expect(summary.add_word.events).toBe(2);
+        expect(summary.add_word.distinct).toBe(1);
+        expect(summary.add_word.later_in_chips).toBe(1);
+        expect(summary.add_word.by_kind.PREFIX).toBe(1);
+    });
+
+    test("v1 has no RESULT chips and matches ADD_WORD words against LETTER/CHIP chip labels", () => {
+        const events = [
+            { t: 0, action: "START" },
+            {
+                t: 10,
+                action: "LETTER",
+                char: "h",
+                word: "hol",
+                composition: "hol",
+                request: "ForWord",
+                chips: [{ kind: "PREFIX", slot: 0, label: "HOLA" }],
+            },
+            { t: 20, action: "ADD_WORD", label: "hola", word: "hola" },
+            {
+                t: 30,
+                action: "LETTER",
+                char: "a",
+                word: "hola",
+                composition: "hola",
+                request: "ForWord",
+                chips: [{ kind: "PREFIX", slot: 0, label: "HolA" }],
+            },
+            { t: 40, action: "STOP", reason: "field_end" },
+        ];
+        const summary = analyzeTraceText(textOf(HEADER_V1, events));
+        expect(summary.result_chips.total).toBe(0);
+        expect(summary.result_chips.by_origin).toEqual({ pack: 0, user: 0, learned: 0, unknown: 0 });
+        expect(summary.add_word).toEqual({
+            events: 1,
+            distinct: 1,
+            later_in_chips: 1,
+            by_kind: { CORRECTION: 0, SPLIT: 0, PREFIX: 1, NEXT_WORD: 0, ADD_WORD: 0, OTHER: 0 },
+        });
     });
 });
 
@@ -588,6 +846,9 @@ describe("CLI", () => {
             "SENTINELA_CHAR_QZ",
             "SENTINELA_LABEL_QZ",
             "SENTINELA_CHIP_QZ",
+            "SENTINELA_ADDWORD_QZ",
+            "SENTINELA_ADDWORD_WORD_QZ",
+            "SENTINELA_ORIGIN_QZ",
         ];
         withTempDir((dir) => {
             const tracePath = join(dir, "traces.jsonl");
@@ -625,7 +886,7 @@ describe("CLI", () => {
                     outcome: "ok",
                     word: sentinels[2],
                     composition: sentinels[3],
-                    chips: [{ kind: "PREFIX", slot: 0, label: sentinels[8] }],
+                    chips: [{ kind: "PREFIX", slot: 0, label: sentinels[8], origin: sentinels[11] }],
                 }),
                 JSON.stringify({
                     t: 30,
@@ -646,6 +907,25 @@ describe("CLI", () => {
                     delete_count: 0,
                 }),
                 JSON.stringify({ t: 50, action: "COMMIT", kind: "insert", label: sentinels[8], word: sentinels[2] }),
+                JSON.stringify({
+                    t: 55,
+                    action: "ADD_WORD",
+                    label: sentinels[9],
+                    word: sentinels[10],
+                    composition: sentinels[10],
+                    request: "ForWord",
+                }),
+                JSON.stringify({
+                    t: 57,
+                    action: "RESULT",
+                    request: "ForWord",
+                    request_id: 2,
+                    latency_ms: 3,
+                    outcome: "ok",
+                    word: sentinels[2],
+                    composition: sentinels[3],
+                    chips: [{ kind: "PREFIX", slot: 0, label: sentinels[9], origin: "user" }],
+                }),
                 JSON.stringify({ t: 60, action: "STOP", reason: "field_end" }),
             ];
             writeFileSync(tracePath, `${lines.join("\n")}\n`, "utf8");
@@ -866,6 +1146,147 @@ describe("replay v1/v2 episode state machine", () => {
         expect(extraction.episodes[0]!.accepted_chip_kind).toBeNull();
         expect(extraction.direct_commits).toBe(0);
         expect(extraction.harness_commits).toBe(0);
+    });
+
+    test("v2 recorded candidates come only from RESULT ok chips, never state snapshots", () => {
+        const trap = [
+            { kind: "PREFIX", slot: 0, label: "trampa0" },
+            { kind: "PREFIX", slot: 1, label: "trampa1" },
+            { kind: "PREFIX", slot: 2, label: "trampa2" },
+        ];
+        const real = [
+            { kind: "CORRECTION", slot: 0, label: "otro" },
+            { kind: "CORRECTION", slot: 1, label: "hola" },
+            { kind: "CORRECTION", slot: 2, label: "tercero" },
+        ];
+        const events = [
+            start(0),
+            { ...letter(100, "h", "h"), chips: trap },
+            { ...letter(200, "o", "ho"), chips: trap },
+            { ...letter(300, "l", "hol"), chips: trap },
+            {
+                ...base,
+                t: 340,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 1,
+                latency_ms: 5,
+                outcome: "stale",
+                word: "hol",
+                composition: "hol",
+                chips: trap,
+            },
+            {
+                ...base,
+                t: 380,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 2,
+                latency_ms: 5,
+                outcome: "ok",
+                word: "hol",
+                composition: "hol",
+                chips: real,
+            },
+            {
+                ...base,
+                t: 400,
+                action: "RESULT",
+                request: "ForWord",
+                request_id: 3,
+                latency_ms: 5,
+                outcome: "cancelled",
+                word: "hol",
+                composition: "hol",
+                chips: trap,
+            },
+            { ...chip(450), chips: trap },
+            hostReplace(500),
+            commit(550),
+            stop(600),
+        ];
+        const extraction = extractEpisodes(parseTrace(textOf(HEADER_V2, events)), WORD_CHARS);
+        expect(extraction.episodes.length).toBe(1);
+        const episode = extraction.episodes[0]!;
+        expect(episode.completed).toBe(true);
+        expect(episode.final).toBe("hola");
+        // Only the LETTER "hol" unit received the ok RESULT chips; stale and
+        // cancelled RESULTs and LETTER/CHIP snapshots contribute nothing.
+        const withChips = episode.units.filter((u) => u.chips.length > 0);
+        expect(withChips.length).toBe(1);
+        expect(withChips[0]!.source).toBe("LETTER");
+        expect(withChips[0]!.prefix).toBe("hol");
+        expect(withChips[0]!.chips.map((c) => c.label)).toEqual(["otro", "hola", "tercero"]);
+
+        const recorded = evaluateMode(extraction, "recorded", null);
+        expect(recorded.overall.words).toBe(1);
+        expect(recorded.overall.top1_reached_words).toBe(1);
+        expect(recorded.overall.top3_reached_words).toBe(1);
+        expect(recorded.overall.no_hit_words).toBe(0);
+        // Reached at the 3-letter prefix of the unit that got the ok RESULT.
+        expect(recorded.overall.mean_letters_top1_reached).toBe(3);
+    });
+
+    test("v2 ForNextWord RESULT attaches chips to the pending next-word context", () => {
+        const trap = [
+            { kind: "NEXT_WORD", slot: 2, label: "trampa" },
+            { kind: "NEXT_WORD", slot: 0, label: "trampa2" },
+            { kind: "NEXT_WORD", slot: 1, label: "trampa3" },
+        ];
+        const events = [
+            start(0),
+            {
+                ...base,
+                t: 10,
+                action: "BOUNDARY",
+                char: " ",
+                kind: "space",
+                prev1: "hola",
+                request: "ForNextWord",
+                chips: trap,
+            },
+            {
+                ...base,
+                t: 30,
+                action: "RESULT",
+                request: "ForNextWord",
+                request_id: 1,
+                latency_ms: 5,
+                outcome: "ok",
+                prev1: "hola",
+                chips: [{ kind: "NEXT_WORD", slot: 2, label: "que" }],
+            },
+            letter(100, "q", "q"),
+            letter(150, "u", "qu"),
+            letter(200, "e", "que"),
+            {
+                ...base,
+                t: 250,
+                action: "BOUNDARY",
+                char: " ",
+                kind: "space",
+                before: "que ",
+                prev1: "que",
+                request: "ForNextWord",
+            },
+            stop(300),
+        ];
+        const extraction = extractEpisodes(parseTrace(textOf(HEADER_V2, events)), WORD_CHARS);
+        expect(extraction.episodes.length).toBe(1);
+        const episode = extraction.episodes[0]!;
+        expect(episode.completed).toBe(true);
+        expect(episode.final).toBe("que");
+        const zero = episode.units.find((u) => u.letters === 0 && u.request === "ForNextWord");
+        expect(zero).toBeDefined();
+        expect(zero!.chips.map((c) => c.label)).toEqual(["que"]);
+        for (const unit of episode.units.filter((u) => u.source === "LETTER")) {
+            expect(unit.chips.length).toBe(0);
+        }
+        const recorded = evaluateMode(extraction, "recorded", null);
+        expect(recorded.overall.words).toBe(1);
+        expect(recorded.overall.top1_reached_words).toBe(1);
+        expect(recorded.overall.top3_reached_words).toBe(1);
+        expect(recorded.overall.mean_letters_top1_reached).toBe(0);
     });
 
     test("replay CLI on v2 fixture reports real trace_format and non-zero words", () => {

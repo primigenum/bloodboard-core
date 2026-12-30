@@ -50,7 +50,9 @@ priv fn cb_ex_valid(text: str, allow_corrections: bool) -> bool {
     for line in lines {
         if line.len() == 0u64 { continue }
         let fields: Vec<str> = line.split("\t")
-        if fields.len() != 4u64 { return false }
+        if fields.len() != 5u64 { return false }
+        let origin: str = fields[4].clone()
+        if origin != "p" && origin != "u" && origin != "l" { return false }
         let kind: str = fields[0].clone()
         let rank: u64 = if kind == "C" {
             0u64
@@ -94,7 +96,7 @@ priv fn cb_ex_count_kind(text: str, kind: str) -> u64 {
     for line in lines {
         if line.len() == 0u64 { continue }
         let fields: Vec<str> = line.split("\t")
-        if fields.len() == 4u64 && fields[0] == kind { count += 1u64 }
+        if fields.len() == 5u64 && fields[0] == kind { count += 1u64 }
     }
     count
 }
@@ -104,7 +106,7 @@ priv fn cb_ex_has_kind_text(text: str, kind: str, wanted: str) -> bool {
     for line in lines {
         if line.len() == 0u64 { continue }
         let fields: Vec<str> = line.split("\t")
-        if fields.len() == 4u64 && fields[0] == kind && fields[1] == wanted { return true }
+        if fields.len() == 5u64 && fields[0] == kind && fields[1] == wanted { return true }
     }
     false
 }
@@ -115,11 +117,83 @@ priv fn cb_ex_auto_of(text: str, kind: str, wanted: str) -> i64 {
     for line in lines {
         if line.len() == 0u64 { continue }
         let fields: Vec<str> = line.split("\t")
-        if fields.len() == 4u64 && fields[0] == kind && fields[1] == wanted {
+        if fields.len() == 5u64 && fields[0] == kind && fields[1] == wanted {
             return if fields[3] == "1" { 1i64 } else { 0i64 }
         }
     }
     -1i64
+}
+
+/// Returns the `origin` keyword of the matching `kind`/`text` line, or `""` if absent.
+priv fn cb_ex_origin_of(text: str, kind: str, wanted: str) -> str {
+    let lines: Vec<str> = text.split("\n")
+    for line in lines {
+        if line.len() == 0u64 { continue }
+        let fields: Vec<str> = line.split("\t")
+        if fields.len() == 5u64 && fields[0] == kind && fields[1] == wanted {
+            return fields[4].clone()
+        }
+    }
+    ""
+}
+
+/// Strict parser for the `next_words` wire: `text\torigin` lines joined by `\n` with no
+/// trailing newline and origin in `p`/`u`/`l`. Any deviation yields `None`.
+priv fn cb_next_parse(text: str) -> Option<Vec<NextWordItem>> {
+    let out: Vec<NextWordItem> = Vec.new()
+    if text.len() == 0u64 { return Option.Some(out) }
+    if text.ends_with("\n") { return Option.None }
+    let lines: Vec<str> = text.split("\n")
+    for line in lines {
+        let fields: Vec<str> = line.split("\t")
+        if fields.len() != 2u64 { return Option.None }
+        if fields[0].len() == 0u64 { return Option.None }
+        let origin: u8 = if fields[1] == "p" {
+            ORIGIN_PACK
+        } else if fields[1] == "u" {
+            ORIGIN_USER
+        } else if fields[1] == "l" {
+            ORIGIN_LEARNED
+        } else {
+            return Option.None
+        }
+        out.push(NextWordItem { text: fields[0].clone(), origin })
+    }
+    Option.Some(out)
+}
+
+priv fn cb_next_text_of(text: str, idx: u64) -> str {
+    match cb_next_parse(text) {
+        .Some(items) => if idx < items.len() { items[idx].text.clone() } else { "" },
+        .None => "",
+    }
+}
+
+priv fn cb_next_origin_of(text: str, idx: u64) -> u8 {
+    match cb_next_parse(text) {
+        .Some(items) => if idx < items.len() { items[idx].origin } else { 0u8 },
+        .None => 0u8,
+    }
+}
+
+priv fn cb_next_len(text: str) -> i64 {
+    match cb_next_parse(text) {
+        .Some(items) => items.len().to_i64(),
+        .None => -1i64,
+    }
+}
+
+/// Origin byte of the first candidate whose text equals `wanted`, or `0` if absent.
+priv fn cb_next_origin_of_text(text: str, wanted: str) -> u8 {
+    match cb_next_parse(text) {
+        .Some(items) => {
+            for item in items {
+                if item.text == wanted { return item.origin }
+            }
+            0u8
+        },
+        .None => 0u8,
+    }
 }
 
 priv fn cb_wire_matches(
@@ -322,9 +396,13 @@ test "cabi init writes a raw handle and predict next_words autocorrect close use
         }
         assert decoded.len() > 0u64
         let parts: Vec<str> = decoded.split("\n")
-        assert vec_contains_text(parts, "muy")
-        assert vec_contains_text(parts, "los")
-        assert vec_contains_text(parts, "las")
+        assert vec_contains_text(parts, "muy\tp")
+        assert vec_contains_text(parts, "los\tp")
+        assert vec_contains_text(parts, "las\tp")
+        match cb_next_parse(decoded) {
+            .Some(items) => assert items.len() > 0u64,
+            .None => assert false,
+        }
         let ac: [u8; 64] = [0u8; 64]
         let an: i64 = c_autocorrect(h, b"perrro", 1u32, mut ac)
         assert an == 5i64
@@ -366,6 +444,7 @@ test "cabi suggest_ex emits ordered wire lines with caps and context disambiguat
         assert cb_ex_valid(text, true)
         assert cb_ex_has_kind_text(text, "C", "avión")
         assert cb_ex_auto_of(text, "C", "avión") == 0i64
+        assert cb_ex_origin_of(text, "C", "avión") == "p"
         assert cb_ex_count_kind(text, "P") <= 10u64
 
         let n_ac: i64 = c_suggest_ex(h, b"cancion", b"", 1u32, 1i32, mut buf)
@@ -404,6 +483,7 @@ test "cabi suggest_ex emits ordered wire lines with caps and context disambiguat
         assert cb_ex_valid(hm_text, false)
         assert cb_ex_has_kind_text(hm_text, "S", "hola mundo")
         assert cb_ex_auto_of(hm_text, "S", "hola mundo") == 0i64
+        assert cb_ex_origin_of(hm_text, "S", "hola mundo") == "p"
         assert cb_ex_count_kind(hm_text, "S") <= 3u64
 
         let n_vc: i64 = c_suggest_ex(h, b"vamosalacasa", b"", 1u32, 1i32, mut buf)
@@ -445,6 +525,7 @@ test "cabi suggest_ex emits ordered wire lines with caps and context disambiguat
         assert cb_ex_valid(vw_text, true)
         assert cb_ex_count_kind(vw_text, "P") >= 1u64
         assert cb_ex_has_kind_text(vw_text, "P", "hola")
+        assert cb_ex_origin_of(vw_text, "P", "hola") == "p"
         assert cb_ex_count_kind(vw_text, "C") == 0u64
         assert cb_ex_count_kind(vw_text, "S") == 0u64
 
@@ -551,8 +632,8 @@ test "cabi is_known user dictionary learning and personalization work without tr
         assert vec_contains_text(dpredicted.split("\n"), "deep-research")
         assert c_learn(h, b"", b"deep", b"deep-research", 1u32) == 0i64
         let nw_deep: i64 = c_next_words(h, b"deep", b"", mut buf)
-        assert nw_deep == 13i64
-        assert cb_bytes_eq(buf[0u64..13u64], "deep-research")
+        assert nw_deep == 15i64
+        assert cb_bytes_eq(buf[0u64..15u64], "deep-research\tu")
         assert c_user_add(h, b"Xkopr") == 0i64
         assert c_is_known(h, b"Xkopr") == 1i64
         assert c_is_known(h, b"xkopr") == 1i64
@@ -574,6 +655,7 @@ test "cabi is_known user dictionary learning and personalization work without tr
         }
         assert cb_ex_valid(pri_text, true)
         assert cb_ex_has_kind_text(pri_text, "P", "primigenum")
+        assert cb_ex_origin_of(pri_text, "P", "primigenum") == "u"
         let n_pri_ctx: i64 = c_suggest_ex_ctx(h, b"pri", b"que", b"hola", 1u32, 0i32, mut buf)
         assert n_pri_ctx > 0i64
         let pri_ctx_text: str = match cb_decode(buf[0u64..n_pri_ctx.to_u64()]) {
@@ -582,10 +664,25 @@ test "cabi is_known user dictionary learning and personalization work without tr
         }
         assert cb_ex_valid(pri_ctx_text, true)
         assert cb_ex_has_kind_text(pri_ctx_text, "P", "primigenum")
+        assert cb_ex_origin_of(pri_ctx_text, "P", "primigenum") == "u"
 
+        // User words lead the unigram fallback; pack unigrams fill the remaining slots.
         let nw_unknown: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
-        assert nw_unknown == 30i64
-        assert cb_bytes_eq(buf[0u64..3u64], "de\n")
+        assert nw_unknown > 0i64
+        let nw_unknown_text: str = match cb_decode(buf[0u64..nw_unknown.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_next_len(nw_unknown_text) > 4i64
+        assert cb_next_len(nw_unknown_text) <= 10i64
+        assert cb_next_text_of(nw_unknown_text, 0u64) == "primigenum"
+        assert cb_next_origin_of(nw_unknown_text, 0u64) == ORIGIN_USER
+        assert cb_next_text_of(nw_unknown_text, 1u64) == "Xkopr"
+        assert cb_next_origin_of(nw_unknown_text, 1u64) == ORIGIN_USER
+        assert cb_next_text_of(nw_unknown_text, 2u64) == "deep-research"
+        assert cb_next_origin_of(nw_unknown_text, 2u64) == ORIGIN_USER
+        assert cb_next_text_of(nw_unknown_text, 3u64) == "de"
+        assert cb_next_origin_of(nw_unknown_text, 3u64) == ORIGIN_PACK
         assert c_learn(0u64, b"", b"Xkopr", b"mundo", 1u32) == -1i64
         assert c_learn(h, b"", b"", b"mundo", 1u32) == -1i64
         assert c_learn(h, b"", b"Xkopr", b"", 1u32) == -1i64
@@ -597,23 +694,41 @@ test "cabi is_known user dictionary learning and personalization work without tr
         assert c_learn(h, b"", b"Xkopr", bad.view_of(), 1u32) == -1i64
         assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == 0i64
         let nw: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
-        assert nw == 5i64
-        assert cb_bytes_eq(buf[0u64..5u64], "mundo")
+        assert nw > 0i64
+        let nw_text: str = match cb_decode(buf[0u64..nw.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_next_text_of(nw_text, 0u64) == "mundo"
+        assert cb_next_origin_of(nw_text, 0u64) == ORIGIN_PACK
+        assert cb_next_text_of(nw_text, 1u64) == "primigenum"
+        assert cb_next_origin_of(nw_text, 1u64) == ORIGIN_USER
+        assert cb_next_text_of(nw_text, 2u64) == "Xkopr"
+        assert cb_next_origin_of(nw_text, 2u64) == ORIGIN_USER
+        assert cb_next_text_of(nw_text, 3u64) == "deep-research"
+        assert cb_next_origin_of(nw_text, 3u64) == ORIGIN_USER
 
         // Clearing the user dictionary keeps learned rows; clearing learning keeps words.
         assert c_user_clear(0u64) == -1i64
         assert c_user_clear(h) == 0i64
         assert c_is_known(h, b"Xkopr") == 0i64
         let nw_after_user_clear: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
-        assert nw_after_user_clear == 5i64
-        assert cb_bytes_eq(buf[0u64..5u64], "mundo")
+        assert nw_after_user_clear == 7i64
+        assert cb_bytes_eq(buf[0u64..7u64], "mundo\tp")
         assert c_user_add(h, b"Xkopr") == 0i64
         assert c_learn_clear(0u64) == -1i64
         assert c_learn_clear(h) == 0i64
         assert c_is_known(h, b"Xkopr") == 1i64
         let nw_fallback: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
-        assert nw_fallback == 30i64
-        assert cb_bytes_eq(buf[0u64..3u64], "de\n")
+        assert nw_fallback > 0i64
+        let nw_fallback_text: str = match cb_decode(buf[0u64..nw_fallback.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_next_text_of(nw_fallback_text, 0u64) == "Xkopr"
+        assert cb_next_origin_of(nw_fallback_text, 0u64) == ORIGIN_USER
+        assert cb_next_text_of(nw_fallback_text, 1u64) == "de"
+        assert cb_next_origin_of(nw_fallback_text, 1u64) == ORIGIN_PACK
 
         // Personalization toggle hides both layers, blocks mutations and recovers data.
         assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == 0i64
@@ -621,23 +736,30 @@ test "cabi is_known user dictionary learning and personalization work without tr
         assert c_set_personalization(h, 0u32) == 0i64
         assert c_is_known(h, b"Xkopr") == 0i64
         let nw_hidden: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
-        assert nw_hidden == 30i64
-        assert cb_bytes_eq(buf[0u64..3u64], "de\n")
+        assert nw_hidden == 50i64
+        assert cb_bytes_eq(buf[0u64..5u64], "de\tp\n")
         assert c_user_add(h, b"Ykopr") == -1i64
         assert c_learn(h, b"", b"Xkopr", b"mundo", 1u32) == -1i64
         assert c_set_personalization(h, 1u32) == 0i64
         assert c_is_known(h, b"Xkopr") == 1i64
         let nw_recovered: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
-        assert nw_recovered == 5i64
-        assert cb_bytes_eq(buf[0u64..5u64], "mundo")
+        assert nw_recovered > 0i64
+        let nw_recovered_text: str = match cb_decode(buf[0u64..nw_recovered.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_next_text_of(nw_recovered_text, 0u64) == "mundo"
+        assert cb_next_origin_of(nw_recovered_text, 0u64) == ORIGIN_PACK
+        assert cb_next_text_of(nw_recovered_text, 1u64) == "Xkopr"
+        assert cb_next_origin_of(nw_recovered_text, 1u64) == ORIGIN_USER
         assert c_set_personalization(h, 0u32) == 0i64
         assert c_user_clear(h) == 0i64
         assert c_learn_clear(h) == 0i64
         assert c_set_personalization(h, 1u32) == 0i64
         assert c_is_known(h, b"Xkopr") == 0i64
         let nw_empty_layers: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
-        assert nw_empty_layers == 30i64
-        assert cb_bytes_eq(buf[0u64..3u64], "de\n")
+        assert nw_empty_layers == 50i64
+        assert cb_bytes_eq(buf[0u64..5u64], "de\tp\n")
 
         c_close(h)
         assert c_is_known(h, b"hola") == -1i64
@@ -666,6 +788,126 @@ test "cabi init rejects a corrupt pack directory and does not trap" {
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == -1i64
         let unchanged: u64 = provide { std.Unsafe } { slot_ptr.read() }
         assert unchanged == sentinel
+        provide { CabiHeap } { CabiHeap.release(slot_ptr) }
+    }
+}
+
+test "cabi wire origin is p u l and strict parsers reject other origins" {
+    assert cb_ex_valid("P\thola\t5\t0\tp\n", true)
+    assert cb_ex_valid("P\thola\t5\t0\tu\n", true)
+    assert cb_ex_valid("P\thola\t5\t0\tl\n", true)
+    assert !cb_ex_valid("P\thola\t5\t0\tx\n", true)
+    assert !cb_ex_valid("P\thola\t5\t0\t\n", true)
+    assert !cb_ex_valid("P\thola\t5\t0\tpp\n", true)
+    assert !cb_ex_valid("P\thola\t5\t0\n", true)
+    assert cb_next_parse("hola\tp") is Option.Some(_)
+    assert cb_next_parse("hola\tu") is Option.Some(_)
+    assert cb_next_parse("hola\tl") is Option.Some(_)
+    assert cb_next_parse("hola\tx") is Option.None
+    assert cb_next_parse("hola") is Option.None
+    assert cb_next_parse("hola\tp\n") is Option.None
+    assert cb_next_parse("hola\tp\tu") is Option.None
+    assert cb_next_parse("\tp") is Option.None
+    assert cb_next_parse("") is Option.Some(_)
+    assert cb_next_len("hola\tp\nhoy\tu") == 2i64
+
+    provide { std.sys.SystemFs } {
+        let abs: str = std.sys.Fs.resolve("packs/es")?
+        let dir_bytes: [u8] = abs
+        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+        provide { CabiHeap } {
+            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
+            assert rc == 0
+        }
+        let Option.Some(slot_ptr) = slot else { assert false; return }
+        assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
+        let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
+        assert h != 0u64
+        assert c_user_add(h, b"primigenum") == 0i64
+        assert c_user_add(h, b"Xkopr") == 0i64
+        let buf: [u8; 4096] = [0u8; 4096]
+
+        let n_p: i64 = c_suggest_ex(h, b"hol", b"", 1u32, 1i32, mut buf)
+        assert n_p > 0i64
+        let p_text: str = match cb_decode(buf[0u64..n_p.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(p_text, true)
+        assert cb_ex_origin_of(p_text, "P", "hola") == "p"
+        let n_u: i64 = c_suggest_ex(h, b"pri", b"", 1u32, 1i32, mut buf)
+        assert n_u > 0i64
+        let u_text: str = match cb_decode(buf[0u64..n_u.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(u_text, true)
+        assert cb_ex_origin_of(u_text, "P", "primigenum") == "u"
+
+        let n_uc: i64 = c_suggest_ex_ctx(h, b"pri", b"que", b"hola", 1u32, 0i32, mut buf)
+        assert n_uc > 0i64
+        let uc_text: str = match cb_decode(buf[0u64..n_uc.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(uc_text, true)
+        assert cb_ex_origin_of(uc_text, "P", "primigenum") == "u"
+        let n_pc: i64 = c_suggest_ex_ctx(h, b"t", b"que", b"", 1u32, 0i32, mut buf)
+        assert n_pc > 0i64
+        let pc_text: str = match cb_decode(buf[0u64..n_pc.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_ex_valid(pc_text, true)
+        assert cb_ex_origin_of(pc_text, "P", "te") == "p"
+
+        // predict and suggest keep their plain newline wire with no origin column.
+        let pred: [u8; 512] = [0u8; 512]
+        let pn: i64 = c_predict(h, b"hol", mut pred)
+        assert pn > 0i64
+        let pred_text: str = match cb_decode(pred[0u64..pn.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        let pred_lines: Vec<str> = pred_text.split("\n")
+        assert pred_lines[0] == "hola"
+        assert cb_next_len(pred_text) == -1i64
+        let sug: [u8; 512] = [0u8; 512]
+        let sn: i64 = c_suggest(h, b"hol", 1u32, 1i32, mut sug)
+        assert sn > 0i64
+        let sug_text: str = match cb_decode(sug[0u64..sn.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        let sug_lines: Vec<str> = sug_text.split("\n")
+        assert sug_lines[0] == "=hoy"
+        assert sug_lines[1] == "hola"
+
+        // Unknown context has no context rows, so it falls back to user words then pack.
+        let nw_fb: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw_fb > 0i64
+        let fb_text: str = match cb_decode(buf[0u64..nw_fb.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_next_origin_of_text(fb_text, "Xkopr") == ORIGIN_USER
+        assert cb_next_origin_of_text(fb_text, "primigenum") == ORIGIN_USER
+        assert cb_next_origin_of_text(fb_text, "de") == ORIGIN_PACK
+
+        // A learned row whose surface is absent from the pack lexicon and n-grams is l;
+        // the context pool still marks user words u.
+        assert c_learn(h, b"", b"Xkopr", b"Zkprl", 1u32) == 0i64
+        let nw_l: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
+        assert nw_l > 0i64
+        let l_text: str = match cb_decode(buf[0u64..nw_l.to_u64()]) {
+            .Some(v) => v,
+            .None => "",
+        }
+        assert cb_next_origin_of_text(l_text, "Zkprl") == ORIGIN_LEARNED
+        assert cb_next_origin_of_text(l_text, "Xkopr") == ORIGIN_USER
+        assert cb_next_origin_of_text(l_text, "primigenum") == ORIGIN_USER
+
+        c_close(h)
         provide { CabiHeap } { CabiHeap.release(slot_ptr) }
     }
 }

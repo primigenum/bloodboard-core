@@ -178,6 +178,7 @@ interface Item {
     text: string;
     score: number;
     auto: boolean;
+    origin: string;
 }
 
 interface CaseRec {
@@ -337,8 +338,10 @@ function main(): void {
         for (const line of text.split("\n")) {
             if (!line) continue;
             const f = line.split("\t");
-            if (f.length !== 4) fail(`bad wire line: ${line}`);
-            items.push({ kind: f[0]!, text: f[1]!, score: Number(f[2]!), auto: f[3] === "1" });
+            if (f.length !== 5) fail(`bad wire line: ${line}`);
+            const origin = f[4]!;
+            if (origin !== "p" && origin !== "u" && origin !== "l") fail("bad wire origin");
+            items.push({ kind: f[0]!, text: f[1]!, score: Number(f[2]!), auto: f[3] === "1", origin });
         }
         return items;
     }

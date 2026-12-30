@@ -9,6 +9,8 @@
 import {
     TRACE_ACTIONS,
     TRACE_CAPS,
+    TRACE_CHIP_KINDS,
+    TRACE_CHIP_ORIGINS,
     TRACE_DECISIONS,
     TRACE_FORMAT_V1,
     TRACE_FORMAT_V2,
@@ -18,6 +20,7 @@ import {
     TRACE_STOP_REASONS,
     cpCount,
     parseTrace,
+    safeKind,
     safeRequest,
     type ParsedTrace,
     type TraceEvent,
@@ -167,12 +170,26 @@ export interface ResultsSummary {
     request_id_gaps: number;
 }
 
+export interface ResultChipsSummary {
+    total: number;
+    results_with_chips: number;
+    by_origin: Record<string, number>;
+    by_kind: Record<string, number>;
+}
+
 export interface ChipsSummary {
     events: number;
     decisions: Record<string, number>;
     without_host: number;
     without_commit: number;
     commit_without_chip: number;
+}
+
+export interface AddWordSummary {
+    events: number;
+    distinct: number;
+    later_in_chips: number;
+    by_kind: Record<string, number>;
 }
 
 export interface HostFailuresSummary {
@@ -209,7 +226,9 @@ export interface MetricsSummary {
     segments: SegmentSummary;
     timings_ms: TimingsSummary;
     results: ResultsSummary;
+    result_chips: ResultChipsSummary;
     chips: ChipsSummary;
+    add_word: AddWordSummary;
     host: HostSummary;
     anomalies: AnomaliesSummary;
 }
@@ -272,11 +291,19 @@ interface EpochAccumulator {
     latencyByOutcome: Record<string, number[]>;
     resultLatencies: number[];
     requestIdGaps: number;
+    resultChipsTotal: number;
+    resultsWithChips: number;
+    resultChipsByOrigin: Record<string, number>;
+    resultChipsByKind: Record<string, number>;
     chipsEvents: number;
     chipsDecisions: Record<string, number>;
     chipsWithoutHost: number;
     chipsWithoutCommit: number;
     commitWithoutChip: number;
+    addWordEvents: number;
+    // Folded ADD_WORD words -> kinds of chips seen after the add within the
+    // epoch. Words stay in memory for the run and are never rendered.
+    addWordKinds: Map<string, Set<string>>;
     hostEvents: number;
     hostByOp: Record<string, number>;
     hostFailures: number;
@@ -312,11 +339,17 @@ function emptyAccumulator(): EpochAccumulator {
         latencyByOutcome,
         resultLatencies: [],
         requestIdGaps: 0,
+        resultChipsTotal: 0,
+        resultsWithChips: 0,
+        resultChipsByOrigin: zeroRecord([...TRACE_CHIP_ORIGINS, "unknown"]),
+        resultChipsByKind: zeroRecord(TRACE_CHIP_KINDS),
         chipsEvents: 0,
         chipsDecisions: zeroRecord([...TRACE_DECISIONS, "other"]),
         chipsWithoutHost: 0,
         chipsWithoutCommit: 0,
         commitWithoutChip: 0,
+        addWordEvents: 0,
+        addWordKinds: new Map(),
         hostEvents: 0,
         hostByOp: zeroRecord(TRACE_HOST_OPS),
         hostFailures: 0,
@@ -338,7 +371,24 @@ function collectEpoch(events: TraceEvent[], isV2: boolean): EpochAccumulator {
     acc.events = events.length;
     let hasDuration = false;
     let prevRequestId: number | null = null;
-    for (const event of events) {
+    // ADD_WORD words and chip labels are folded and matched in memory only to
+    // count whether an added word reappears later as a chip; they never leave
+    // this function. v2 chip sources are RESULT events with outcome "ok"; v1
+    // has no RESULT and records chips on LETTER/CHIP events.
+    const addWords: { index: number; word: string }[] = [];
+    const chipsByLabel = new Map<string, { index: number; kind: string }[]>();
+    const collectChipLabels = (index: number, chips: TraceEvent["chips"]): void => {
+        for (const chip of chips) {
+            const label = chip.label.toLowerCase();
+            if (label === "") continue;
+            const list = chipsByLabel.get(label);
+            const entry = { index, kind: safeKind(chip.kind) };
+            if (list === undefined) chipsByLabel.set(label, [entry]);
+            else list.push(entry);
+        }
+    };
+    for (let index = 0; index < events.length; index++) {
+        const event = events[index]!;
         if (!hasDuration || event.t > acc.durationMs) {
             acc.durationMs = event.t;
             hasDuration = true;
@@ -350,6 +400,16 @@ function collectEpoch(events: TraceEvent[], isV2: boolean): EpochAccumulator {
         if (cpCount(event.word) >= TRACE_CAPS.word) acc.caps.word_64 += 1;
         if (cpCount(event.composition) >= TRACE_CAPS.composition) acc.caps.composition_64 += 1;
         if (event.chips.length >= TRACE_CAPS.chips) acc.caps.chips_8 += 1;
+
+        if (event.action === "ADD_WORD") {
+            acc.addWordEvents += 1;
+            const source = event.label !== undefined && event.label !== "" ? event.label : event.word;
+            const folded = source.toLowerCase();
+            if (folded !== "") {
+                addWords.push({ index, word: folded });
+                if (!acc.addWordKinds.has(folded)) acc.addWordKinds.set(folded, new Set());
+            }
+        }
 
         if (event.action === "RESULT") {
             acc.resultsTotal += 1;
@@ -367,6 +427,15 @@ function collectEpoch(events: TraceEvent[], isV2: boolean): EpochAccumulator {
                 }
                 if (prevRequestId === null || event.request_id > prevRequestId) prevRequestId = event.request_id;
             }
+            if (event.chips.length > 0) acc.resultsWithChips += 1;
+            for (const chip of event.chips) {
+                acc.resultChipsTotal += 1;
+                const origin = chip.origin ?? "unknown";
+                acc.resultChipsByOrigin[origin] = (acc.resultChipsByOrigin[origin] ?? 0) + 1;
+                const kind = safeKind(chip.kind);
+                acc.resultChipsByKind[kind] = (acc.resultChipsByKind[kind] ?? 0) + 1;
+            }
+            if (isV2 && event.outcome === "ok") collectChipLabels(index, event.chips);
         } else if (event.action === "HOST") {
             acc.hostEvents += 1;
             const op = event.op ?? "other";
@@ -381,6 +450,17 @@ function collectEpoch(events: TraceEvent[], isV2: boolean): EpochAccumulator {
             if (op === "chip_apply" && event.decision !== undefined) {
                 acc.chipsDecisions[event.decision] = (acc.chipsDecisions[event.decision] ?? 0) + 1;
             }
+        } else if (!isV2 && (event.action === "LETTER" || event.action === "CHIP")) {
+            collectChipLabels(index, event.chips);
+        }
+    }
+
+    for (const add of addWords) {
+        const hits = chipsByLabel.get(add.word);
+        if (hits === undefined) continue;
+        const kinds = acc.addWordKinds.get(add.word)!;
+        for (const hit of hits) {
+            if (hit.index > add.index) kinds.add(hit.kind);
         }
     }
 
@@ -476,11 +556,24 @@ function mergeAccumulators(parts: EpochAccumulator[]): EpochAccumulator {
         }
         merged.resultLatencies.push(...part.resultLatencies);
         merged.requestIdGaps += part.requestIdGaps;
+        merged.resultChipsTotal += part.resultChipsTotal;
+        merged.resultsWithChips += part.resultsWithChips;
+        addRecord(merged.resultChipsByOrigin, part.resultChipsByOrigin);
+        addRecord(merged.resultChipsByKind, part.resultChipsByKind);
         merged.chipsEvents += part.chipsEvents;
         addRecord(merged.chipsDecisions, part.chipsDecisions);
         merged.chipsWithoutHost += part.chipsWithoutHost;
         merged.chipsWithoutCommit += part.chipsWithoutCommit;
         merged.commitWithoutChip += part.commitWithoutChip;
+        merged.addWordEvents += part.addWordEvents;
+        for (const [word, kinds] of part.addWordKinds) {
+            let set = merged.addWordKinds.get(word);
+            if (set === undefined) {
+                set = new Set();
+                merged.addWordKinds.set(word, set);
+            }
+            for (const kind of kinds) set.add(kind);
+        }
         merged.hostEvents += part.hostEvents;
         addRecord(merged.hostByOp, part.hostByOp);
         merged.hostFailures += part.hostFailures;
@@ -508,6 +601,12 @@ function buildMetrics(acc: EpochAccumulator, isV2: boolean): MetricsSummary {
         latencyStats[outcome] = percentileStats(acc.latencyByOutcome[outcome] ?? []);
     }
     const segmentsWithoutStop = acc.segmentsTotal - acc.segmentsWithStop;
+    const addWordByKind = zeroRecord(TRACE_CHIP_KINDS);
+    let addWordLater = 0;
+    for (const kinds of acc.addWordKinds.values()) {
+        if (kinds.size > 0) addWordLater += 1;
+        for (const kind of kinds) addWordByKind[kind] = (addWordByKind[kind] ?? 0) + 1;
+    }
     return {
         segments: {
             total: acc.segmentsTotal,
@@ -530,12 +629,24 @@ function buildMetrics(acc: EpochAccumulator, isV2: boolean): MetricsSummary {
             latency_ms: latencyStats,
             request_id_gaps: acc.requestIdGaps,
         },
+        result_chips: {
+            total: acc.resultChipsTotal,
+            results_with_chips: acc.resultsWithChips,
+            by_origin: acc.resultChipsByOrigin,
+            by_kind: acc.resultChipsByKind,
+        },
         chips: {
             events: acc.chipsEvents,
             decisions: acc.chipsDecisions,
             without_host: acc.chipsWithoutHost,
             without_commit: acc.chipsWithoutCommit,
             commit_without_chip: acc.commitWithoutChip,
+        },
+        add_word: {
+            events: acc.addWordEvents,
+            distinct: acc.addWordKinds.size,
+            later_in_chips: addWordLater,
+            by_kind: addWordByKind,
         },
         host: {
             events: acc.hostEvents,
@@ -719,6 +830,14 @@ function renderEpochMetrics(e: EpochSummary): string[] {
     md.push(
         `- Chips: events ${c.events}; without HOST ${c.without_host}; without COMMIT ${c.without_commit}; COMMIT without CHIP ${c.commit_without_chip}; decisions ${recordInline(c.decisions, [...TRACE_DECISIONS, "other"])}`,
     );
+    const rc = e.result_chips;
+    md.push(
+        `- RESULT chips: total ${rc.total}; RESULTS with chips ${rc.results_with_chips}; by origin ${recordInline(rc.by_origin, [...TRACE_CHIP_ORIGINS, "unknown"])}; by kind ${recordInline(rc.by_kind, TRACE_CHIP_KINDS)}`,
+    );
+    const aw = e.add_word;
+    md.push(
+        `- ADD_WORD: events ${aw.events}; distinct words ${aw.distinct}; seen later as chip ${aw.later_in_chips}; by kind ${recordInline(aw.by_kind, TRACE_CHIP_KINDS)}`,
+    );
     const h = e.host;
     md.push(
         `- HOST: events ${h.events}; by op ${recordInline(h.by_op, TRACE_HOST_OPS)}; failures ${h.failures.total}; by failed ${recordInline(h.failures.by_failed, [...TRACE_HOST_FAILURES, "other"])}`,
@@ -797,6 +916,18 @@ export function renderReport(summary: TraceSummary): string {
             .join(", ")}`,
     );
     md.push(
+        `- RESULT chips: total ${summary.result_chips.total}; RESULTS with chips ${summary.result_chips.results_with_chips}; by origin: ${Object.keys(summary.result_chips.by_origin)
+            .map((k) => `${k} ${summary.result_chips.by_origin[k]}`)
+            .join(", ")}; by kind: ${Object.keys(summary.result_chips.by_kind)
+            .map((k) => `${k} ${summary.result_chips.by_kind[k]}`)
+            .join(", ")}`,
+    );
+    md.push(
+        `- ADD_WORD: events ${summary.add_word.events}; distinct words ${summary.add_word.distinct}; seen later as chip ${summary.add_word.later_in_chips}; by kind: ${Object.keys(summary.add_word.by_kind)
+            .map((k) => `${k} ${summary.add_word.by_kind[k]}`)
+            .join(", ")}`,
+    );
+    md.push(
         `- HOST events: ${summary.host.events}; by op: ${Object.keys(summary.host.by_op)
             .map((k) => `${k} ${summary.host.by_op[k]}`)
             .join(", ")}`,
@@ -829,7 +960,7 @@ export function renderReport(summary: TraceSummary): string {
     }
     md.push("");
     md.push(
-        "Definitions: a segment is a field delimited by START (open) and STOP (close); events outside an explicit START..STOP range form an implicit segment; t is relative to trace activation and keeps running across fields within an epoch; LETTER->LETTER is the delta between consecutive LETTER events in a segment; BOUNDARY/SELECTION->next is the delta to the immediately following event in the segment; CHIP->COMMIT and CHIP->HOST consider the first COMMIT / HOST chip_apply after the CHIP before the next CHIP or STOP in the segment; latencies are integer ms; percentiles are nearest-rank (ceil(p/100*n), 1-based); selection collapse counts a SELECTION with kind range whose previous event in the segment had non-empty composition, and cleared-after-collapse counts those whose next event has empty composition; an epoch is one trace/service activation: a t decrease or a request_id decrease against the current epoch opens a new epoch (restart with event_index 0-based and line 1-based), an epoch rotated by t starts its request_id count fresh, and epoch duration is the max t of the epoch; orphan START counts segments opened by START without a trailing STOP and orphan STOP counts segments closed by STOP without an opening START; the global metric sections pool per-epoch samples and counters and never pair events across an epoch boundary, so global request_id gaps are the sum of per-epoch gaps; stop_missing counts v2 segments without a trailing STOP. Only counters, percentiles and whitelisted enums are reported; raw trace text is never written.",
+        "Definitions: a segment is a field delimited by START (open) and STOP (close); events outside an explicit START..STOP range form an implicit segment; t is relative to trace activation and keeps running across fields within an epoch; LETTER->LETTER is the delta between consecutive LETTER events in a segment; BOUNDARY/SELECTION->next is the delta to the immediately following event in the segment; CHIP->COMMIT and CHIP->HOST consider the first COMMIT / HOST chip_apply after the CHIP before the next CHIP or STOP in the segment; latencies are integer ms; percentiles are nearest-rank (ceil(p/100*n), 1-based); selection collapse counts a SELECTION with kind range whose previous event in the segment had non-empty composition, and cleared-after-collapse counts those whose next event has empty composition; an epoch is one trace/service activation: a t decrease or a request_id decrease against the current epoch opens a new epoch (restart with event_index 0-based and line 1-based), an epoch rotated by t starts its request_id count fresh, and epoch duration is the max t of the epoch; orphan START counts segments opened by START without a trailing STOP and orphan STOP counts segments closed by STOP without an opening START; the global metric sections pool per-epoch samples and counters and never pair events across an epoch boundary, so global request_id gaps are the sum of per-epoch gaps; stop_missing counts v2 segments without a trailing STOP; result_chips counts every chip carried by RESULT events (any outcome) with kind normalized to the chip kind enum and origin taken from the optional field, where missing or unrecognized values count as unknown; add_word counts ADD_WORD events and their distinct words folded with toLowerCase() (kept in memory only, never written), later_in_chips counts how many of those folded words reappear later in the same epoch as a chip label in chip-source events (v2: RESULT events with outcome ok; v1: LETTER and CHIP events), and by_kind counts distinct added words per chip kind so one word can count under several kinds; the global add_word block unions folded words across epochs without matching chips across an epoch boundary. Only counters, percentiles and whitelisted enums are reported; raw trace text is never written.",
     );
     md.push("");
     return md.join("\n");

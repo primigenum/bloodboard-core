@@ -467,13 +467,14 @@ test "property: real pack rule caches stay aligned with fold rules" {
     }
 }
 
-// Reference model of the real personalization rules: folded-key uniqueness, USER_WORD_FREQ
-// entries, pack knowledge rejecting user_add duplicates, 2000/10000 caps with deterministic
-// pruning, 100-weight units, saturated sums and verbatim learned surfaces.
+// Reference model of the real personalization rules: folded-key uniqueness, insertion-order
+// user word weights, pack knowledge rejecting user_add duplicates, 2000/10000 caps with
+// deterministic pruning, 100-weight units, saturated sums and verbatim learned surfaces.
 priv struct PropModelUser {
     priv word: str,
     priv key: str,
     priv prefix_key: str,
+    priv freq: u64,
 }
 
 priv struct PropModelLearned {
@@ -621,13 +622,15 @@ priv fn PropModel.user_add(mut model: PropModel, engine: Engine, word: str) -> i
     let pos: u64 = prop_model_lower_bound_user(model, key)
     if pos < model.user.len() && model.user[pos].key == key { return 0i64 }
     if model.user.len() >= MAX_USER_WORDS { return -1i64 }
+    let freq: u64 = user_word_weight(model.user.len())
     let prefix_key: str = rules.prefix_fold(key)
     let _ = model.user.insert(pos, PropModelUser {
         word: word.clone(),
         key: key.clone(),
         prefix_key: prefix_key.clone(),
+        freq,
     }) ?? ()
-    model.user_total_freq += USER_WORD_FREQ
+    model.user_total_freq = sat_add_u64(model.user_total_freq, freq)
     0i64
 }
 
@@ -722,7 +725,7 @@ priv fn prop_compare_model(engine: Engine, model: PropModel, seed: u64, iter: u6
         prop_check(ew.word == mw.word, seed, iter, "user_word")
         prop_check(ew.key == mw.key, seed, iter, "user_key")
         prop_check(ew.prefix_key == mw.prefix_key, seed, iter, "user_prefix_key")
-        prop_check(ew.freq == USER_WORD_FREQ, seed, iter, "user_freq")
+        prop_check(ew.freq == mw.freq, seed, iter, "user_freq")
         prop_check(ew.scalar_count == ew.key.char_count(), seed, iter, "user_scalar_count")
         i += 1u64
     }
@@ -808,11 +811,13 @@ priv fn prop_check_engine_invariants(engine: Engine, seed: u64, iter: u64) {
     }
     prop_check(engine.user_words.len() <= MAX_USER_WORDS, seed, iter, "user_cap")
     prop_check(
-        engine.user_total_freq == engine.user_words.len() * USER_WORD_FREQ,
+        engine.user_total_freq <= MAX_USER_WORDS * user_word_weight(MAX_USER_WORDS),
         seed,
         iter,
-        "user_total_freq_exact",
+        "user_total_freq_bound",
     )
+    let user_freq_sum: u64 = 0u64
+    let user_freq_max: u64 = user_word_weight(MAX_USER_WORDS)
     let ui: u64 = 0u64
     while ui < engine.user_words.len() {
         let uw: LexWord = engine.user_words[ui]
@@ -821,7 +826,13 @@ priv fn prop_check_engine_invariants(engine: Engine, seed: u64, iter: u64) {
         prop_check(uw.word.char_count() <= MAX_USER_WORD_SCALARS, seed, iter, "user_word_scalars")
         prop_check(uw.key == rules.fold(uw.word), seed, iter, "user_word_key")
         prop_check(uw.prefix_key == rules.prefix_fold(uw.key), seed, iter, "user_word_prefix_key")
-        prop_check(uw.freq == USER_WORD_FREQ, seed, iter, "user_word_freq")
+        prop_check(
+            uw.freq >= USER_WORD_FREQ && uw.freq <= user_freq_max,
+            seed,
+            iter,
+            "user_word_freq",
+        )
+        user_freq_sum = sat_add_u64(user_freq_sum, uw.freq)
         prop_check(uw.scalar_count == uw.key.char_count(), seed, iter, "user_word_scalar_count")
         if ui > 0u64 {
             let prev_u: LexWord = engine.user_words[ui - 1u64]
@@ -834,6 +845,7 @@ priv fn prop_check_engine_invariants(engine: Engine, seed: u64, iter: u64) {
         }
         ui += 1u64
     }
+    prop_check(engine.user_total_freq == user_freq_sum, seed, iter, "user_total_freq_sum")
     let up: Vec<u64> = engine.user_prefix_order
     prop_check(up.len() == engine.user_words.len(), seed, iter, "user_prefix_order_len")
     let upi: u64 = 0u64
@@ -1007,6 +1019,86 @@ test "property: personalization state invariants hold after random operation pre
     }
 }
 
+priv struct PropUnigram {
+    priv key: str,
+    priv text: str,
+    priv weight: u64,
+}
+
+// Pack unigram list as `unigram_next` builds it: one surface per folded key
+// (highest frequency, then text asc), ordered by frequency desc then text asc.
+priv fn prop_pack_unigrams(engine: Engine) -> Vec<PropUnigram> {
+    let out: Vec<PropUnigram> = Vec.new()
+    let i: u64 = 0u64
+    while i < engine.words.len() {
+        let key: str = engine.words[i].key.clone()
+        let best_text: str = ""
+        let best_freq: u64 = 0u64
+        while i < engine.words.len() && engine.words[i].key == key {
+            let w: LexWord = engine.words[i]
+            if best_text.len() == 0u64 || w.freq > best_freq
+                || (w.freq == best_freq && w.word < best_text) {
+                best_freq = w.freq
+                best_text = w.word.clone()
+            }
+            i += 1u64
+        }
+        out.push(PropUnigram { key: key.clone(), text: best_text, weight: best_freq })
+    }
+    out.sort_by(|a: PropUnigram, b: PropUnigram| -> Ordering {
+        if a.weight != b.weight {
+            if a.weight > b.weight { Ordering.Less } else { Ordering.Greater }
+        } else {
+            std.text.cmp(a.text, b.text)
+        }
+    })
+    out
+}
+
+// Reference unigram fallback: active user words first (weight desc, text asc capped by
+// `limit`), then pack unigrams filling the remaining slots and skipping folded keys
+// already offered by the user layer.
+priv fn prop_reference_fallback(engine: Engine, model: PropModel, limit: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let users: Vec<PropUnigram> = Vec.new()
+    if model.personalized && model.user.len() > 0u64 {
+        let i: u64 = 0u64
+        while i < model.user.len() {
+            users.push(PropUnigram {
+                key: model.user[i].key.clone(),
+                text: model.user[i].word.clone(),
+                weight: model.user[i].freq,
+            })
+            i += 1u64
+        }
+        users.sort_by(|a: PropUnigram, b: PropUnigram| -> Ordering {
+            if a.weight != b.weight {
+                if a.weight > b.weight { Ordering.Less } else { Ordering.Greater }
+            } else {
+                std.text.cmp(a.text, b.text)
+            }
+        })
+        let ui: u64 = 0u64
+        while ui < users.len() && out.len() < limit {
+            out.push(users[ui].text.clone())
+            ui += 1u64
+        }
+    }
+    if out.len() >= limit { return out }
+    let pack: Vec<PropUnigram> = prop_pack_unigrams(engine)
+    let pi: u64 = 0u64
+    while pi < pack.len() && out.len() < limit {
+        let taken: bool = for k in 0u64..users.len() {
+            if users[k].key == pack[pi].key { break true }
+        } else { false }
+        if !taken {
+            out.push(pack[pi].text.clone())
+        }
+        pi += 1u64
+    }
+    out
+}
+
 test "property: personalization reference model matches engine over random sequences" {
     provide { std.sys.MemFs } {
         prop_write_mini_pack("/prop_model")?
@@ -1064,36 +1156,73 @@ test "property: personalization reference model matches engine over random seque
             }
             prop_check_engine_invariants(engine, seed, i + 1u64)
             prop_compare_model(engine, model, seed, i + 1u64)
-            // Bounded next_words checks: user rows never leak into unigram fallback and
-            // learned rows for ("", hola) only produce their own surfaces while enabled.
+            // Bounded next_words checks: the ("", hola) bigram pool holds the learned
+            // rows plus active user words with zero n-gram weight; with no context rows
+            // the user-first unigram fallback applies.
             let base_hola: Vec<str> = baseline.next_words("hola", "")
             let fold_hola: str = engine.rules.fold("hola")
-            let expected: Vec<str> = Vec.new()
-            for row in model.learned {
+            let learned_next: Vec<PropUnigram> = Vec.new()
+            let rl: u64 = 0u64
+            while rl < model.learned.len() {
+                let row: PropModelLearned = model.learned[rl]
                 if row.prev.len() == 0u64 && row.cur == fold_hola {
-                    expected.push(row.next.clone())
+                    learned_next.push(PropUnigram {
+                        key: row.next_key.clone(),
+                        text: row.next.clone(),
+                        weight: row.weight,
+                    })
                 }
+                rl += 1u64
             }
-            let got: Vec<str> = engine.next_words("hola", "")
-            if !model.personalized || expected.len() == 0u64 {
-                prop_check(prop_same_strs(got, base_hola), seed, i, "next_words_baseline_or_fallback")
-            } else {
-                let cap: u64 = if expected.len() < engine.rules.max_suggestions {
-                    expected.len()
+            learned_next.sort_by(|a: PropUnigram, b: PropUnigram| -> Ordering {
+                if a.weight != b.weight {
+                    if a.weight > b.weight { Ordering.Less } else { Ordering.Greater }
                 } else {
-                    engine.rules.max_suggestions
+                    std.text.cmp(a.key, b.key)
                 }
-                prop_check(got.len() == cap, seed, i, "next_words_learned_len")
+            })
+            let got: Vec<str> = engine.next_words("hola", "")
+            let limit: u64 = engine.rules.max_suggestions
+            if model.personalized && learned_next.len() > 0u64 {
+                let pool: Vec<str> = Vec.new()
+                let li: u64 = 0u64
+                // Learned fusion takes at most NEXT_MAX_ROWS (32) rows of the context.
+                while li < learned_next.len() && li < 32u64 {
+                    pool.push(learned_next[li].text.clone())
+                    li += 1u64
+                }
+                let ui: u64 = 0u64
+                while ui < model.user.len() {
+                    let key: str = model.user[ui].key.clone()
+                    let present: bool = for k in 0u64..pool.len() {
+                        if engine.rules.fold(pool[k]) == key { break true }
+                    } else { false }
+                    if !present {
+                        pool.push(model.user[ui].word.clone())
+                    }
+                    ui += 1u64
+                }
+                let cap: u64 = if pool.len() < limit { pool.len() } else { limit }
+                prop_check(got.len() == cap, seed, i, "next_words_pool_len")
                 let gi: u64 = 0u64
                 while gi < got.len() {
-                    prop_check(prop_strs_contains(expected, got[gi]), seed, i, "next_words_learned_member")
+                    prop_check(prop_strs_contains(pool, got[gi]), seed, i, "next_words_pool_member")
                     let gj: u64 = gi + 1u64
                     while gj < got.len() {
-                        prop_check(got[gi] != got[gj], seed, i, "next_words_learned_unique")
+                        prop_check(got[gi] != got[gj], seed, i, "next_words_pool_unique")
                         gj += 1u64
                     }
                     gi += 1u64
                 }
+            } else if !model.personalized {
+                prop_check(prop_same_strs(got, base_hola), seed, i, "next_words_baseline")
+            } else {
+                prop_check(
+                    prop_same_strs(got, prop_reference_fallback(engine, model, limit)),
+                    seed,
+                    i,
+                    "next_words_reference_fallback",
+                )
             }
             i += 1u64
         }
@@ -1242,6 +1371,56 @@ test "property: user dictionary cap boundary matches the reference model" {
         prop_check(e_after == 0i64 && m_after == 0i64, seed, 3208u64, "user_clear_frees_cap")
         prop_check_engine_invariants(engine, seed, 3209u64)
         prop_compare_model(engine, model, seed, 3209u64)
+    }
+}
+
+test "property: user word weights grow by insertion order and saturate at the cap" {
+    provide { std.sys.MemFs } {
+        prop_write_mini_pack("/prop_uweight")?
+        let engine: Engine = Engine.load("/prop_uweight")?
+        let seed: u64 = PROP_SEED_MODEL
+        prop_check(user_word_weight(0u64) == USER_WORD_FREQ, seed, 0u64, "weight_base")
+        let i: u64 = 1u64
+        while i < USER_WORD_FREQ_MAX_RANK {
+            prop_check(
+                user_word_weight(i) > user_word_weight(i - 1u64),
+                seed,
+                i,
+                "weight_strict_increase",
+            )
+            i += 1u64
+        }
+        let cap_value: u64 = user_word_weight(USER_WORD_FREQ_MAX_RANK)
+        prop_check(
+            user_word_weight(USER_WORD_FREQ_MAX_RANK * 4u64) == cap_value,
+            seed,
+            0u64,
+            "weight_saturates",
+        )
+        prop_check(
+            user_word_weight(std.u64.MAX) == cap_value
+                && cap_value == USER_WORD_FREQ + USER_WORD_FREQ_MAX_RANK * USER_WORD_FREQ_STEP,
+            seed,
+            0u64,
+            "weight_bounded",
+        )
+        let j: u64 = 0u64
+        while j < MAX_USER_WORDS {
+            let token: str = prop_token_with_prefix("q", j)
+            prop_check(engine.user_add(token) == 0i64, seed, j, "weight_add")
+            j += 1u64
+        }
+        prop_check(engine.user_words.len() == MAX_USER_WORDS, seed, 0u64, "weight_cap_len")
+        let expected_total: u64 = MAX_USER_WORDS * USER_WORD_FREQ
+            + MAX_USER_WORDS * (MAX_USER_WORDS - 1u64) / 2u64 * USER_WORD_FREQ_STEP
+        prop_check(engine.user_total_freq == expected_total, seed, 0u64, "weight_total_exact")
+        prop_check(
+            engine.user_total_freq <= MAX_USER_WORDS * cap_value,
+            seed,
+            0u64,
+            "weight_total_bound",
+        )
+        prop_check_engine_invariants(engine, seed, MAX_USER_WORDS + 1u64)
     }
 }
 
