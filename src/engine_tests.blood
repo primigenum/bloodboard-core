@@ -559,6 +559,20 @@ priv fn sx_auto_text(items: Vec<SuggestExItem>, kind: u8, text: str) -> bool {
     false
 }
 
+priv fn sx_has_origin(items: Vec<SuggestExItem>, origin: u8) -> bool {
+    for it in items {
+        if it.origin == origin { return true }
+    }
+    false
+}
+
+priv fn sx_origin_of(items: Vec<SuggestExItem>, kind: u8, text: str) -> u8 {
+    for it in items {
+        if it.kind == kind && it.text == text { return it.origin }
+    }
+    0u8
+}
+
 priv fn same_texts(a: Vec<str>, b: Vec<str>) -> bool {
     if a.len() != b.len() { return false }
     for i in 0u64..a.len() {
@@ -1232,7 +1246,7 @@ test "user dictionary marks words known, predicts them and ignores C and S" {
         let engine: Engine = Engine.load("/mini")?
         assert !engine.is_known("Xkopr")
         assert engine.predict("Xk").len() == 0u64
-        assert engine.user_add("Xkopr") == 0i64
+        assert engine.user_add("Xkopr") == 1i64
         assert engine.is_known("Xkopr")
         assert engine.is_known("xkopr")
         assert engine.is_known("XKOPR")
@@ -1270,6 +1284,145 @@ test "user dictionary marks words known, predicts them and ignores C and S" {
     }
 }
 
+test "user_add reports 1 on insert, 0 on no-op and -1 on reject" {
+    provide { std.sys.MemFs } {
+        write_mini_pack("/mini")?
+        let engine: Engine = Engine.load("/mini")?
+        // Insert returns 1, grows the dictionary by one and stores the surface verbatim.
+        assert engine.user_words.len() == 0u64
+        assert engine.user_add("Café") == 1i64
+        assert engine.user_words.len() == 1u64
+        assert engine.user_words[0].word == "Café"
+        assert engine.user_words[0].key == "cafe"
+        // Folded duplicates (accent/case) are no-ops returning 0 without growth.
+        assert engine.user_add("cafe") == 0i64
+        assert engine.user_add("CAFÉ") == 0i64
+        assert engine.user_words.len() == 1u64
+        assert engine.user_words[0].word == "Café"
+        // Pack-known words (exact, accepted Capitalized/Upper, plural stems) are no-ops.
+        assert engine.user_add("hola") == 0i64
+        assert engine.user_add("Hola") == 0i64
+        assert engine.user_add("HOLA") == 0i64
+        assert engine.user_add("casas") == 0i64
+        assert engine.user_add("luces") == 0i64
+        assert engine.user_words.len() == 1u64
+        // Rejections return -1 and leave dictionary, weight and surfaces untouched.
+        let total: u64 = engine.user_total_freq
+        assert engine.user_add("casa's") == -1i64
+        assert engine.user_add("casa1") == -1i64
+        assert engine.user_add("-casa") == -1i64
+        assert engine.user_add("casa-") == -1i64
+        assert engine.user_add("casa--perro") == -1i64
+        assert engine.user_add("") == -1i64
+        let long: str = std.text.with_capacity(64u64)
+        for i in 0u64..33u64 { long.push("x") }
+        assert engine.user_add(long) == -1i64
+        assert engine.user_words.len() == 1u64
+        assert engine.user_total_freq == total
+        // Disabled personalization rejects even a valid new word.
+        engine.set_personalization(false)
+        assert engine.user_add("nuevo") == -1i64
+        engine.set_personalization(true)
+        assert engine.user_words.len() == 1u64
+        // At the 2000-word cap a new key returns -1 while duplicates stay no-ops.
+        let i: u64 = 1u64
+        while i < MAX_USER_WORDS {
+            assert engine.user_add(token_with_prefix("q", i)) == 1i64
+            i += 1u64
+        }
+        assert engine.user_words.len() == MAX_USER_WORDS
+        assert engine.user_add(token_with_prefix("q", MAX_USER_WORDS)) == -1i64
+        assert engine.user_add("cafe") == 0i64
+        assert engine.user_add("hola") == 0i64
+        assert engine.user_words.len() == MAX_USER_WORDS
+    }
+}
+
+test "user dictionary words enter corrections and splits with user origin" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        assert engine.user_words.len() == 0u64
+        let base_c_items: Vec<SuggestExItem> = engine.suggest_ex("teclenar", "", 2u64, true)
+        let base_s_items: Vec<SuggestExItem> = engine.suggest_ex("hoytecleñar", "", 1u64, true)
+        // Negative baseline: an empty user dictionary emits no C/S with origin u.
+        assert !sx_has_origin(base_c_items, ORIGIN_USER)
+        assert !sx_has_origin(base_s_items, ORIGIN_USER)
+        let base_c: Vec<str> = sx_kind_texts(base_c_items, SUGGEST_EX_C)
+        let base_s: Vec<str> = sx_kind_texts(base_s_items, SUGGEST_EX_S)
+        assert vec_contains_text(base_c, "teclear")
+        assert !vec_contains_text(base_c, "tecleñar")
+
+        assert engine.user_add("tecleñar") == 1i64
+        let with_c_items: Vec<SuggestExItem> = engine.suggest_ex("teclenar", "", 2u64, true)
+        let c: Vec<str> = sx_kind_texts(with_c_items, SUGGEST_EX_C)
+        // User freq 500 beats pack "teclear" (9) at rank_cost 1, so the user word
+        // takes C[0] and the pack correction stays listed with origin p.
+        assert c.len() >= 2u64 && c[0] == "tecleñar"
+        assert sx_origin_of(with_c_items, SUGGEST_EX_C, "tecleñar") == ORIGIN_USER
+        assert vec_contains_text(c, "teclear")
+        assert sx_origin_of(with_c_items, SUGGEST_EX_C, "teclear") == ORIGIN_PACK
+
+        // Input case applies to the stored user surface.
+        let upper: Vec<SuggestExItem> = engine.suggest_ex("TECLENAR", "", 2u64, true)
+        assert sx_first_text(upper, SUGGEST_EX_C) == "TECLEÑAR"
+        assert sx_origin_of(upper, SUGGEST_EX_C, "TECLEÑAR") == ORIGIN_USER
+        let cap: Vec<SuggestExItem> = engine.suggest_ex("Teclenar", "", 2u64, true)
+        assert sx_first_text(cap, SUGGEST_EX_C) == "Tecleñar"
+        assert sx_origin_of(cap, SUGGEST_EX_C, "Tecleñar") == ORIGIN_USER
+
+        // Exact split with a pack piece and a user piece.
+        let with_s_items: Vec<SuggestExItem> = engine.suggest_ex("hoytecleñar", "", 1u64, true)
+        let s: Vec<str> = sx_kind_texts(with_s_items, SUGGEST_EX_S)
+        assert vec_contains_text(s, "hoy tecleñar")
+        assert sx_origin_of(with_s_items, SUGGEST_EX_S, "hoy tecleñar") == ORIGIN_USER
+        let s_cap: Vec<SuggestExItem> = engine.suggest_ex("Hoytecleñar", "", 1u64, true)
+        assert vec_contains_text(sx_kind_texts(s_cap, SUGGEST_EX_S), "Hoy tecleñar")
+
+        // Prefix and contextual next-word P keep the user candidate.
+        let p: Vec<SuggestExItem> = engine.suggest_ex("tecle", "", 1u64, false)
+        assert vec_contains_text(sx_kind_texts(p, SUGGEST_EX_P), "tecleñar")
+        assert sx_origin_of(p, SUGGEST_EX_P, "tecleñar") == ORIGIN_USER
+        let p_ctx: Vec<SuggestExItem> = engine.suggest_ex_ctx("tec", "de", "", 1u64, false)
+        assert vec_contains_text(sx_kind_texts(p_ctx, SUGGEST_EX_P), "tecleñar")
+        assert sx_origin_of(p_ctx, SUGGEST_EX_P, "tecleñar") == ORIGIN_USER
+        let nw: Vec<str> = engine.next_words("hola", "tecleñar")
+        assert vec_contains_text(nw, "tecleñar")
+
+        // Clearing restores the exact baseline and drops every origin u.
+        engine.user_clear()
+        let cleared_c: Vec<SuggestExItem> = engine.suggest_ex("teclenar", "", 2u64, true)
+        let cleared_s: Vec<SuggestExItem> = engine.suggest_ex("hoytecleñar", "", 1u64, true)
+        assert sx_same_items(cleared_c, base_c_items)
+        assert sx_same_items(cleared_s, base_s_items)
+        assert !sx_has_origin(cleared_c, ORIGIN_USER)
+        assert !sx_has_origin(cleared_s, ORIGIN_USER)
+        assert same_texts(sx_kind_texts(cleared_s, SUGGEST_EX_S), base_s)
+    }
+}
+
+test "user dictionary one-edit split fallback and accents apply input case" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        assert engine.user_add("tecleñar") == 1i64
+        assert engine.user_add("ñandú") == 1i64
+        // Exact pack piece "hoy" plus user piece one edit from "teclenar".
+        let edit: Vec<SuggestExItem> = engine.suggest_ex("hoyteclenar", "", 1u64, true)
+        assert sx_first_text(edit, SUGGEST_EX_S) == "hoy tecleñar"
+        assert sx_origin_of(edit, SUGGEST_EX_S, "hoy tecleñar") == ORIGIN_USER
+        assert !sx_any_auto(edit)
+        // Accented user surface with ñ is restored in Lower/Capitalized/Upper case.
+        let lower: Vec<SuggestExItem> = engine.suggest_ex("nandu", "", 1u64, true)
+        assert vec_contains_text(sx_kind_texts(lower, SUGGEST_EX_C), "ñandú")
+        assert sx_origin_of(lower, SUGGEST_EX_C, "ñandú") == ORIGIN_USER
+        let cap: Vec<SuggestExItem> = engine.suggest_ex("Nandu", "", 1u64, true)
+        assert vec_contains_text(sx_kind_texts(cap, SUGGEST_EX_C), "Ñandú")
+        assert sx_origin_of(cap, SUGGEST_EX_C, "Ñandú") == ORIGIN_USER
+        let up: Vec<SuggestExItem> = engine.suggest_ex("NANDU", "", 1u64, true)
+        assert vec_contains_text(sx_kind_texts(up, SUGGEST_EX_C), "ÑANDÚ")
+        assert sx_origin_of(up, SUGGEST_EX_C, "ÑANDÚ") == ORIGIN_USER
+    }
+}
+
 test "compound hyphen tokens are known, learned and suggested by prefix" {
     provide { std.sys.MemFs } {
         write_mini_pack("/mini")?
@@ -1283,7 +1436,7 @@ test "compound hyphen tokens are known, learned and suggested by prefix" {
         assert engine.user_add("casa!") == -1i64
         assert engine.user_add("mundo1") == -1i64
         assert !engine.is_known("deep-research")
-        assert engine.user_add("deep-research") == 0i64
+        assert engine.user_add("deep-research") == 1i64
         assert engine.is_known("deep-research")
         assert engine.is_known("DEEP-RESEARCH")
         assert !engine.is_known("deep")
@@ -1329,7 +1482,7 @@ test "user dictionary prefix words rank before pack words and clear restores pac
 
         assert !engine.is_known("casamiento")
         assert !vec_contains_text(base_ex, "casamiento")
-        assert engine.user_add("casamiento") == 0i64
+        assert engine.user_add("casamiento") == 1i64
         assert engine.is_known("casamiento")
 
         let pred: Vec<str> = engine.predict("ca")
@@ -1412,7 +1565,7 @@ test "real spanish user dictionary primigenum leads pri prefixes and keeps pack 
         assert !vec_contains_text(pri_base, "primigenum")
         assert pri_base.len() == 10u64
 
-        assert engine.user_add("primigenum") == 0i64
+        assert engine.user_add("primigenum") == 1i64
         assert engine.is_known("primigenum")
         let pri: Vec<str> = sx_kind_texts(engine.suggest_ex("pri", "", 1u64, true), SUGGEST_EX_P)
         let prim: Vec<str> = sx_kind_texts(engine.suggest_ex("prim", "", 1u64, true), SUGGEST_EX_P)
@@ -1478,13 +1631,13 @@ test "user dictionary enforces the 2000 word cap" {
     provide { std.sys.MemFs } {
         write_mini_pack("/mini")?
         let engine: Engine = Engine.load("/mini")?
-        for i in 0u64..MAX_USER_WORDS { assert engine.user_add(token_with_prefix("q", i)) == 0i64 }
+        for i in 0u64..MAX_USER_WORDS { assert engine.user_add(token_with_prefix("q", i)) == 1i64 }
         assert engine.user_add(token_with_prefix("q", MAX_USER_WORDS)) == -1i64
         assert engine.is_known(token_with_prefix("q", MAX_USER_WORDS - 1u64))
         let cap_dup: Vec<str> = engine.predict("qaaa")
         assert cap_dup.len() >= 1u64
         engine.user_clear()
-        assert engine.user_add(token_with_prefix("q", MAX_USER_WORDS)) == 0i64
+        assert engine.user_add(token_with_prefix("q", MAX_USER_WORDS)) == 1i64
     }
 }
 
@@ -1497,8 +1650,8 @@ test "user dictionary later sibling wins on short prefix regardless of length an
         write_pack_text("/urank_a", rules_json_with_limit(4u64), lex_free, "zzz\tzzz\t1\n")?
         let free: Engine = Engine.load("/urank_a")?
         assert free.predict("q").len() == 0u64
-        assert free.user_add("qa") == 0i64
-        assert free.user_add("qaaaa") == 0i64
+        assert free.user_add("qa") == 1i64
+        assert free.user_add("qaaaa") == 1i64
         let free_pred: Vec<str> = free.predict("q")
         assert free_pred.len() == 2u64
         assert free_pred[0] == "qaaaa" && free_pred[1] == "qa"
@@ -1508,8 +1661,8 @@ test "user dictionary later sibling wins on short prefix regardless of length an
         lex_exact.push("q\t500\n")
         write_pack_text("/urank_b", rules_json_with_limit(4u64), lex_exact, "q\tq\t1\n")?
         let exact: Engine = Engine.load("/urank_b")?
-        assert exact.user_add("qa") == 0i64
-        assert exact.user_add("qaaaa") == 0i64
+        assert exact.user_add("qa") == 1i64
+        assert exact.user_add("qaaaa") == 1i64
         let pred: Vec<str> = exact.predict("q")
         assert pred.len() == 3u64
         assert pred[0] == "qaaaa" && pred[1] == "qa" && pred[2] == "q"
@@ -1522,8 +1675,8 @@ test "user dictionary exact word ranks before newer heavier siblings" {
         lex.push("zzz\t10\n")
         write_pack_text("/urank_exact", rules_json_with_limit(4u64), lex, "zzz\tzzz\t1\n")?
         let engine: Engine = Engine.load("/urank_exact")?
-        assert engine.user_add("qa") == 0i64
-        assert engine.user_add("qab") == 0i64
+        assert engine.user_add("qa") == 1i64
+        assert engine.user_add("qab") == 1i64
         let pred: Vec<str> = engine.predict("qa")
         assert pred.len() == 2u64
         assert pred[0] == "qa" && pred[1] == "qab"
@@ -1541,8 +1694,8 @@ test "user dictionary duplicate ignores insertion weight and leaves ranking inta
         lex.push("zzz\t10\n")
         write_pack_text("/urank_dup", rules_json_with_limit(4u64), lex, "zzz\tzzz\t1\n")?
         let engine: Engine = Engine.load("/urank_dup")?
-        assert engine.user_add("qa") == 0i64
-        assert engine.user_add("qaaaa") == 0i64
+        assert engine.user_add("qa") == 1i64
+        assert engine.user_add("qaaaa") == 1i64
         let before: Vec<str> = engine.predict("q")
         let total_before: u64 = engine.user_total_freq
         assert total_before == 2u64 * USER_WORD_FREQ + USER_WORD_FREQ_STEP
@@ -1566,9 +1719,9 @@ test "user dictionary clear resets weights and replay reproduces the ranking" {
         lex.push("zzz\t10\n")
         write_pack_text("/urank_replay", rules_json_with_limit(4u64), lex, "zzz\tzzz\t1\n")?
         let engine: Engine = Engine.load("/urank_replay")?
-        assert engine.user_add("qb") == 0i64
-        assert engine.user_add("qaaaa") == 0i64
-        assert engine.user_add("qa") == 0i64
+        assert engine.user_add("qb") == 1i64
+        assert engine.user_add("qaaaa") == 1i64
+        assert engine.user_add("qa") == 1i64
         let first: Vec<str> = engine.predict("q")
         assert first.len() == 3u64
         assert first[0] == "qa" && first[1] == "qaaaa" && first[2] == "qb"
@@ -1578,9 +1731,9 @@ test "user dictionary clear resets weights and replay reproduces the ranking" {
         assert engine.user_words.len() == 0u64
         assert engine.user_total_freq == 0u64
         assert engine.predict("q").len() == 0u64
-        assert engine.user_add("qb") == 0i64
-        assert engine.user_add("qaaaa") == 0i64
-        assert engine.user_add("qa") == 0i64
+        assert engine.user_add("qb") == 1i64
+        assert engine.user_add("qaaaa") == 1i64
+        assert engine.user_add("qa") == 1i64
         let replayed: Vec<str> = engine.predict("q")
         assert same_texts(replayed, first)
         assert engine.user_total_freq == total_first
@@ -1593,7 +1746,7 @@ test "personalization flag hides layers and blocks mutations until re-enabled" {
     provide { std.sys.MemFs } {
         write_mini_pack("/mini")?
         let engine: Engine = Engine.load("/mini")?
-        assert engine.user_add("Xkopr") == 0i64
+        assert engine.user_add("Xkopr") == 1i64
         assert engine.learn("", "hola", "mundo", 1u64) == 0i64
         engine.set_personalization(false)
         assert !engine.is_known("Xkopr")
@@ -1681,13 +1834,13 @@ test "learning and user dictionary clear independently" {
     provide { std.sys.MemFs } {
         write_mini_pack("/mini")?
         let engine: Engine = Engine.load("/mini")?
-        assert engine.user_add("Xkopr") == 0i64
+        assert engine.user_add("Xkopr") == 1i64
         assert engine.learn("", "hola", "mundo", 1u64) == 0i64
         engine.user_clear()
         assert !engine.is_known("Xkopr")
         let kept: Vec<str> = engine.next_words("hola", "")
         assert kept.len() == 1u64 && kept[0] == "mundo"
-        assert engine.user_add("Xkopr") == 0i64
+        assert engine.user_add("Xkopr") == 1i64
         engine.learn_clear()
         let after_clear: Vec<str> = engine.next_words("hola", "")
         assert after_clear.len() == 2u64 && after_clear[0] == "Xkopr" && after_clear[1] == "son"
@@ -1874,7 +2027,7 @@ test "next_words unknown or empty contexts fall back to deterministic unigrams" 
         let empty_cur: Vec<str> = engine.next_words("hola", "")
         assert empty_cur.len() == 10u64 && empty_cur[0] == "son"
         // The fallback emits user words first and fills the rest of the cap from pack unigrams.
-        assert engine.user_add("Xkopr") == 0i64
+        assert engine.user_add("Xkopr") == 1i64
         let with_user: Vec<str> = engine.next_words("", "Xkopr")
         assert with_user.len() == 10u64
         assert with_user[0] == "Xkopr" && with_user[1] == "son"
@@ -1975,7 +2128,7 @@ test "user dictionary prefix is exempt from pack exact_priority frequency floor"
         )
         assert same_texts(base_ctx, ["pri", "prima"])
         // A longer user word (freq 500) would fail the pack floor (500 * 20 < 20000).
-        assert engine.user_add("primigenum") == 0i64
+        assert engine.user_add("primigenum") == 1i64
         let expected: Vec<str> = Vec.new()
         expected.push("primigenum")
         expected.push("pri")
@@ -1999,7 +2152,7 @@ test "user dictionary prefix is exempt from pack exact_priority frequency floor"
         )
         assert same_texts(ctx_after, base_ctx)
         // With the user layer disabled the user word stays hidden.
-        assert engine.user_add("primigenum") == 0i64
+        assert engine.user_add("primigenum") == 1i64
         engine.set_personalization(false)
         assert same_texts(engine.predict("pri"), base_pred)
         assert same_texts(
@@ -2020,8 +2173,8 @@ test "next_words unigram fallback layers user words before pack words" {
         let engine: Engine = Engine.load("/nw_user")?
         let base: Vec<str> = engine.next_words("zzz", "qqq")
         assert same_texts(base, ["son", "muy", "los", "las"])
-        assert engine.user_add("Xkopr") == 0i64
-        assert engine.user_add("Ykopr") == 0i64
+        assert engine.user_add("Xkopr") == 1i64
+        assert engine.user_add("Ykopr") == 1i64
         let expected: Vec<str> = Vec.new()
         expected.push("Ykopr")
         expected.push("Xkopr")
@@ -2047,11 +2200,47 @@ test "next_words context pool adds user words and skips folded duplicates" {
         assert same_texts(engine.next_words("", "hola"), ["aa"])
         // "Aa" folds to the pack continuation key "aa", so only its pack surface
         // stays; "mundo" enters the pool with zero context weight.
-        assert engine.user_add("Aa") == 0i64
-        assert engine.user_add("mundo") == 0i64
+        assert engine.user_add("Aa") == 1i64
+        assert engine.user_add("mundo") == 1i64
         assert same_texts(engine.next_words("", "hola"), ["aa", "mundo"])
         engine.set_personalization(false)
         assert same_texts(engine.next_words("", "hola"), ["aa"])
+    }
+}
+
+test "next_words user word context without pack rows falls back to user-first" {
+    provide { std.sys.MemFs } {
+        let lex: str = "hola\t100\nperro\t70\nson\t500\n"
+        let ng: str = "hola\tmundo\t50\n"
+        write_pack_text("/nw_user_ctx", rules_json_with_limit(3u64), lex, ng)?
+        let engine: Engine = Engine.load("/nw_user_ctx")?
+        let base: Vec<str> = engine.next_words("cli", "")
+        assert same_texts(base, ["son", "hola", "perro"])
+        assert engine.user_add("cli") == 1i64
+        assert engine.user_add("teclea") == 1i64
+        // Learned-only rows for the user context used to fill all context slots with
+        // pack-origin surfaces; without pack context rows the user words come first.
+        assert engine.learn("", "cli", "hola", 5u64) == 0i64
+        assert engine.learn("", "cli", "perro", 5u64) == 0i64
+        assert engine.learn("", "cli", "son", 5u64) == 0i64
+        let nexts: Vec<NextWordItem> = engine.next_words_with_origin("cli", "")
+        assert nexts.len() == 3u64
+        let user_chips: u64 = 0u64
+        for item in nexts {
+            if item.origin == ORIGIN_USER { user_chips += 1u64 }
+        }
+        assert user_chips >= 1u64
+        // Insertion weight grows with the dictionary index: the later word leads.
+        assert nexts[0].text == "teclea" && nexts[0].origin == ORIGIN_USER
+        assert nexts[1].text == "cli" && nexts[1].origin == ORIGIN_USER
+        // A pack context keeps its contextual ranking with user words at the tail.
+        let ctx: Vec<NextWordItem> = engine.next_words_with_origin("", "hola")
+        assert ctx.len() == 3u64
+        assert ctx[0].text == "mundo" && ctx[0].origin == ORIGIN_PACK
+        assert ctx[1].origin == ORIGIN_USER && ctx[2].origin == ORIGIN_USER
+        // Disabling personalization restores the pack-only baseline.
+        engine.set_personalization(false)
+        assert same_texts(engine.next_words("cli", ""), base)
     }
 }
 
@@ -2068,7 +2257,7 @@ test "contextual prefix scan adds user words beyond the top-N prefix cap" {
         assert base_ctx.len() == 0u64
         let i: u64 = 0u64
         while i < 6u64 {
-            assert engine.user_add(token_with_prefix("q", i)) == 0i64
+            assert engine.user_add(token_with_prefix("q", i)) == 1i64
             i += 1u64
         }
         // predict is capped at max_suggestions (4), so the two oldest words disappear.

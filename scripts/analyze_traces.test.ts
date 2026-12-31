@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeTraceText, percentileStats, renderReport } from "./analyze_traces_lib";
 import {
+    chipOriginOf,
     evaluateMode,
     extractEpisodes,
     parseTrace,
@@ -1323,5 +1324,31 @@ describe("replay v1/v2 episode state machine", () => {
             expect(metricsV1.trace_format).toBe(TRACE_FORMAT_V1);
             expect(metricsV1.evaluation.recorded.overall.words).toBe(12);
         });
+    });
+
+    test("replay CLI rejects --user-words and --chips-out with --recorded", () => {
+        withTempDir((dir) => {
+            for (const flag of ["--user-words", "--chips-out"]) {
+                const res = runScript(REPLAY_CLI, [
+                    "--traces",
+                    V1_FIXTURE,
+                    "--pack",
+                    join(ROOT, "packs/es"),
+                    "--out",
+                    join(dir, "out"),
+                    "--recorded",
+                    flag,
+                    join(dir, "arg"),
+                ]);
+                expect(res.code).toBe(1);
+                expect(res.stderr).toContain("require replay mode");
+            }
+        });
+    });
+
+    test("chipOriginOf maps the C ABI origin codes to trace origins", () => {
+        expect(chipOriginOf("p")).toBe("pack");
+        expect(chipOriginOf("u")).toBe("user");
+        expect(chipOriginOf("l")).toBe("learned");
     });
 });

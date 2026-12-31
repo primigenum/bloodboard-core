@@ -620,7 +620,8 @@ test "cabi is_known user dictionary learning and personalization work without tr
         assert c_user_add(h, b"-deep") == -1i64
         assert c_user_add(h, b"deep-") == -1i64
         assert c_user_add(h, b"deep--research") == -1i64
-        assert c_user_add(h, b"deep-research") == 0i64
+        assert c_user_add(h, b"deep-research") == 1i64
+        assert c_user_add(h, b"DEEP-RESEARCH") == 0i64
         assert c_is_known(h, b"deep-research") == 1i64
         assert c_is_known(h, b"DEEP-RESEARCH") == 1i64
         let dplen: i64 = c_predict(h, b"deep", mut buf)
@@ -634,7 +635,7 @@ test "cabi is_known user dictionary learning and personalization work without tr
         let nw_deep: i64 = c_next_words(h, b"deep", b"", mut buf)
         assert nw_deep == 15i64
         assert cb_bytes_eq(buf[0u64..15u64], "deep-research\tu")
-        assert c_user_add(h, b"Xkopr") == 0i64
+        assert c_user_add(h, b"Xkopr") == 1i64
         assert c_is_known(h, b"Xkopr") == 1i64
         assert c_is_known(h, b"xkopr") == 1i64
         let plen: i64 = c_predict(h, b"Xk", mut buf)
@@ -646,7 +647,7 @@ test "cabi is_known user dictionary learning and personalization work without tr
         assert vec_contains_text(predicted.split("\n"), "Xkopr")
 
         // User prefix words lead the suggest_ex/suggest_ex_ctx P lines over the pack.
-        assert c_user_add(h, b"primigenum") == 0i64
+        assert c_user_add(h, b"primigenum") == 1i64
         let n_pri: i64 = c_suggest_ex(h, b"pri", b"", 1u32, 1i32, mut buf)
         assert n_pri > 0i64
         let pri_text: str = match cb_decode(buf[0u64..n_pri.to_u64()]) {
@@ -715,7 +716,7 @@ test "cabi is_known user dictionary learning and personalization work without tr
         let nw_after_user_clear: i64 = c_next_words(h, b"", b"Xkopr", mut buf)
         assert nw_after_user_clear == 7i64
         assert cb_bytes_eq(buf[0u64..7u64], "mundo\tp")
-        assert c_user_add(h, b"Xkopr") == 0i64
+        assert c_user_add(h, b"Xkopr") == 1i64
         assert c_learn_clear(0u64) == -1i64
         assert c_learn_clear(h) == 0i64
         assert c_is_known(h, b"Xkopr") == 1i64
@@ -823,8 +824,8 @@ test "cabi wire origin is p u l and strict parsers reject other origins" {
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
         let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
         assert h != 0u64
-        assert c_user_add(h, b"primigenum") == 0i64
-        assert c_user_add(h, b"Xkopr") == 0i64
+        assert c_user_add(h, b"primigenum") == 1i64
+        assert c_user_add(h, b"Xkopr") == 1i64
         let buf: [u8; 4096] = [0u8; 4096]
 
         let n_p: i64 = c_suggest_ex(h, b"hol", b"", 1u32, 1i32, mut buf)
