@@ -30,12 +30,17 @@ descending, shorter text and lexicographic order; pack order unchanged; same cap
 user words are exempt from the pack `exact_priority` frequency floor, and the ctx
 path scans user ranges directly so all matching words enter `P` beyond the
 `predict_folded` cap; `PACK_FORMAT.md`, "Personal dictionary and local learning").
+User-dictionary words also supply `C`/`S` candidates with the pack thresholds,
+costs and input case (`origin = u`; empty dictionary leaves pack output unchanged).
 `next_words` (K25b) interpolates trigram/bigram/unigram candidates with the
 `CTX_LAMBDA_*` constants; while personalized it adds user words with zero n-gram
 weight to context pools (skipping folded duplicates) and falls back to
 deterministic unigrams when no context rows exist: user words first (insertion
 weight desc, text asc, capped), then pack unigrams (frequency desc, text asc, one
-surface per folded key; never empty unless `max_suggestions = 0`). The C ABI
+surface per folded key; never empty unless `max_suggestions = 0`). When a
+user-dictionary context word has no pack context rows and learned-only rows would
+fill the visible strip (`min(3, max_suggestions)`) with no user word, user words
+are promoted ahead of the remaining candidates; learned rows stay listed. The C ABI
 exports and header are unchanged (19 symbols). The `suggest_ex`/`suggest_ex_ctx`
 wire carries a trailing `origin` column (`kind\ttext\tscore\tauto\torigin\n`) and
 `next_words` emits `text\torigin` lines separated by `\n`, where `origin` is `p`
@@ -49,7 +54,7 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 ## Structure
 
 - `src/{rules,pack,engine,cabi}.blood`: engine sources and C ABI (including the 6
-  K14 personalization exports); `src/*_tests.blood`: Blood tests (87/87 expected,
+  K14 personalization exports); `src/*_tests.blood`: Blood tests (91/91 expected,
   including `src/alloc_budget_tests.blood` and `src/property_tests.blood`).
 - `packs/{es,en,ru}/`: `manifest.json` (inventory with size + SHA-256 per payload),
   `rules.json`, `lexicon.txt`, `ngrams.txt`.
@@ -80,10 +85,10 @@ bun scripts/validate_packs.ts --zips build/packs     # also verify downloaded re
 ```
 
 Blood toolchain (not public; 0.0.27 is the current default and the toolchain that
-ran the gates below and built the 2026-12-30 prebuilts) is required for
+ran the gates below and built the 2026-12-31 prebuilts) is required for
 compilation, tests and evals; CI only runs the Bun validation above. Expected
 results: `load`/`check` ok, `blood test
-teclado_blood_core --frozen` 87/87 (58 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
+teclado_blood_core --frozen` 91/91 (62 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
 + 1 allocation budget + 8 properties), `lint` 0, eval 285/285:
 
 ```sh
@@ -96,9 +101,9 @@ blood --db <tmp-db> run teclado_blood_core_eval.main
 
 Build the shared library and header as documented in `PACK_FORMAT.md`; arm64
 builds set `ANDROID_NDK_HOME` to an Android NDK r28c install. Current prebuilts
-(2026-12-30, Blood 0.0.27 + NDK r28c): arm64
-`5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096` 465264 B and
-host `0c24c0a0f0ee59b030dd860dddc47167b13ae7c85797307d82db2fa77d2cd53f` 547640 B;
+(2026-12-31, Blood 0.0.27 + NDK r28c): arm64
+`9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212` 468016 B and
+host `dd4c2942d024b210a96f7569a7057a99d1a2905adb0de4d034c4ccbe35b24091` 552568 B;
 `teclado_blood.h` `6ac566d1…` 3444 B and the 19 exported symbols are unchanged.
 Regenerating packs needs the Tatoeba exports
 (CC BY 2.0 FR), which are not in the repo:
@@ -118,7 +123,7 @@ bun scripts/auto_suite.ts --lib <libteclado_blood_host.so> --pack <pack_dir> --l
 bun scripts/train_nextword_reranker.ts --pack <dir> --train <train.tsv> --out <dir>  # deterministic B0 reranker training + int8 export
 bun scripts/eval_nextword_reranker.ts --pack <dir> --heldout <heldout.tsv> --out <dir>  # heldout reranker eval vs baseline
 bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> --pack-train <dir> --pack-shipped <dir> --curated-dir <scripts_dir> --lang es --out <dir>  # train/heldout leakage audit
-bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>  # offline replay of bloodboard-traces-v1/v2 typing traces (add --recorded for recorded chips only, no engine)
+bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir> [--recorded] [--user-words <file>] [--chips-out <file>]  # offline replay of bloodboard-traces-v1/v2 typing traces (--recorded: recorded chips only, no engine; --user-words: seed user_add before replay; --chips-out: raw probe with origins/slots, keep outside the repo)
 bun scripts/analyze_traces.ts --traces <traces.jsonl> --out <dir> [--format auto|v1|v2] [--json]  # offline summary.json + report.md, no engine
 bun test scripts/analyze_traces.test.ts                # analyzer/parser tests (incl. privacy negative test)
 ```
@@ -132,7 +137,13 @@ Replay accepts `bloodboard-traces-v1` and `bloodboard-traces-v2`, and its
 ratios, whitelisted labels, the user-supplied `--label` (emitted verbatim),
 input path basenames (`pack.dir`, `trace.file`, `harness.lib`) and SHA-256
 hashes, never raw trace text; run it on real traces with
-`--out` outside the repo. `analyze_traces.ts` shares the same parser and emits
+`--out` outside the repo. Replay mode also takes `--user-words <file>` (one word
+per line, blank/`#` lines skipped) to seed `teclado_blood_user_add` before the
+replay, adding a privacy-safe `user_words` counter block to `metrics.json` and a
+line to `report.md`, and `--chips-out <file>` to write the raw replay probe
+(candidates and visible strip chips with origin and slot); the probe is not
+privacy-safe and stays outside the repo. Neither flag combines with
+`--recorded`. `analyze_traces.ts` shares the same parser and emits
 `summary.json`/`report.md` with counters, nearest-rank integer-ms percentiles
 and whitelisted enums (actions, START/STOP segments with implicit ranges,
 LETTER/BOUNDARY/SELECTION/CHIP timings, RESULT latency by outcome/request,

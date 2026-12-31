@@ -631,7 +631,7 @@ priv fn PropModel.user_add(mut model: PropModel, engine: Engine, word: str) -> i
         freq,
     }) ?? ()
     model.user_total_freq = sat_add_u64(model.user_total_freq, freq)
-    0i64
+    1i64
 }
 
 priv fn prop_valid_learn_token(rules: RuleSet, token: str) -> bool {
@@ -977,8 +977,8 @@ test "property: personalization state invariants hold after random operation pre
         let rng: PropRng = PropRng.new(seed)
         // Two words whose folded key and prefix key orders disagree exercise the
         // `(prefix_key, key)` index instead of a folded-key-only sort.
-        assert engine.user_add("mañanera") == 0i64
-        assert engine.user_add("manzanal") == 0i64
+        assert engine.user_add("mañanera") == 1i64
+        assert engine.user_add("manzanal") == 1i64
         prop_check_engine_invariants(engine, seed, 0u64)
         let cps: Vec<u32> = prop_cps_of(engine.rules.word_chars)
         let i: u64 = 0u64
@@ -1110,10 +1110,10 @@ test "property: personalization reference model matches engine over random seque
         let cps: Vec<u32> = prop_cps_of(engine.rules.word_chars)
         let e0: i64 = engine.user_add("mañanera")
         let m0: i64 = model.user_add(engine, "mañanera")
-        prop_check(e0 == 0i64 && m0 == 0i64, seed, 0u64, "seed_add_1")
+        prop_check(e0 == 1i64 && m0 == 1i64, seed, 0u64, "seed_add_1")
         let e1: i64 = engine.user_add("manzanal")
         let m1: i64 = model.user_add(engine, "manzanal")
-        prop_check(e1 == 0i64 && m1 == 0i64, seed, 0u64, "seed_add_2")
+        prop_check(e1 == 1i64 && m1 == 1i64, seed, 0u64, "seed_add_2")
         let i: u64 = 0u64
         while i < 240u64 {
             let op: u64 = rng.range(100u64)
@@ -1333,7 +1333,7 @@ test "property: user dictionary cap boundary matches the reference model" {
             let token: str = prop_token_with_prefix("q", i)
             let ecode: i64 = engine.user_add(token)
             let mcode: i64 = model.user_add(engine, token)
-            prop_check(ecode == 0i64 && mcode == 0i64, seed, i, "user_cap_fill")
+            prop_check(ecode == 1i64 && mcode == 1i64, seed, i, "user_cap_fill")
             prop_check(engine.user_words.len() == i + 1u64, seed, i, "user_cap_engine_len")
             prop_check(model.user.len() == i + 1u64, seed, i, "user_cap_model_len")
             i += 1u64
@@ -1368,7 +1368,7 @@ test "property: user dictionary cap boundary matches the reference model" {
         prop_check(engine.user_total_freq == 0u64 && model.user_total_freq == 0u64, seed, 3207u64, "user_clear_total")
         let e_after: i64 = engine.user_add(new_token)
         let m_after: i64 = model.user_add(engine, new_token)
-        prop_check(e_after == 0i64 && m_after == 0i64, seed, 3208u64, "user_clear_frees_cap")
+        prop_check(e_after == 1i64 && m_after == 1i64, seed, 3208u64, "user_clear_frees_cap")
         prop_check_engine_invariants(engine, seed, 3209u64)
         prop_compare_model(engine, model, seed, 3209u64)
     }
@@ -1407,7 +1407,7 @@ test "property: user word weights grow by insertion order and saturate at the ca
         let j: u64 = 0u64
         while j < MAX_USER_WORDS {
             let token: str = prop_token_with_prefix("q", j)
-            prop_check(engine.user_add(token) == 0i64, seed, j, "weight_add")
+            prop_check(engine.user_add(token) == 1i64, seed, j, "weight_add")
             j += 1u64
         }
         prop_check(engine.user_words.len() == MAX_USER_WORDS, seed, 0u64, "weight_cap_len")

@@ -170,7 +170,10 @@ context<TAB>next<TAB>weight
      personalized). While personalized with a non-empty user dictionary, each user word whose folded
      key is not already offered by a context candidate joins the pool with trigram and bigram weights
      `0`, so it competes through `freq`/unigram only and never displaces a pack candidate with a higher
-     score.
+     score. When the queried context has no pack rows, the context word (the folded current word, or
+     the folded previous word when current is empty) is an active user-dictionary key, and the visible
+     strip (`min(3, max_suggestions)` leading candidates) would hold no user word, the user words are
+     promoted ahead of the remaining candidates; learned-only rows stay listed after them.
   4. If neither a trigram nor a bigram context has rows, `next_words` does not return empty (unless
      `max_suggestions = 0`): it falls back to deterministic unigrams up to `max_suggestions`. While
      personalized with a non-empty user dictionary, the fallback first emits the user words ordered by
@@ -189,9 +192,9 @@ context<TAB>next<TAB>weight
      a pack context row or a pack lexicon key is `p`; otherwise a candidate that exists only as a
      learned row (absent from the queried pack context rows and from the pack lexicon) is `l`. The
      fallback emits user words as `u` and pack unigrams as `p`; there is no `l` in the fallback
-     because learned rows are context rows only. `user_add` rejects words already known by the pack
-     (including accepted case/plural forms), so a folded-key collision between the layers resolves
-     to `u`.
+     because learned rows are context rows only. `user_add` does not insert words already known by the pack
+     (including accepted case/plural forms) and returns `0` as a no-op, so a folded-key collision
+     between the layers resolves to `u`.
 
 The ES pack `ngrams.txt` (0.2.3) contains 135,081 entries (2,096,687 bytes): the 81 curated entries
 (the 75 earlier rows plus the 6 curated `hola`/`hola que` rows) plus 135,000 entries mined from the
@@ -257,17 +260,30 @@ EN 768,721 B, RU 1,256,632 B).
   `origin` is the provenance byte: `p` (pack lexicon or pack n-gram), `u` (user dictionary while
   personalization is enabled) or `l` (local learning). `suggest_ex` and `suggest_ex_ctx` emit only
   `u` or `p`: `C` and `S` report `u` when the candidate text, or any space-separated piece of a split,
-  folds to a key held by the active user dictionary (`S` and `C` surfaces otherwise come from the
-  pack lexicon); `P` reports `u` when the candidate's folded key is in the active user dictionary
-  (both user and pack prefix candidates) and `p` otherwise. Local learning never surfaces as a `C`/`S`
-  surface, so `l` is not emitted by `suggest_ex`/`suggest_ex_ctx`; it appears only in `next_words`
-  context candidates whose only source is a learned row.
+  folds to a key held by the active user dictionary; `C` and `S` surfaces otherwise come from the
+  pack lexicon. While personalization is enabled a non-empty user dictionary also contributes `C`
+  and `S` candidates with the same length/edit thresholds, cost formulas and input case application
+  as pack words. The layers do not exclude each other by folded key: `user_add` only refuses exact,
+  accepted case/plural and existing user keys, so a word whose folded key is a pack key with a
+  different surface (user `cafe` against pack `café`, user `CaSa` against pack `casa`) is stored.
+  `origin` is then assigned by folded key: colliding `C` surfaces from both layers enter the same
+  ranking (`rank_cost`, frequency, context, text; the pack surface ranks ahead when its frequency is
+  higher) and all of them report `u`, including the pack one; a colliding split piece takes the pack
+  surface (`lex_piece_surface` prefers the pack lexicon) and also reports `u`. An empty dictionary
+  leaves pack results and order unchanged. `P` reports `u` when the
+  candidate's folded key is in the active user dictionary (both user and pack prefix candidates) and
+  `p` otherwise. Local learning never surfaces as a `C`/`S` surface, so `l` is not emitted by
+  `suggest_ex`/`suggest_ex_ctx`; it appears only in `next_words` context candidates whose only
+  source is a learned row.
   - **C (corrections)**: skipped for empty/invalid/Mixed-case input, known surface forms (including
     accepted case/plural) and folded scalar length `< 4`; `max_edits` is capped to
     `min(max_edits, max_edits_cap, 2)` and to `1` below 7 scalars. Candidates come from (a) exact
     folded-key surface restorations (accents/umlaut, `rank_cost` 0), (b) missing first letter: prepend
     each unique folded `word_chars` scalar to the folded key and look it up (`rank_cost` 1), and
     (c) bounded OSA over folded lexicon keys up to the capped distance (`rank_cost` = distance).
+    Each lookup and the OSA scan cover the pack lexicon and, while personalized with a non-empty
+    dictionary, the sorted `user_words` (binary search for (a)/(b), scalar-count length pruning for
+    (c)); user surfaces get the input case applied like pack surfaces.
     Rank order is `rank_cost`, frequency descending, previous-word bigram weight descending, then
     lexicographic text; `ctx` is the bigram weight of `(fold(prev), candidate_key)` when `prev` is
     non-empty. Input case pattern (`Lower`/`Capitalized`/`Upper`) is applied to candidate surfaces.
@@ -295,13 +311,17 @@ EN 768,721 B, RU 1,256,632 B).
     applied (`Lower`, `Capitalized` first piece, `Upper` all pieces). Each piece uses the lexicon
     surface whose cased form matches the typed slice for that piece when it exists, otherwise the
     most frequent surface of the piece key, so typed accents and `ñ` survive (`buenosdias` ->
-    `buenos días`, `bañocasa` -> `baño casa`). `S` is generated even when `want_autocorrect = 0`
+    `buenos días`, `bañocasa` -> `baño casa`). Piece keys and surfaces come from the pack lexicon
+    and, while personalized with a non-empty dictionary, from `user_words` (same piece-length,
+    `freq3000` and cost rules; a `SplitCandidate` whose pieces include a user key reports origin
+    `u`). `S` is generated even when `want_autocorrect = 0`
     and never sets `auto`. Examples: `holamundo` -> `hola mundo`, `vamosalacasa` -> `vamos a la
     casa`, `porejemplo` -> `por ejemplo`; `CamelCase`, digits and symbols are rejected.
     - **One-edit split fallback**: runs only when the exact pass above returns no split. Folded
       key length is 5..16 scalars (`SPLIT_EDIT_MAX_LEN = 16`); for each boundary `1..n-1` both
       pieces must have 2..16 scalars and exactly one must be an exact lexicon key (both exact would
-      have produced an exact split; neither exact is skipped). The approximate piece must have at
+      have produced an exact split; neither exact is skipped). Exact and neighbor keys include the
+      active user dictionary when non-empty. The approximate piece must have at
       least `SPLIT_EDIT_MIN_PIECE = 3` scalars and is searched among folded lexicon keys exactly
       one edit away (insertion, deletion, substitution or adjacent transposition using
       `alphabet_letters`, deduplicated, original substring excluded); per neighbor key the surface
@@ -422,11 +442,12 @@ Limits and constants (`src/pack.blood`):
 | `MAX_LEARNED_WEIGHT` | `1_000_000_000_000` | Saturation ceiling for a learned row weight. |
 | `MAX_LEARN_DELTA` | `1_000_000` | Maximum accepted `delta` (valid range `1..=1_000_000`). |
 
-- `Engine.user_add(mut engine, word) -> i64`: returns `0` on add or no-op and `-1` on rejection. The
-  word must pass `rules.is_valid_token`, be non-empty, at most 32 scalars and 128 bytes, and
-  personalization must be enabled; otherwise `-1` with no mutation. A word already known by the pack
-  (including accepted case/plural forms) or whose folded key already exists in `user_words` is a no-op
-  returning `0` (the first stored surface is kept). A new key beyond `MAX_USER_WORDS` returns `-1`.
+- `Engine.user_add(mut engine, word) -> i64`: returns `1` on insertion, `0` on a no-op and `-1` on
+  rejection. The word must pass `rules.is_valid_token`, be non-empty, at most 32 scalars and 128
+  bytes, and personalization must be enabled; otherwise `-1` with no mutation. A word already known
+  by the pack (including accepted case/plural forms) or whose folded key already exists in
+  `user_words` is a no-op returning `0` (the first stored surface is kept). A new key beyond
+  `MAX_USER_WORDS` returns `-1`.
   Accepted words store the surface verbatim, `key = fold(word)`, `prefix_key = prefix_fold(key)` and
   `freq = user_word_weight(n)` where `n = user_words.len()` before insertion:
   `USER_WORD_FREQ + min(n, USER_WORD_FREQ_MAX_RANK) * USER_WORD_FREQ_STEP` with overflow-safe
@@ -436,8 +457,10 @@ Limits and constants (`src/pack.blood`):
   grows by that `freq` with saturation. Duplicates and pack-known words remain no-ops and do not
   consume a weight. User words participate in
   `is_known` by folded key (case/accent-folded equality, any accepted surface), in `predict`/`suggest_ex`
-  prefix completion, in `lex_max_freq` (including the `exact_priority` calculation), and in
-  `next_words` (user-first unigram fallback and zero-n-gram-weight candidates in context pools).
+  prefix completion, in `lex_max_freq` (including the `exact_priority` calculation), in
+  `next_words` (user-first unigram fallback and zero-n-gram-weight candidates in context pools), and
+  as `C`/`S` candidates of `suggest_ex`/`suggest_ex_ctx` (sorted binary search or scalar-count-pruned
+  scan of `user_words`; user surfaces get the input case pattern; `origin = u`).
   User words are exempt from the pack `exact_priority` relative-frequency floor: a matching user word
   is emitted even when the pack has a more frequent exact key (`freq * 20 < exact_freq` only filters
   pack candidates in `push_pred_at`). For a non-empty folded prefix, `predict_folded` and
@@ -490,7 +513,8 @@ Limits and constants (`src/pack.blood`):
   - `predict_folded_ctx` scans the matching user-dictionary ranges directly (not only the
     `predict_folded` top-`max_suggestions` prefixes) and adds `user_total_freq` to the unigram
     denominator only while personalized; `next_words` adds active user words to its candidate pool
-    with zero n-gram weight and emits them first in its unigram fallback, as documented under
+    with zero n-gram weight, emits them first in its unigram fallback, and promotes them ahead of
+    learned-only rows behind a user context word without pack rows, as documented under
     "Lookup in `next_words`".
 
 ## C API (`build/teclado_blood.h`)
@@ -605,7 +629,7 @@ Runtime helpers generated in the same header: `blood_thread_enter`, `blood_threa
   while personalization is enabled, by the user dictionary; `0` for an empty or invalid token, a valid
   token not in the lexicon, or a user word while personalization is disabled; `-1` for an
   invalid/closed handle or invalid UTF-8. It never writes output and never traps.
-- `teclado_blood_user_add(handle, word, word_len)`: returns `0` after adding or accepting a no-op
+- `teclado_blood_user_add(handle, word, word_len)`: returns `1` after adding, `0` on a no-op
   (already known by the pack or already present by folded key); `-1` on invalid token/lengths over 32
   scalars or 128 bytes, reaching the 2000-word cap for a new key, disabled personalization, invalid or
   closed handle, or invalid UTF-8. Rejected calls leave the dictionary unchanged.
@@ -662,10 +686,23 @@ ANDROID_NDK_HOME=<ndk-r28c-install> \
   -o build/libteclado_blood.so
 ```
 
-Resulting artifact properties. Current prebuilts (2026-12-30, Blood 0.0.27 + NDK r28c;
-gates: `load`/`check` ok, tests 87/87 at that build, `lint` 0 findings, eval 285/285,
-`bun test scripts/analyze_traces.test.ts` 35 pass, `validate_packs.ts` 3 packs ok;
-independent tester rebuilds byte-identical):
+Resulting artifact properties. Current prebuilts (2026-12-31, Blood 0.0.27 + NDK r28c;
+gates: `load`/`check` ok, tests 91/91, `lint` 0 findings, eval 285/285,
+`bun test scripts/analyze_traces.test.ts` 37 pass, `validate_packs.ts` 3 packs ok):
+
+- Android arm64 `libteclado_blood.so`: 468,016 bytes, SHA-256
+  `9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`.
+- Host x86_64 `libteclado_blood_host.so`: 552,568 bytes, SHA-256
+  `dd4c2942d024b210a96f7569a7057a99d1a2905adb0de4d034c4ccbe35b24091`.
+- `teclado_blood.h`: 3,444 bytes, SHA-256
+  `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f`; generated
+  header, byte-identical between host and arm64 builds, 19 exported symbols
+  (unchanged).
+
+Historical prebuilts (2026-12-30, Blood 0.0.27 + NDK r28c; superseded by the
+2026-12-31 prebuilts above; gates: `load`/`check` ok, tests 87/87 at that build,
+`lint` 0 findings, eval 285/285, `bun test scripts/analyze_traces.test.ts` 35
+pass, `validate_packs.ts` 3 packs ok; independent tester rebuilds byte-identical):
 
 - Android arm64 `libteclado_blood.so`: 465,264 bytes, SHA-256
   `5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`.
@@ -681,7 +718,7 @@ toolchain: `load`/`check` ok, tests 63/63 at K25b (45 base + 10 K14 + 3 K22a + 5
 current suite 82/82 including 2 K25d, 1 allocation budget, 8 properties, the 2
 compound-hyphen tests, the 2 user-prefix tests and the 4 insertion-weight tests); `bun scripts/validate_packs.ts --zips
 build/packs` 3 packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical;
-superseded by the current 2026-12-30 (Blood 0.0.27) prebuilts above, see AGENTS.md):
+superseded by the current 2026-12-31 (Blood 0.0.27) prebuilts above, see AGENTS.md):
 
 - Android arm64 `libteclado_blood.so`: 526,240 bytes, SHA-256
   `a01efc97c8c51e08421675293db004dc505f9524b6b2a5160a33668e436650c5`; ELF 64-bit LSB shared
@@ -709,7 +746,7 @@ superseded by the current 2026-12-30 (Blood 0.0.27) prebuilts above, see AGENTS.
   disable/re-enable cases; it reports `driver: PASS (6 new ABI functions, trap code 0)` with
   `blood_last_trap_code()` and `blood_cdylib_last_trap()` both `0`.
 - K22 artifacts are historical and superseded by the K25b list above and by the current
-  2026-12-30 (Blood 0.0.27) prebuilts listed at the top of this section: arm64 `0bba37bb…`
+  2026-12-31 (Blood 0.0.27) prebuilts listed at the top of this section: arm64 `0bba37bb…`
   502,048 bytes and host `268628c1…` 568,160 bytes.
 
 Blood 0.0.26 measurements (2026-12-29, C1-C3 sources; the build commands above are unchanged):

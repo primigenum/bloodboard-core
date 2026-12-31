@@ -1097,6 +1097,20 @@ export interface SuggestItem {
     text: string;
     score: number;
     auto: boolean;
+    origin: TraceChipOrigin;
+}
+
+export interface NextWordItem {
+    text: string;
+    origin: TraceChipOrigin;
+}
+
+// Maps the C ABI origin byte (`suggest_ex_ctx`/`next_words` wire) to the trace
+// provenance enum so replay chips carry the same values the app records.
+export function chipOriginOf(code: "p" | "u" | "l"): TraceChipOrigin {
+    if (code === "u") return "user";
+    if (code === "l") return "learned";
+    return "pack";
 }
 
 export function hasValidCompletion(word: string, prefixSuggestions: string[]): boolean {
@@ -1114,20 +1128,22 @@ export type ChipKind = "CORRECTION" | "SPLIT" | "PREFIX" | "NEXT_WORD" | "ADD_WO
 export interface VisibleChip {
     kind: ChipKind;
     text: string;
+    origin: TraceChipOrigin;
 }
 
 // Mirrors SuggestionPolicy.buildWordChips: priority correction > split > prefix,
 // deduplicated by visible text, a visible split keeps a slot (limit - 1
-// corrections before it), then remaining corrections/splits/prefixes.
+// corrections before it), then remaining corrections/splits/prefixes. Each
+// visible chip keeps the origin of the candidate that produced it.
 function buildWordChipsWithKinds(word: string, items: SuggestItem[], wantCorrections: boolean): VisibleChip[] {
     const limit = MAX_SUGGESTIONS;
     const chips: VisibleChip[] = [];
     const seen = new Set<string>();
-    const add = (text: string, kind: ChipKind): boolean => {
+    const add = (item: SuggestItem, kind: ChipKind): boolean => {
         if (chips.length >= limit) return false;
-        if (text === "" || seen.has(text)) return false;
-        seen.add(text);
-        chips.push({ kind, text });
+        if (item.text === "" || seen.has(item.text)) return false;
+        seen.add(item.text);
+        chips.push({ kind, text: item.text, origin: item.origin });
         return true;
     };
     const prefixes = items.filter((i) => i.kind === "P").map((i) => i.text);
@@ -1144,19 +1160,19 @@ function buildWordChipsWithKinds(word: string, items: SuggestItem[], wantCorrect
         : null;
     const correctionLimit = hasSplit ? limit - 1 : limit;
     let ci = 0;
-    while (ci < corrections.length && chips.length < correctionLimit) add(corrections[ci++]!.text, "CORRECTION");
+    while (ci < corrections.length && chips.length < correctionLimit) add(corrections[ci++]!, "CORRECTION");
     let si = 0;
     if (hasSplit) {
         while (si < splits.length) {
-            if (add(splits[si++]!.text, "SPLIT")) break;
+            if (add(splits[si++]!, "SPLIT")) break;
         }
     }
-    while (ci < corrections.length) add(corrections[ci++]!.text, "CORRECTION");
-    while (si < splits.length) add(splits[si++]!.text, "SPLIT");
+    while (ci < corrections.length) add(corrections[ci++]!, "CORRECTION");
+    while (si < splits.length) add(splits[si++]!, "SPLIT");
     for (const item of items) {
         if (item.kind !== "P") continue;
         if (effective !== null && (item.text === word || item.text === effective.text)) continue;
-        add(item.text, "PREFIX");
+        add(item, "PREFIX");
     }
     return chips;
 }
@@ -1206,7 +1222,7 @@ export interface EngineAdapter {
         maxEdits: number,
         wantCorrections: boolean,
     ): SuggestItem[];
-    nextWords(prev: string, current: string): string[];
+    nextWords(prev: string, current: string): NextWordItem[];
 }
 
 export interface UnitEvaluation {
@@ -1240,32 +1256,140 @@ function recordedCandidates(unit: Unit): UnitCandidates {
     return { candidates: labels, chips: labels.slice(0, MAX_SUGGESTIONS) };
 }
 
-function replayCandidates(unit: Unit, engine: EngineAdapter): UnitCandidates {
-    if (unit.letters === 0) {
-        if (unit.request !== "ForNextWord" || unit.suggestions === false) return { candidates: [], chips: [] };
-        if (unit.prev1 === "" && unit.prev2 === "") return { candidates: [], chips: [] };
-        if (unit.engine !== "READY" || unit.pack === "") return { candidates: [], chips: [] };
-        const nexts = engine.nextWords(unit.prev2, unit.prev1);
-        const visibleInput: VisibleChip[] = [];
-        const seen = new Set<string>();
-        for (const word of nexts) {
-            if (word === "" || seen.has(word)) continue;
-            seen.add(word);
-            visibleInput.push({ kind: "NEXT_WORD", text: word });
-            if (visibleInput.length >= MAX_SUGGESTIONS) break;
-        }
-        return { candidates: nexts, chips: orderedVisibleLabels(visibleInput) };
-    }
-    if (unit.request !== "ForWord" || unit.suggestions === false) return { candidates: [], chips: [] };
-    if (unit.engine !== "READY" || unit.pack === "") return { candidates: [], chips: [] };
-    if (unit.prefix === "" || cpCount(unit.prefix) > MAX_WORD_CHARS) return { candidates: [], chips: [] };
+function replayNextItems(unit: Unit, engine: EngineAdapter): NextWordItem[] | null {
+    if (unit.letters !== 0) return null;
+    if (unit.request !== "ForNextWord" || unit.suggestions === false) return null;
+    if (unit.prev1 === "" && unit.prev2 === "") return null;
+    if (unit.engine !== "READY" || unit.pack === "") return null;
+    return engine.nextWords(unit.prev2, unit.prev1);
+}
+
+function replayWordItems(unit: Unit, engine: EngineAdapter): SuggestItem[] | null {
+    if (unit.letters === 0) return null;
+    if (unit.request !== "ForWord" || unit.suggestions === false) return null;
+    if (unit.engine !== "READY" || unit.pack === "") return null;
+    if (unit.prefix === "" || cpCount(unit.prefix) > MAX_WORD_CHARS) return null;
     const scalars = cpCount(unit.prefix);
     const maxEdits = scalars >= WORD_LONG_MIN_LETTERS ? WORD_MAX_EDITS_LONG : WORD_MAX_EDITS_SHORT;
     const wantCorrections = scalars >= MIN_CORRECTION_SCALARS;
-    const items = engine.suggestExCtx(unit.prefix, unit.prev1, unit.prev2, maxEdits, wantCorrections);
+    return engine.suggestExCtx(unit.prefix, unit.prev1, unit.prev2, maxEdits, wantCorrections);
+}
+
+// Visible NEXT_WORD chips mirror SuggestionPolicy.buildChips: first three
+// non-empty candidates, deduplicated by text, each keeping its origin.
+function nextWordVisibleChips(nexts: NextWordItem[]): VisibleChip[] {
+    const chips: VisibleChip[] = [];
+    const seen = new Set<string>();
+    for (const item of nexts) {
+        if (item.text === "" || seen.has(item.text)) continue;
+        seen.add(item.text);
+        chips.push({ kind: "NEXT_WORD", text: item.text, origin: item.origin });
+        if (chips.length >= MAX_SUGGESTIONS) break;
+    }
+    return chips;
+}
+
+function replayCandidates(unit: Unit, engine: EngineAdapter): UnitCandidates {
+    if (unit.letters === 0) {
+        const nexts = replayNextItems(unit, engine);
+        if (nexts === null) return { candidates: [], chips: [] };
+        return {
+            candidates: nexts.map((n) => n.text),
+            chips: orderedVisibleLabels(nextWordVisibleChips(nexts)),
+        };
+    }
+    const items = replayWordItems(unit, engine);
+    if (items === null) return { candidates: [], chips: [] };
+    const wantCorrections = cpCount(unit.prefix) >= MIN_CORRECTION_SCALARS;
     const candidates = items.map((i) => i.text);
     const chips = orderedVisibleLabels(buildWordChipsWithKinds(unit.prefix, items, wantCorrections));
     return { candidates, chips };
+}
+
+export interface ProbeCandidate {
+    kind: string;
+    text: string;
+    origin: TraceChipOrigin;
+}
+
+export interface ProbeChip {
+    slot: number;
+    kind: ChipKind;
+    text: string;
+    origin: TraceChipOrigin;
+}
+
+export interface ProbeUnit {
+    letters: number;
+    request: string;
+    prefix: string;
+    prev1: string;
+    prev2: string;
+    candidates: ProbeCandidate[];
+    visible_chips: ProbeChip[];
+}
+
+export interface ProbeEpisode {
+    final: string;
+    typed: string;
+    pack: string;
+    autocorrect: boolean;
+    suggestions: boolean;
+    units: ProbeUnit[];
+}
+
+// Raw-word replay probe for explicit diagnostics (--chips-out): mirrors
+// replayCandidates exactly but keeps every candidate and visible chip with its
+// origin and strip slot. Never include this in metrics.json or report.md.
+export function collectReplayProbe(extraction: ExtractionResult, engine: EngineAdapter): ProbeEpisode[] {
+    const out: ProbeEpisode[] = [];
+    for (const ep of usableEpisodes(extraction)) {
+        const units: ProbeUnit[] = [];
+        for (const unit of ep.units) {
+            let candidates: ProbeCandidate[] = [];
+            let visible: VisibleChip[] = [];
+            if (unit.letters === 0) {
+                const nexts = replayNextItems(unit, engine);
+                if (nexts !== null) {
+                    candidates = nexts.map((n) => ({ kind: "NEXT_WORD", text: n.text, origin: n.origin }));
+                    visible = nextWordVisibleChips(nexts);
+                }
+            } else {
+                const items = replayWordItems(unit, engine);
+                if (items !== null) {
+                    const wantCorrections = cpCount(unit.prefix) >= MIN_CORRECTION_SCALARS;
+                    candidates = items.map((i) => ({ kind: i.kind, text: i.text, origin: i.origin }));
+                    visible = buildWordChipsWithKinds(unit.prefix, items, wantCorrections);
+                }
+            }
+            const slots = placeInSlots(visible);
+            const visibleChips: ProbeChip[] = [];
+            for (const slot of [1, 0, 2]) {
+                const chip = slots[slot];
+                if (chip !== null && chip !== undefined) {
+                    visibleChips.push({ slot, kind: chip.kind, text: chip.text, origin: chip.origin });
+                }
+            }
+            units.push({
+                letters: unit.letters,
+                request: safeRequest(unit.request),
+                prefix: unit.prefix,
+                prev1: unit.prev1,
+                prev2: unit.prev2,
+                candidates,
+                visible_chips: visibleChips,
+            });
+        }
+        out.push({
+            final: ep.final,
+            typed: ep.typed,
+            pack: safePack(ep.pack),
+            autocorrect: ep.autocorrect,
+            suggestions: ep.suggestions,
+            units,
+        });
+    }
+    return out;
 }
 
 function bucketOf(letters: number): string {

@@ -344,8 +344,8 @@ pub fn c_is_known(handle: u64, word: [u8]) -> i64 {
     }
 }
 
-/// Adds a word to the user dictionary: `0` on add or no-op (already known by the
-/// pack or already present by folded key); `-1` on invalid token, length over 32
+/// Adds a word to the user dictionary: `1` on insertion, `0` on no-op (already known
+/// by the pack or already present by folded key); `-1` on invalid token, length over 32
 /// scalars/128 bytes, 2000-word cap, disabled personalization or invalid handle/UTF-8.
 @export("teclado_blood_user_add")
 pub fn c_user_add(handle: u64, word: [u8]) -> i64 {

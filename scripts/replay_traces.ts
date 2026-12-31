@@ -15,17 +15,27 @@
 //
 // Usage (from teclado_blood_core/):
 //   bun scripts/replay_traces.ts --traces <file.jsonl> --pack <pack_dir> \
-//     --lib <libteclado_blood_host.so> --out <dir> [--lang es|en|ru] [--label <name>]
+//     --lib <libteclado_blood_host.so> --out <dir> [--lang es|en|ru] [--label <name>] \
+//     [--recorded] [--user-words <file>] [--chips-out <file>]
+//
+// --user-words seeds the engine user dictionary via `teclado_blood_user_add`
+// (one word per line; blank lines and lines starting with `#` are skipped)
+// before replaying; metrics.json adds a privacy-safe `user_words` counter block
+// (file basename/sha256, requested, added=1, noop=0, rejected=-1). --chips-out
+// writes the raw replay probe (candidates and visible chips with origin and
+// slot) to the given file only; keep it outside the repo, it is not privacy-safe.
 //   bun scripts/replay_traces.ts --traces <file.jsonl> --pack <pack_dir> \
 //     --out <dir> --recorded            # recorded chips only, no engine
 
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
     alterationStats,
     backspaceStats,
+    chipOriginOf,
     chipsStats,
+    collectReplayProbe,
     compareModes,
     evaluateMode,
     extractEpisodes,
@@ -33,6 +43,7 @@ import {
     parseTrace,
     type EngineAdapter,
     type ModeEvaluation,
+    type NextWordItem,
     type ParseStats,
     type SuggestItem,
     type ParsedTrace,
@@ -56,12 +67,14 @@ interface Options {
     lang: string;
     label: string;
     recorded: boolean;
+    userWords: string | null;
+    chipsOut: string | null;
 }
 
 function parseArgs(): Options {
     const args = Bun.argv.slice(2);
     const values: Record<string, string> = {};
-    const allowed = new Set(["traces", "pack", "lib", "out", "lang", "label"]);
+    const allowed = new Set(["traces", "pack", "lib", "out", "lang", "label", "user-words", "chips-out"]);
     let recorded = false;
     for (let i = 0; i < args.length; i++) {
         const key = args[i]!;
@@ -81,6 +94,9 @@ function parseArgs(): Options {
         if (!values[required]) fail(`missing --${required}`);
     }
     if (!recorded && !values.lib) fail("missing --lib (required in replay mode; use --recorded for recorded chips only)");
+    if (recorded && (values["user-words"] !== undefined || values["chips-out"] !== undefined)) {
+        fail("--user-words and --chips-out require replay mode (remove --recorded)");
+    }
     const lang = values.lang ?? "es";
     if (!LANGS.has(lang)) fail(`unsupported --lang: ${lang} (expected es, en or ru)`);
     return {
@@ -91,6 +107,8 @@ function parseArgs(): Options {
         lang,
         label: values.label ?? `${basename(values.traces)}/${lang}`,
         recorded,
+        userWords: values["user-words"] ?? null,
+        chipsOut: values["chips-out"] ?? null,
     };
 }
 
@@ -113,6 +131,7 @@ interface ManifestJson {
 
 interface EngineHandle {
     adapter: EngineAdapter;
+    userAdd(word: string): number;
     close(): void;
     libSha256: string;
 }
@@ -150,6 +169,10 @@ function openEngine(libPath: string, packAbs: string): EngineHandle {
                 FFIType.ptr,
                 FFIType.u64,
             ],
+            returns: FFIType.i64,
+        },
+        teclado_blood_user_add: {
+            args: [FFIType.u64, FFIType.ptr, FFIType.u64],
             returns: FFIType.i64,
         },
         teclado_blood_close: { args: [FFIType.u64], returns: FFIType.void },
@@ -216,13 +239,14 @@ function openEngine(libPath: string, packAbs: string): EngineHandle {
                     text: fields[1]!,
                     score: Number(fields[2]!),
                     auto: fields[3] === "1",
+                    origin: chipOriginOf(origin),
                 });
             }
             return items;
         }
     }
 
-    function nextWords(prev: string, current: string): string[] {
+    function nextWords(prev: string, current: string): NextWordItem[] {
         const pb = encoder.encode(prev);
         const cb = encoder.encode(current);
         for (;;) {
@@ -244,21 +268,27 @@ function openEngine(libPath: string, packAbs: string): EngineHandle {
             if (rcN === 0) return [];
             if (rcN < 0) fail(`next_words rc=${rcN}`);
             const text = decoder.decode(outBuf.subarray(0, rcN));
-            const words: string[] = [];
+            const words: NextWordItem[] = [];
             for (const line of text.split("\n")) {
                 if (!line) continue;
                 const fields = line.split("\t");
                 if (fields.length !== 2) fail("bad next_words wire line");
                 const origin = fields[1]!;
                 if (origin !== "p" && origin !== "u" && origin !== "l") fail("bad next_words origin");
-                words.push(fields[0]!);
+                words.push({ text: fields[0]!, origin: chipOriginOf(origin) });
             }
             return words;
         }
     }
 
+    function userAdd(word: string): number {
+        const wb = encoder.encode(word);
+        if (wb.length === 0) return -1;
+        return Number(lib.symbols.teclado_blood_user_add(handle, ptr(wb), BigInt(wb.length)));
+    }
+
     const suggestCache = new Map<string, SuggestItem[]>();
-    const nextCache = new Map<string, string[]>();
+    const nextCache = new Map<string, NextWordItem[]>();
     const adapter: EngineAdapter = {
         suggestExCtx(word, prev1, prev2, maxEdits, wantCorrections) {
             const key = `${word}\u0000${prev1}\u0000${prev2}\u0000${maxEdits}\u0000${wantCorrections ? 1 : 0}`;
@@ -281,6 +311,7 @@ function openEngine(libPath: string, packAbs: string): EngineHandle {
     };
     return {
         adapter,
+        userAdd,
         libSha256: sha256Bytes(readFileSync(libPath)),
         close() {
             lib.symbols.teclado_blood_close(handle);
@@ -341,6 +372,40 @@ function main(): void {
     let engine: EngineHandle | null = null;
     try {
         if (!opts.recorded) engine = openEngine(opts.lib, packAbs);
+        let userWordsBlock: {
+            file: string;
+            sha256: string;
+            requested: number;
+            added: number;
+            noop: number;
+            rejected: number;
+        } | null = null;
+        if (engine !== null && opts.userWords !== null) {
+            const userWordsPath = resolve(opts.userWords);
+            if (!existsSync(userWordsPath)) fail(`missing user words file: ${opts.userWords}`);
+            const userWordsText = readFileSync(userWordsPath, "utf8");
+            let requested = 0;
+            let added = 0;
+            let noop = 0;
+            let rejected = 0;
+            for (const rawLine of userWordsText.split("\n")) {
+                const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+                if (line === "" || line.startsWith("#")) continue;
+                requested += 1;
+                const rc = engine.userAdd(line);
+                if (rc === 1) added += 1;
+                else if (rc === 0) noop += 1;
+                else rejected += 1;
+            }
+            userWordsBlock = {
+                file: basename(userWordsPath),
+                sha256: sha256Text(userWordsText),
+                requested,
+                added,
+                noop,
+                rejected,
+            };
+        }
         const extraction = extractEpisodes(parsed, rules.word_chars);
         const recordedEval = evaluateMode(extraction, "recorded", null);
         const replayEval = engine !== null ? evaluateMode(extraction, "replay", engine.adapter) : null;
@@ -426,10 +491,26 @@ function main(): void {
             alterations,
             false_positives: falsePositives,
             backspaces,
+            ...(userWordsBlock !== null ? { user_words: userWordsBlock } : {}),
         };
 
         mkdirSync(opts.outDir, { recursive: true });
         writeFileSync(join(opts.outDir, "metrics.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
+        if (opts.chipsOut !== null && engine !== null) {
+            const chipsPath = resolve(opts.chipsOut);
+            mkdirSync(dirname(chipsPath), { recursive: true });
+            const probe = {
+                schema_version: 1,
+                label: opts.label,
+                language: opts.lang,
+                trace_format: parsed.header.format,
+                pack: { id: manifest.id, version: manifest.version },
+                user_words: userWordsBlock,
+                episodes: collectReplayProbe(extraction, engine.adapter),
+            };
+            writeFileSync(chipsPath, JSON.stringify(probe, null, 2) + "\n", "utf8");
+            console.log(`chips: ${chipsPath}`);
+        }
 
         const md: string[] = [];
         md.push(`# Trace replay evaluation: ${opts.label} (${opts.lang})`);
@@ -440,6 +521,11 @@ function main(): void {
         md.push(
             `- Pack: ${report.pack.id} ${report.pack.version} (dir ${report.pack.dir}, manifest ${report.pack.manifest_sha256}, lexicon ${report.pack.lexicon_sha256}, ngrams ${report.pack.ngrams_sha256}, rules ${report.pack.rules_sha256})`,
         );
+        if (userWordsBlock !== null) {
+            md.push(
+                `- User words: ${userWordsBlock.file} sha256 ${userWordsBlock.sha256}; requested ${userWordsBlock.requested}, added ${userWordsBlock.added}, noop ${userWordsBlock.noop}, rejected ${userWordsBlock.rejected}`,
+            );
+        }
         md.push(
             `- Trace: ${report.trace.file} sha256 ${report.trace.sha256}; format ${report.trace.header.format}, app ${report.trace.header.app} (${report.trace.header.app_code}), api ${report.trace.header.android_api}, abi ${report.trace.header.abi}`,
         );

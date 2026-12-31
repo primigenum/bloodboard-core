@@ -60,6 +60,15 @@ priv fn user_lex_has_key(engine: Engine, key: str) -> bool {
     pos < engine.user_words.len() && engine.user_words[pos].key == key
 }
 
+/// Pack-or-user folded-key lookup; both layers can hold one folded key (user "cafe" vs pack "café").
+priv fn lex_has_key_any(engine: Engine, key: str) -> bool {
+    if lex_has_key(engine, key) { return true }
+    if engine.personalized && engine.user_words.len() > 0u64 {
+        return user_lex_has_key(engine, key)
+    }
+    false
+}
+
 priv fn sat_add_u64(a: u64, b: u64) -> u64 {
     if a > std.u64.MAX - b { std.u64.MAX } else { a + b }
 }
@@ -273,10 +282,10 @@ priv fn prune_one_learned(mut engine: Engine) {
     let _ = engine.learned.try_remove(victim)
 }
 
-/// Adds a user-dictionary word: `0` on add or no-op (already known by the pack or
-/// already present by folded key), `-1` on invalid/short/long tokens, the 2000-word
-/// cap or a disabled personalization layer. Each accepted word gets a frequency
-/// from its insertion index, so later additions outrank older siblings.
+/// Adds a user-dictionary word: `1` on insertion, `0` on no-op (already known by the
+/// pack or already present by folded key), `-1` on invalid/short/long tokens, the
+/// 2000-word cap or a disabled personalization layer. Each accepted word gets a
+/// frequency from its insertion index, so later additions outrank older siblings.
 pub fn Engine.user_add(mut engine: Engine, word: str) -> i64 {
     if !engine.personalized { return -1i64 }
     if !engine.rules.is_valid_token(word) { return -1i64 }
@@ -302,7 +311,7 @@ pub fn Engine.user_add(mut engine: Engine, word: str) -> i64 {
     let _ = engine.user_words.insert(pos, entry) ?? ()
     insert_user_prefix_index(mut engine, pos)
     engine.user_total_freq = sat_add_u64(engine.user_total_freq, freq)
-    0i64
+    1i64
 }
 
 /// Empties the user dictionary; local learning is untouched.
@@ -1020,10 +1029,12 @@ priv fn unigram_next(engine: Engine, limit: u64) -> Vec<PrefixCand> {
 /// `(prev, current)`, bigram `(current)` or `(prev)` and unigram probabilities with
 /// the `CTX_LAMBDA_*` weights and `CTX_SCORE_SCALE`; inactive orders drop out and the
 /// remaining weights are renormalized. Unknown or empty contexts fall back to the
-/// deterministic unigram list instead of returning empty. Origins resolve as user
-/// dictionary `u` (folded key in `user_words`), else pack `p` (pack context row or
-/// lexicon key); a learned-only row is `l` when neither a user key nor a pack source
-/// exists.
+/// deterministic unigram list instead of returning empty. With a user-dictionary context
+/// word and no pack context row, user words rank ahead of learned-only rows so local
+/// learning cannot hide the active user dictionary; a pack context row keeps the
+/// contextual ranking. Origins resolve as user dictionary `u` (folded key in
+/// `user_words`), else pack `p` (pack context row or lexicon key); a learned-only row
+/// is `l` when neither a user key nor a pack source exists.
 priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<PrefixCand> {
     let limit: u64 = engine.rules.max_suggestions
     if limit == 0u64 { return Vec.new() }
@@ -1045,9 +1056,11 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
     let cands: Vec<NextRankCand> = Vec.new()
     let t_tri: u64 = 0u64
     let t_big: u64 = 0u64
+    let pack_tri: u64 = 0u64
+    let pack_big: u64 = 0u64
     if cur_key.len() > 0u64 {
         if prev_key.len() > 0u64 {
-            let pack_tri: u64 = collect_next_top(ngrams, prev_key, cur_key, true, mut cands)
+            pack_tri = collect_next_top(ngrams, prev_key, cur_key, true, mut cands)
             let add_tri: u64 = if learned_on {
                 merge_learned_next(
                     learned, fold_rules, from_cps, prev_key, cur_key, true, pack_tri, mut cands,
@@ -1055,7 +1068,7 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
             } else { 0u64 }
             t_tri = sat_add_u64(pack_tri, add_tri)
         }
-        let pack_big: u64 = collect_next_top(ngrams, "", cur_key, false, mut cands)
+        pack_big = collect_next_top(ngrams, "", cur_key, false, mut cands)
         let add_big: u64 = if learned_on {
             merge_learned_next(
                 learned, fold_rules, from_cps, "", cur_key, false, pack_big, mut cands,
@@ -1063,17 +1076,20 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
         } else { 0u64 }
         t_big = sat_add_u64(pack_big, add_big)
     } else if prev_key.len() > 0u64 {
-        let pack_big2: u64 = collect_next_top(ngrams, "", prev_key, false, mut cands)
+        pack_big = collect_next_top(ngrams, "", prev_key, false, mut cands)
         let add_big2: u64 = if learned_on {
             merge_learned_next(
-                learned, fold_rules, from_cps, "", prev_key, false, pack_big2, mut cands,
+                learned, fold_rules, from_cps, "", prev_key, false, pack_big, mut cands,
             )
         } else { 0u64 }
-        t_big = sat_add_u64(pack_big2, add_big2)
+        t_big = sat_add_u64(pack_big, add_big2)
     }
     if t_tri == 0u64 && t_big == 0u64 {
         return unigram_next(engine, limit)
     }
+    let context_key: str = if cur_key.len() > 0u64 { cur_key.clone() } else { prev_key.clone() }
+    let user_context: bool = personalized && context_key.len() > 0u64
+        && user_lex_has_key(engine, context_key)
     // User words join the pool with zero context weight, so the existing unigram term
     // can surface them. Folded keys already offered by a context candidate are skipped
     // to avoid duplicate surfaces.
@@ -1146,6 +1162,46 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
             std.text.cmp(a.text, b.text)
         }
     })
+    // Learned-only context rows have no pack support behind a user context word:
+    // when they fill the whole visible strip (3 slots, capped by `limit`) and hide
+    // the user dictionary, promote the user words ahead of them.
+    if pack_tri == 0u64 && pack_big == 0u64 && user_context && user_words.len() > 0u64 {
+        let top_n: u64 = if limit < 3u64 { limit } else { 3u64 }
+        let shown: u64 = if ranked.len() < top_n { ranked.len() } else { top_n }
+        let has_user: bool = for i in 0u64..shown {
+            if ranked[i].origin == ORIGIN_USER { break true }
+        } else { false }
+        if !has_user {
+            let out: Vec<PrefixCand> = Vec.with_capacity(ranked.len())
+            let i: u64 = 0u64
+            while i < ranked.len() {
+                if ranked[i].origin == ORIGIN_USER {
+                    out.push(PrefixCand {
+                        text: ranked[i].text.clone(),
+                        score: ranked[i].score,
+                        freq: ranked[i].freq,
+                        user: ranked[i].user,
+                        origin: ranked[i].origin,
+                    })
+                }
+                i += 1u64
+            }
+            i = 0u64
+            while i < ranked.len() {
+                if ranked[i].origin != ORIGIN_USER {
+                    out.push(PrefixCand {
+                        text: ranked[i].text.clone(),
+                        score: ranked[i].score,
+                        freq: ranked[i].freq,
+                        user: ranked[i].user,
+                        origin: ranked[i].origin,
+                    })
+                }
+                i += 1u64
+            }
+            return out
+        }
+    }
     ranked
 }
 
@@ -1581,19 +1637,19 @@ priv fn bigram_weight(engine: Engine, cur: str, next: str) -> u64 {
     total
 }
 
-priv fn lex_best_surface(engine: Engine, key: str) -> Option<LexSurface> {
-    let pos: u64 = lower_bound_words(engine.words, key)
+priv fn lex_best_surface_words(engine: Engine, words: Vec<LexWord>, key: str) -> Option<LexSurface> {
+    let pos: u64 = lower_bound_words(words, key)
     let found: bool = false
     let best_freq: u64 = 0u64
     let best_word: str = ""
     let i: u64 = pos
-    while i < engine.words.len() && engine.words[i].key == key {
-        let better: bool = !found || engine.words[i].freq > best_freq
-            || (engine.words[i].freq == best_freq && engine.words[i].word < best_word)
+    while i < words.len() && words[i].key == key {
+        let better: bool = !found || words[i].freq > best_freq
+            || (words[i].freq == best_freq && words[i].word < best_word)
         if better {
             found = true
-            best_freq = engine.words[i].freq
-            best_word = engine.words[i].word.clone()
+            best_freq = words[i].freq
+            best_word = words[i].word.clone()
         }
         i += 1u64
     }
@@ -1604,18 +1660,34 @@ priv fn lex_best_surface(engine: Engine, key: str) -> Option<LexSurface> {
     }
 }
 
-/// Best lexicon surface for a folded split piece. When `typed` matches one of the
-/// lexicon surfaces under the piece's case, that surface wins so accents typed by
+/// Best surface across pack and active user lexicon; a folded key present in both layers yields the pack surface.
+priv fn lex_best_surface(engine: Engine, key: str) -> Option<LexSurface> {
+    let pack: Option<LexSurface> = lex_best_surface_words(engine, engine.words, key)
+    match pack {
+        Option.Some(m) => Option.Some(m),
+        Option.None => {
+            if engine.personalized && engine.user_words.len() > 0u64 {
+                lex_best_surface_words(engine, engine.user_words, key)
+            } else {
+                Option.None
+            }
+        }
+    }
+}
+
+/// Best surface for a folded split piece in one sorted lexicon. When `typed` matches
+/// one of the surfaces under the piece's case, that surface wins so accents typed by
 /// the user (and distinct ñ vs n keys) survive; otherwise the most frequent surface
 /// of the key is returned.
-priv fn lex_piece_surface(
+priv fn lex_piece_surface_words(
     engine: Engine,
+    words: Vec<LexWord>,
     key: str,
     typed: str,
     pattern: CasePattern,
     first: bool
 ) -> Option<LexSurface> {
-    let pos: u64 = lower_bound_words(engine.words, key)
+    let pos: u64 = lower_bound_words(words, key)
     let any_found: bool = false
     let any_freq: u64 = 0u64
     let any_word: str = ""
@@ -1623,9 +1695,9 @@ priv fn lex_piece_surface(
     let match_freq: u64 = 0u64
     let match_word: str = ""
     let i: u64 = pos
-    while i < engine.words.len() && engine.words[i].key == key {
-        let w: str = engine.words[i].word
-        let f: u64 = engine.words[i].freq
+    while i < words.len() && words[i].key == key {
+        let w: str = words[i].word
+        let f: u64 = words[i].freq
         let better_any: bool = !any_found || f > any_freq
             || (f == any_freq && w < any_word)
         if better_any {
@@ -1660,6 +1732,34 @@ priv fn lex_piece_surface(
         Option.Some(LexSurface { word: any_word, freq: any_freq })
     } else {
         Option.None
+    }
+}
+
+/// Best surface across the pack lexicon and the active user dictionary; a shared folded key yields the pack surface.
+priv fn lex_piece_surface(
+    engine: Engine,
+    key: str,
+    typed: str,
+    pattern: CasePattern,
+    first: bool
+) -> Option<LexSurface> {
+    let pack: Option<LexSurface> = lex_piece_surface_words(
+        engine,
+        engine.words,
+        key,
+        typed,
+        pattern,
+        first,
+    )
+    match pack {
+        Option.Some(m) => Option.Some(m),
+        Option.None => {
+            if engine.personalized && engine.user_words.len() > 0u64 {
+                lex_piece_surface_words(engine, engine.user_words, key, typed, pattern, first)
+            } else {
+                Option.None
+            }
+        }
     }
 }
 
@@ -1739,6 +1839,17 @@ priv fn collect_corrections(
         add_corr_candidate(mut out, word, text, freq, surface_ctx, 0u64, 0u64)
         i += 1u64
     }
+    let user_layer: bool = engine.personalized && engine.user_words.len() > 0u64
+    if user_layer {
+        let upos: u64 = lower_bound_user_words(engine, key)
+        let ui: u64 = upos
+        while ui < engine.user_words.len() && engine.user_words[ui].key == key {
+            let text: str = apply_input_case(engine, engine.user_words[ui].word, pattern)
+            let freq: u64 = engine.user_words[ui].freq
+            add_corr_candidate(mut out, word, text, freq, surface_ctx, 0u64, 0u64)
+            ui += 1u64
+        }
+    }
 
     // Missing first letter: prepend each folded alphabet scalar and look the key up.
     let key_scalars: Vec<u32> = decode_scalars(key)
@@ -1755,17 +1866,32 @@ priv fn collect_corrections(
             letter_cand.push(key_scalars[k])
         }
         let first_pos: u64 = lower_bound_words_cps(engine.words, letter_cand)
-        if first_pos >= engine.words.len() || !cps_eq_str(letter_cand, engine.words[first_pos].key) {
-            continue
+        if first_pos < engine.words.len() && cps_eq_str(letter_cand, engine.words[first_pos].key) {
+            let match_key: str = engine.words[first_pos].key
+            let ctx: u64 = candidate_context(engine, prev_key, match_key)
+            let j: u64 = first_pos
+            while j < engine.words.len() && cps_eq_str(letter_cand, engine.words[j].key) {
+                let text: str = apply_input_case(engine, engine.words[j].word, pattern)
+                let freq: u64 = engine.words[j].freq
+                add_corr_candidate(mut out, word, text, freq, ctx, 1u64, 1u64)
+                j += 1u64
+            }
         }
-        let match_key: str = engine.words[first_pos].key
-        let ctx: u64 = candidate_context(engine, prev_key, match_key)
-        let j: u64 = first_pos
-        while j < engine.words.len() && cps_eq_str(letter_cand, engine.words[j].key) {
-            let text: str = apply_input_case(engine, engine.words[j].word, pattern)
-            let freq: u64 = engine.words[j].freq
-            add_corr_candidate(mut out, word, text, freq, ctx, 1u64, 1u64)
-            j += 1u64
+        if user_layer {
+            let ufirst: u64 = lower_bound_words_cps(engine.user_words, letter_cand)
+            if ufirst < engine.user_words.len()
+                && cps_eq_str(letter_cand, engine.user_words[ufirst].key) {
+                let ukey: str = engine.user_words[ufirst].key
+                let uctx: u64 = candidate_context(engine, prev_key, ukey)
+                let uj: u64 = ufirst
+                while uj < engine.user_words.len()
+                    && cps_eq_str(letter_cand, engine.user_words[uj].key) {
+                    let text: str = apply_input_case(engine, engine.user_words[uj].word, pattern)
+                    let freq: u64 = engine.user_words[uj].freq
+                    add_corr_candidate(mut out, word, text, freq, uctx, 1u64, 1u64)
+                    uj += 1u64
+                }
+            }
         }
     }
 
@@ -1791,6 +1917,32 @@ priv fn collect_corrections(
         let text: str = apply_input_case(engine, w.word, pattern)
         let ctx: u64 = candidate_context(engine, prev_key, w.key)
         add_corr_candidate(mut out, word, text, w.freq, ctx, dist, dist)
+    }
+    // User words get the same length/distance pruning and edit cap as the pack.
+    if user_layer {
+        for w in engine.user_words {
+            let w_count: u64 = w.scalar_count
+            let diff: u64 = if w_count > key_count {
+                w_count - key_count
+            } else {
+                key_count - w_count
+            }
+            if diff > cap { continue }
+            decode_scalars_into(w.key, mut w_scalars)
+            let dist: u64 = match scalar_distance(
+                key_scalars.view_of(),
+                w_scalars.view_of(),
+                cap,
+                mut scratch,
+            ) {
+                .Some(d) => d,
+                .None => continue,
+            }
+            if dist == 0u64 { continue }
+            let text: str = apply_input_case(engine, w.word, pattern)
+            let ctx: u64 = candidate_context(engine, prev_key, w.key)
+            add_corr_candidate(mut out, word, text, w.freq, ctx, dist, dist)
+        }
     }
 
     out.sort_by(|a: CorrCand, b: CorrCand| -> Ordering {
@@ -1819,13 +1971,14 @@ priv fn ctx_cont_key_add(mut xs: Vec<CtxContKey>, key: str, weight: u64) {
     xs.push(CtxContKey { key: key.clone(), weight })
 }
 
-/// Contextual corrections for short unknown tokens (2-3 scalars): lexicon words at
-/// exactly one edit from the folded token that are real continuations of `prev1`
-/// (bigram) or `(prev2, prev1)` (trigram). Frequent lexicon words, user words and
-/// Mixed/invalid tokens are protected; rare lexicon keys below `freq3000` (for
-/// example the Greek letter `mu`, frequency 10) stay eligible so context can rescue
-/// them. Tokens with 4+ scalars keep `collect_corrections`, which already scans
-/// every lexicon key within the edit cap, non-prefix continuations included.
+/// Contextual corrections for short unknown tokens (2-3 scalars): pack and active
+/// user-dictionary words at exactly one edit from the folded token that are real
+/// continuations of `prev1` (bigram) or `(prev2, prev1)` (trigram). Frequent lexicon
+/// words, user words and Mixed/invalid tokens are protected; rare lexicon keys below
+/// `freq3000` (for example the Greek letter `mu`, frequency 10) stay eligible so
+/// context can rescue them. Tokens with 4+ scalars keep `collect_corrections`, which
+/// already scans every pack and user key within the edit cap, non-prefix
+/// continuations included.
 priv fn collect_ctx_short_corrections(
     engine: Engine,
     input: CtxShortInput,
@@ -1978,10 +2131,14 @@ priv fn lower_bound_words_cps(words: Vec<LexWord>, cps: Vec<u32>) -> u64 {
     lo
 }
 
-/// Looks up a folded lexicon key given as scalars, returning the best surface without
-/// materializing the candidate string (the one-edit split fallback probes hundreds).
-priv fn lex_neighbor_match(engine: Engine, cps: Vec<u32>) -> Option<SplitEditNeighbor> {
-    let words: Vec<LexWord> = engine.words
+/// Looks up a folded key given as scalars in one sorted lexicon, returning the best
+/// surface without materializing the candidate string (the one-edit split fallback
+/// probes hundreds).
+priv fn lex_neighbor_match_words(
+    engine: Engine,
+    words: Vec<LexWord>,
+    cps: Vec<u32>
+) -> Option<SplitEditNeighbor> {
     let pos: u64 = lower_bound_words_cps(words, cps)
     if pos >= words.len() || !cps_eq_str(cps, words[pos].key) {
         return Option.None
@@ -2007,6 +2164,21 @@ priv fn lex_neighbor_match(engine: Engine, cps: Vec<u32>) -> Option<SplitEditNei
         surface: best_word,
         freq: best_freq,
     })
+}
+
+/// Neighbor lookup across the pack lexicon and the active user dictionary.
+priv fn lex_neighbor_match(engine: Engine, cps: Vec<u32>) -> Option<SplitEditNeighbor> {
+    let pack: Option<SplitEditNeighbor> = lex_neighbor_match_words(engine, engine.words, cps)
+    match pack {
+        Option.Some(m) => Option.Some(m),
+        Option.None => {
+            if engine.personalized && engine.user_words.len() > 0u64 {
+                lex_neighbor_match_words(engine, engine.user_words, cps)
+            } else {
+                Option.None
+            }
+        }
+    }
 }
 
 priv fn split_edit_neighbor_add(
@@ -2112,8 +2284,8 @@ priv fn split_edit_candidates(
         if left_len < 2u64 || right_len < 2u64 { continue }
         let left_key: str = key[offsets[0u64]..offsets[b]].clone()
         let right_key: str = key[offsets[b]..offsets[n]].clone()
-        let left_exact: bool = lex_has_key(engine, left_key)
-        let right_exact: bool = lex_has_key(engine, right_key)
+        let left_exact: bool = lex_has_key_any(engine, left_key)
+        let right_exact: bool = lex_has_key_any(engine, right_key)
         // Both exact would have been an exact split; neither exact has no anchor.
         if left_exact == right_exact { continue }
         let approx_first: bool = right_exact

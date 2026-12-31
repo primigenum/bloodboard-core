@@ -99,16 +99,17 @@ skips only that mode.
 
 Measured 2026-12-27/28 for K25b with the Blood 0.0.23 toolchain (the K25b arm64
 prebuilt was produced with 0.0.21 + NDK r28c): `load`/`check` ok, tests 63/63 at
-K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 87/87), `lint` 0, eval
+K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 91/91), `lint` 0, eval
 285/285, exit code 0:
 
 - Blood gates: `load`, `check`, tests **63/63** at K25b (45 base + 10 K14 + 3 K22a
   + 5 K25b) and `lint` 0. K25d re-ran the gates on 2026-12-28 with Blood 0.0.23:
   tests **65/65** at K25d (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), `lint` 0,
-  eval 285/285 and `validate_packs.ts` 3 packs ok; the current suite is 87/87
-  (58 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d + 1 allocation budget + 8 properties),
-  including the compound-hyphen, user-dictionary prefix/ranking and `next_words`
-  personalization tests; see [`eval/predictions_k25d.md`](eval/predictions_k25d.md).
+  eval 285/285 and `validate_packs.ts` 3 packs ok; the current suite is 91/91
+  (62 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d + 1 allocation budget + 8 properties),
+  including the compound-hyphen, user-dictionary prefix/ranking, user `C`/`S` origin
+  and `next_words` personalization tests (plus the user-context promotion ahead of
+  learned-only rows); see [`eval/predictions_k25d.md`](eval/predictions_k25d.md).
 - Eval: **285/285** cases (ES **182/182** with `prefix` 20/20, `next_words` 18/18,
   `autocorrect` 24/24, `segment` 5/5, `suggest_ex` 71/71, `suggest_ex_ctx` 28/28
   and `phrases` 16/16; EN 55, RU 48), exit code 0. K21a adds 13 `suggest_ex` cases
@@ -176,8 +177,11 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 87/87), `lint` 0, eval
   unigrams (up to `max_suggestions`; active user words first by insertion weight desc
   then text asc, then one pack surface per folded key, frequency desc then text asc;
   empty only when `max_suggestions = 0`), giving `empty_rate` 0% on the
-  decontaminated ES/EN/RU heldout. While personalized, user-dictionary words join the
-  candidate pool with zero n-gram weight (folded duplicates skipped), so they compete
+  decontaminated ES/EN/RU heldout. With a user-dictionary context word and no pack
+  context rows, user words are promoted ahead of learned-only rows when the visible
+  strip (`min(3, max_suggestions)`) would show no user word. While personalized,
+  user-dictionary words join the candidate pool with zero n-gram weight (folded
+  duplicates skipped), so they compete
   through the unigram term. Learned rows fuse through `merge_learned_next`
   with a budget capped by the pack context total (effective weight
   `min(weight, remaining)`, at most `NEXT_MAX_ROWS` rows, saturated), so they cannot
@@ -198,7 +202,7 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 87/87), `lint` 0, eval
   (`min(learned, pack)`), so it amplifies a pack context but cannot invent one.
   Two Blood tests added (`history feeding policy replays deterministically`,
   `contextual P bounds learned rows and mass`), total 65/65 at K25d (current suite
-  87/87); the C ABI exports, header and `LearnedNgram` layout are unchanged (19 exported symbols). Personalized
+  91/91); the C ABI exports, header and `LearnedNgram` layout are unchanged (19 exported symbols). Personalized
   `next_words` with a 500-per-mille history improves EN top1 (+0.22 points) and
   slightly lowers ES (-0.57) and RU (-0.12); `autoBAD` stays at the clean baseline
   in all groups ES/EN/RU. Metrics, split hashes, `autoBAD` comparison and commands:
@@ -242,31 +246,38 @@ while the K25b reference artifacts were produced with 0.0.21/0.0.23) is not
 publicly distributed, so this repository's CI does not compile the core. Build
 outputs are not committed; the app repository ships the prebuilt
 `libteclado_blood.so` (arm64-v8a) used by the APK (Blood 0.0.27 arm64 build,
-465,264 bytes, SHA-256
-`5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`).
+468,016 bytes, SHA-256
+`9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`).
 
-Current artifacts (2026-12-30, Blood 0.0.27 + NDK r28c, reproducible byte for
+Current artifacts (2026-12-31, Blood 0.0.27 + NDK r28c, reproducible byte for
 byte):
 
-- Android arm64 `libteclado_blood.so`: 465,264 bytes, SHA-256
-  `5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`; the app
+- Android arm64 `libteclado_blood.so`: 468,016 bytes, SHA-256
+  `9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`; the app
   repository ships this prebuilt.
-- Host x86_64 `libteclado_blood_host.so`: 547,640 bytes, SHA-256
-  `0c24c0a0f0ee59b030dd860dddc47167b13ae7c85797307d82db2fa77d2cd53f`.
+- Host x86_64 `libteclado_blood_host.so`: 552,568 bytes, SHA-256
+  `dd4c2942d024b210a96f7569a7057a99d1a2905adb0de4d034c4ccbe35b24091`.
 - Generated header `teclado_blood.h`: 3444 bytes, SHA-256
   `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f` (unchanged
   since K22; includes `teclado_blood_suggest_ex`, `teclado_blood_suggest_ex_ctx`
   and the 6 K14 personalization exports; the app repository vendored
   `jni/teclado_blood.h` stays byte-identical; 19 exported symbols unchanged).
 
+Historical artifacts (2026-12-30, Blood 0.0.27 + NDK r28c; superseded by the
+2026-12-31 artifacts above): Android arm64 `libteclado_blood.so` 465,264 bytes,
+SHA-256 `5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`;
+host x86_64 `libteclado_blood_host.so` 547,640 bytes, SHA-256
+`0c24c0a0f0ee59b030dd860dddc47167b13ae7c85797307d82db2fa77d2cd53f`; same
+`teclado_blood.h` (3,444 bytes, 19 symbols).
+
 Gates for the current sources ran with Blood 0.0.27 (load/check ok, `test
-teclado_blood_core --frozen` 87/87, `lint` 0, eval 285/285; `validate_packs.ts`
-3 packs ok and `analyze_traces.test.ts` 35 pass) and rebuilds of the prebuilt
+teclado_blood_core --frozen` 91/91, `lint` 0, eval 285/285; `validate_packs.ts`
+3 packs ok and `analyze_traces.test.ts` 37 pass) and rebuilds of the prebuilt
 sources are byte-identical with the same packs and C ABI.
 Historical K25b reference
 artifacts measured 2026-12-27/28 (host build in `tb-k25/b/new/` and arm64 build
 in `tb-k25/b/arm/`, not regenerated into this repository's `build/`),
-superseded by the 2026-12-30 artifacts above:
+superseded by the 2026-12-31 artifacts above:
 
 - Android arm64 `libteclado_blood.so` (Blood 0.0.21, `#ecd70744`, NDK r28c):
   526240 bytes, SHA-256
@@ -285,7 +296,7 @@ Gates for K25b ran with Blood 0.0.23 (load/check ok, tests 63/63 at K25b, `lint`
 toolchains rebuilt the sources byte-identically (0.0.21 + NDK r28c arm64 and
 0.0.23 host) with the same packs and C ABI. K22 artifacts (arm64 `0bba37bb…`
 502048 bytes, host `268628c1…` 568160 bytes) and earlier K14/K21 artifacts are
-historical and superseded by the 2026-12-30 artifacts above; an arm64 build with
+historical and superseded by the 2026-12-31 artifacts above; an arm64 build with
 0.0.23 was not verified.
 
 With the toolchain installed:
@@ -426,9 +437,16 @@ accepted/ignored, alterations, backspaces and a false-positive proxy. By default
 it replays the app's engine calls (`suggest_ex_ctx` for `ForWord`, `next_words`
 for `ForNextWord` zero-letter states) against a host library and compares with
 the recorded chips; `--recorded` uses only the chips present in the trace (no
-engine). Outputs are deterministic and privacy-safe: `metrics.json` and
-`report.md` contain only counters, ratios, whitelisted labels, the user-supplied
-`--label` (emitted verbatim), input path basenames (`pack.dir`, `trace.file`,
+engine). Replay mode also accepts `--user-words <file>` (one word per line, blank
+lines and `#` comments skipped) to seed the user dictionary via
+`teclado_blood_user_add` before the replay; `metrics.json` then adds a
+privacy-safe `user_words` block (basename, SHA-256, requested/added/noop/rejected
+counts) and `report.md` one summary line, and `--chips-out <file>` writes the raw
+replay probe (every candidate and visible strip chip with its `origin` and slot)
+to that file only — keep it outside the repository, it is not privacy-safe.
+Outputs are deterministic and privacy-safe: `metrics.json` and `report.md`
+contain only counters, ratios, whitelisted labels, the user-supplied `--label`
+(emitted verbatim), input path basenames (`pack.dir`, `trace.file`,
 `harness.lib`) and SHA-256 hashes — never raw trace text — so real traces can be
 evaluated with `--out` pointing outside the repository. Details,
 definitions and synthetic results are in
@@ -439,6 +457,7 @@ lives under `eval/predictions/traces-synthetic/` and the versioned results under
 ```sh
 bun scripts/replay_traces.ts --traces eval/predictions/traces-synthetic/es/traces.jsonl --pack packs/es --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir>
 bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --out <dir> --recorded
+bun scripts/replay_traces.ts --traces <traces.jsonl> --pack packs/es --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir> --user-words <user_words.txt> --chips-out <dir>/chips.json
 ```
 
 `scripts/replay_traces_lib.ts` is the shared library module (no CLI) with the
