@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "en",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "layout": "qwerty_en",
   "license": "CC-BY-2.0-FR",
   "source": "Tatoeba eng_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
@@ -14,13 +14,13 @@
     },
     {
       "path": "lexicon.txt",
-      "size": 305464,
-      "sha256": "d70fb4862f25ff8f35481bc6dcdd43812fe5ec15b9f8b442916e4a6ff8ccf089"
+      "size": 363870,
+      "sha256": "a14dad57b3c75ccf4f39adc81d084ba62076f2039024019716e3ed47b2b0f2f2"
     },
     {
       "path": "ngrams.txt",
-      "size": 461450,
-      "sha256": "09a0e0b0fb5c699ef3bd5ad4593efff997542506d350c1237c5c5a63110d4c4a"
+      "size": 2097129,
+      "sha256": "cf7506aad0a5175a946a2edf0b68bfbf65f8122dbd8d501a235126502131beb2"
     }
   ]
 }

@@ -380,7 +380,7 @@ function main(): void {
     // Count occurrences of shipped-only heldout pairs in train.tsv using the same
     // run/mining rules as build_pack_data.ts. A pair with train_count < MIN_NGRAM_COUNT
     // could not have been mined from train, so its shipped row is direct heldout
-    // leakage; train_count >= MIN_NGRAM_COUNT is the 30000-row cap effect.
+    // leakage; train_count >= MIN_NGRAM_COUNT is the payload budget/pruning effect.
     const targetShippedOnlyKeys = new Set<string>();
     for (const key of bigram.shipped_only_pairs) targetShippedOnlyKeys.add(key);
     for (const key of trigram.shipped_only_pairs) targetShippedOnlyKeys.add(key);
@@ -444,7 +444,7 @@ function main(): void {
         });
         return {
             upper_bound_note:
-                "shipped_only_row_present is an upper bound: the train-only pack keeps 30000 mined rows, so pairs mined from train with count >= min count can still be absent from the pack",
+                "shipped_only_row_present is an upper bound: the train-only pack keeps only rows that fit its 2 MiB payload under the shared pruning rules, so pairs mined from train with count >= min count can still be absent from the pack",
             min_ngram_count: MIN_NGRAM_COUNT,
             shipped_only_unique_pairs: stats.shipped_only_pairs.size,
             shipped_only_occurrences: stats.shipped_only_row,
@@ -571,7 +571,7 @@ function main(): void {
         md.push(`- shipped-only rows matching heldout (upper bound): ${s.shipped_only_row_present} (${s.shipped_only_row_present_pct.toFixed(2)}%); unique: ${s.unique_shipped_only_pairs}`);
         const c = s.shipped_only_classification;
         md.push(`- direct leak from heldout (train_count < ${c.min_ngram_count}): ${c.direct_leak_unique_pairs} unique pairs, ${c.direct_leak_occurrences} occurrences (${c.direct_leak_occurrences_pct.toFixed(3)}%)`);
-        md.push(`- train_count >= ${c.min_ngram_count} (30000-row cap effect): ${c.truncation_cap_effect_unique_pairs} unique pairs, ${c.truncation_cap_effect_occurrences} occurrences (${c.truncation_cap_effect_occurrences_pct.toFixed(3)}%)`);
+        md.push(`- train_count >= ${c.min_ngram_count} (payload budget/pruning effect): ${c.truncation_cap_effect_unique_pairs} unique pairs, ${c.truncation_cap_effect_occurrences} occurrences (${c.truncation_cap_effect_occurrences_pct.toFixed(3)}%)`);
         if (c.direct_leak_samples.length > 0) {
             const samples = c.direct_leak_samples
                 .map((x) => `${x.context} -> ${x.next} (train_count=${x.train_count}, heldout=${x.heldout_occurrences})`)

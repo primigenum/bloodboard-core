@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "ru",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "layout": "jcyuken",
   "license": "CC-BY-2.0-FR",
   "source": "Tatoeba rus_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
@@ -14,13 +14,13 @@
     },
     {
       "path": "lexicon.txt",
-      "size": 511646,
-      "sha256": "320023c090d7c3c6d20e26963888596ceaca9cbc4084e186ddaa5e341b0cd801"
+      "size": 1104616,
+      "sha256": "b14d10df8d0515a2abf2ad72d8a6c5f08cb1f352096569bed3696a91f5b6733d"
     },
     {
       "path": "ngrams.txt",
-      "size": 742753,
-      "sha256": "1d5c11b9e9312dc0456170edd4a5d284131d03bfdbc2cb72fd250fbcc937cf07"
+      "size": 2097148,
+      "sha256": "bf2e8935e2a779853997bfd6000e1351778d7d9dc1d4c3f5739580d72c6fd5af"
     }
   ]
 }

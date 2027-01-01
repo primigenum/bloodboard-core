@@ -17,6 +17,14 @@ import { join, dirname } from "node:path";
 const MAX_WORD_FREQ = 1_000_000_000_000_000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+// Matches the engine's per-context candidate window (NEXT_MAX_ROWS in engine.blood,
+// collect_next_top): rows ranked beyond this per two-word context can never surface
+// as next-word candidates, so they are excluded from the payload instead of spending
+// the byte budget. One-word contexts also feed contextual prefix predictions
+// (ctx_collect), which scans every row of the context, so the pack caps them at
+// `maxRowsPerOneWordContext`; the per-pack cap bounds that scan and was picked from
+// heldout, typing-goal and latency measurements documented in PACK_FORMAT.md.
+const NGRAM_MAX_ROWS_PER_TWO_WORD_CONTEXT = 32;
 
 interface LexEntry {
     word: string;
@@ -43,9 +51,9 @@ interface PackConfig {
     ngramHeader: string;
     minWordCount: number;
     minNgramCount: number;
-    maxNgramEntries: number;
     maxWordLen: number;
     maxMinedWords: number;
+    maxRowsPerOneWordContext: number;
     allowedSingle: Set<string>;
     excludedWords: Set<string>;
     normalizeApostrophes: boolean;
@@ -83,9 +91,9 @@ const CONFIGS: Record<string, PackConfig> = {
         ngramHeader: ES_NGRAM_HEADER,
         minWordCount: 4,
         minNgramCount: 3,
-        maxNgramEntries: 135_000,
         maxWordLen: 32,
         maxMinedWords: Number.POSITIVE_INFINITY,
+        maxRowsPerOneWordContext: 1280,
         allowedSingle: new Set(["a", "e", "o", "u", "y"]),
         excludedWords: new Set<string>(),
         normalizeApostrophes: false,
@@ -133,9 +141,11 @@ const CONFIGS: Record<string, PackConfig> = {
             "# (CC BY 2.0 FR, https://tatoeba.org); curated contexts keep only their curated rows.\n",
         minWordCount: 4,
         minNgramCount: 3,
-        maxNgramEntries: 30_000,
         maxWordLen: 32,
-        maxMinedWords: 26_000,
+        // Effectively uncapped: since packs 0.2.0 the full Tatoeba lexicon at
+        // minWordCount 4 fits the byte budget, so no frequency cap trims it.
+        maxMinedWords: 400_000,
+        maxRowsPerOneWordContext: 192,
         allowedSingle: new Set(["a", "i"]),
         // Frequent missing-apostrophe spellings are left out of the mined lexicon so
         // autocorrection can restore the contraction instead of accepting the typo.
@@ -218,9 +228,11 @@ const CONFIGS: Record<string, PackConfig> = {
             "# (CC BY 2.0 FR, https://tatoeba.org); curated contexts keep only their curated rows.\n",
         minWordCount: 4,
         minNgramCount: 3,
-        maxNgramEntries: 30_000,
         maxWordLen: 32,
-        maxMinedWords: 26_000,
+        // Effectively uncapped: since packs 0.2.0 the full Tatoeba lexicon at
+        // minWordCount 4 fits the byte budget, so no frequency cap trims it.
+        maxMinedWords: 400_000,
+        maxRowsPerOneWordContext: 192,
         allowedSingle: new Set(["а", "в", "и", "к", "о", "с", "у", "я"]),
         excludedWords: new Set<string>(),
         normalizeApostrophes: false,
@@ -555,17 +567,48 @@ mined.sort((a, b) => {
     if (ctxCmp !== 0) return ctxCmp;
     return cmpText(a.next, b.next);
 });
-const minedLimited = mined.slice(0, config.maxNgramEntries);
+// Drop tail rows beyond each context's cap before spending bytes (two-word cap
+// fixed at NEXT_MAX_ROWS, one-word cap per pack).
+const rowsPerContext = new Map<string, number>();
+const keptByContextCap: MinedNgram[] = [];
+let prunedBeyondTwoWordCap = 0;
+let prunedBeyondOneWordCap = 0;
+for (const entry of mined) {
+    const isTwo = entry.context.includes(" ");
+    const cap = isTwo ? NGRAM_MAX_ROWS_PER_TWO_WORD_CONTEXT : config.maxRowsPerOneWordContext;
+    const seen = rowsPerContext.get(entry.context) ?? 0;
+    if (seen >= cap) {
+        if (isTwo) prunedBeyondTwoWordCap += 1;
+        else prunedBeyondOneWordCap += 1;
+        continue;
+    }
+    rowsPerContext.set(entry.context, seen + 1);
+    keptByContextCap.push(entry);
+}
+// Fill the ngrams payload up to the 2 MiB file limit in weight order (ties by
+// context/next), keeping curated rows untouched.
+const curatedLines: string[] = curatedNgrams.map(
+    (entry) => `${entry.context}\t${entry.next}\t${entry.weight}`,
+);
+const ngramRowBytes = (entry: NgramEntry): number =>
+    Buffer.byteLength(`${entry.context}\t${entry.next}\t${entry.weight}`, "utf8") + 1;
+let ngramBudgetUsed = Buffer.byteLength(config.ngramHeader, "utf8");
+for (const line of curatedLines) ngramBudgetUsed += Buffer.byteLength(line, "utf8") + 1;
+const minedLimited: MinedNgram[] = [];
+for (const entry of keptByContextCap) {
+    const bytes = ngramRowBytes(entry);
+    if (ngramBudgetUsed + bytes > MAX_FILE_BYTES) break;
+    ngramBudgetUsed += bytes;
+    minedLimited.push(entry);
+}
+const rowsSkippedByBudget = keptByContextCap.length - minedLimited.length;
 minedLimited.sort((a, b) => {
     const ctxCmp = cmpText(a.context, b.context);
     if (ctxCmp !== 0) return ctxCmp;
     return cmpText(a.next, b.next);
 });
 
-const ngramLines: string[] = [];
-for (const entry of curatedNgrams) {
-    ngramLines.push(`${entry.context}\t${entry.next}\t${entry.weight}`);
-}
+const ngramLines: string[] = curatedLines.slice();
 for (const entry of minedLimited) {
     ngramLines.push(`${entry.context}\t${entry.next}\t${entry.weight}`);
 }
@@ -603,7 +646,7 @@ console.log(`lexicon file: ${lexBytes} bytes (limit ${MAX_FILE_BYTES})`);
 console.log(`ngram raw contexts: ${ngramCounts.size}; skipped curated-context rows: ${skippedCuratedContexts}`);
 for (const line of thresholdCounts) console.log(`ngram threshold table: ${line}`);
 console.log(
-    `ngrams: curated ${curatedNgrams.length}, mined ${minedLimited.length} (candidates ${mined.length}, max ${config.maxNgramEntries}), total ${ngramLines.length}`,
+    `ngrams: curated ${curatedNgrams.length}, mined ${minedLimited.length} (candidates ${mined.length}, pruned beyond ${NGRAM_MAX_ROWS_PER_TWO_WORD_CONTEXT}/two-word-context ${prunedBeyondTwoWordCap}, beyond ${config.maxRowsPerOneWordContext}/one-word-context ${prunedBeyondOneWordCap}, skipped by byte budget ${rowsSkippedByBudget}), total ${ngramLines.length}`,
 );
 console.log(`ngrams file: ${ngramBytes} bytes (limit ${MAX_FILE_BYTES})`);
 

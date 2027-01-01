@@ -4,7 +4,7 @@ test "real spanish pack loads with a valid manifest and measured size" {
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/es")?
         assert manifest_id(engine) == "es"
-        assert manifest_version(engine) == "0.2.3"
+        assert manifest_version(engine) == "0.2.4"
         assert manifest_layout(engine) == "qwerty_es"
         assert engine_word_count(engine) >= 20000u64
         assert engine_ngram_count(engine) >= 5000u64
@@ -16,7 +16,7 @@ test "real pack manifest lists only data files and not itself" {
         let text: str = std.sys.Fs.read_text("packs/es/manifest.json")?
         let raw: Manifest = std.json.decode<Manifest>(text)?
         assert raw.schema_version == 1u64
-        assert raw.id == "es" && raw.version == "0.2.3"
+        assert raw.id == "es" && raw.version == "0.2.4"
         assert raw.layout == "qwerty_es"
         assert raw.license == "CC-BY-2.0-FR"
         assert raw.files.len() == 3u64
@@ -163,7 +163,7 @@ test "real english pack loads and keeps apostrophe contractions" {
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/en")?
         assert manifest_id(engine) == "en"
-        assert manifest_version(engine) == "0.1.0"
+        assert manifest_version(engine) == "0.2.0"
         assert manifest_layout(engine) == "qwerty_en"
         assert engine_word_count(engine) >= 20000u64
         assert engine_ngram_count(engine) >= 15000u64
@@ -196,7 +196,7 @@ test "real russian pack loads and keeps yo distinct from ye" {
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/ru")?
         assert manifest_id(engine) == "ru"
-        assert manifest_version(engine) == "0.1.0"
+        assert manifest_version(engine) == "0.2.0"
         assert manifest_layout(engine) == "jcyuken"
         assert engine_word_count(engine) >= 20000u64
         assert engine_ngram_count(engine) >= 15000u64
@@ -230,7 +230,7 @@ test "real english and russian manifests list only data files" {
         let en_text: str = std.sys.Fs.read_text("packs/en/manifest.json")?
         let en_raw: Manifest = std.json.decode<Manifest>(en_text)?
         assert en_raw.schema_version == 1u64
-        assert en_raw.id == "en" && en_raw.version == "0.1.0"
+        assert en_raw.id == "en" && en_raw.version == "0.2.0"
         assert en_raw.layout == "qwerty_en"
         assert en_raw.license == "CC-BY-2.0-FR"
         assert en_raw.files.len() == 3u64
@@ -240,7 +240,7 @@ test "real english and russian manifests list only data files" {
         let ru_text: str = std.sys.Fs.read_text("packs/ru/manifest.json")?
         let ru_raw: Manifest = std.json.decode<Manifest>(ru_text)?
         assert ru_raw.schema_version == 1u64
-        assert ru_raw.id == "ru" && ru_raw.version == "0.1.0"
+        assert ru_raw.id == "ru" && ru_raw.version == "0.2.0"
         assert ru_raw.layout == "jcyuken"
         assert ru_raw.license == "CC-BY-2.0-FR"
         assert ru_raw.files.len() == 3u64

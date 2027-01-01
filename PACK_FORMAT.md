@@ -27,7 +27,7 @@ packs/es/
 ```
 
 The pack `.zip` places these files at its root (`manifest.json`, `rules.json`, `lexicon.txt`,
-`ngrams.txt`); no directory prefix and no extra files are inside the 0.2.3 ES archive.
+`ngrams.txt`); no directory prefix and no extra files are inside the current ES archive.
 
 ### manifest.json
 
@@ -35,7 +35,7 @@ The pack `.zip` places these files at its root (`manifest.json`, `rules.json`, `
 {
   "schema_version": 1,
   "id": "es",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "layout": "qwerty_es",
   "license": "CC-BY-2.0-FR",
   "source": "Tatoeba spa_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
@@ -43,7 +43,7 @@ The pack `.zip` places these files at its root (`manifest.json`, `rules.json`, `
   "files": [
     {"path": "rules.json", "size": 2422, "sha256": "324cad9d62d3b93461b83e6291a429176efdb1a12ca0004b49b30d12b91714b5"},
     {"path": "lexicon.txt", "size": 302352, "sha256": "85030db7c4afa922c4ffe962415d1be2ec04772d26f554f04f1ec46a0cbcdbed"},
-    {"path": "ngrams.txt", "size": 2096687, "sha256": "3d71f2cd94e038607ab4eb4c51c1e0ee43aecf6a3314501e0673e8ecbfac28f1"}
+    {"path": "ngrams.txt", "size": 2097147, "sha256": "c0a9a69f779bd18bf4d7166bb460c664a5e0e72af94dd7ff388d078d3856f5a5"}
   ]
 }
 ```
@@ -63,7 +63,7 @@ Validation rules (`Engine.load`):
 **A file never contains its own `sha256`.** In particular `manifest.json` does not list itself in
 `files[]` (and the engine rejects `manifest.json` as a listed path). The size and SHA-256 of the pack
 `.zip` (and therefore of the archive that contains `manifest.json`) live outside the pack, in
-`build/packs/es-0.2.3.json` and in the embedded `catalog.json` of the app. This avoids a
+`build/packs/es-0.2.4.json` and in the embedded `catalog.json` of the app. This avoids a
 circular hash dependency.
 
 ### rules.json
@@ -74,7 +74,7 @@ All fields are required for schema 1. Arrays that carry replacement pairs use `{
 | --- | --- |
 | `schema_version` | Must be `1`. |
 | `word_chars` | Allowed word scalars. Upper forms are accepted through `upper`. `is_valid_token` accepts a non-empty token whose scalars are all a `word_char` (or its accepted upper form) or an internal `-` (U+002D) strictly between two word scalars: no leading, trailing or consecutive `-`, and several internal hyphens are allowed (`deep-research`, `a-b-c`). `-` is not a word scalar in the three shipped packs, which exclude it from `word_chars`, so `is_word_char` and `alphabet` omit it; the same token rule applies to lexicon tokens, n-gram tokens, `user_add` and `learn`; invalid inputs such as `deep-`, `--` or `-research` emit no `suggest_ex`/`suggest_ex_ctx` candidates. `=` (U+003D) is rejected because it is the reserved `suggest` wire header marker. ES uses `a-z` plus `ñ` and accented vowels (`áéíóúü`); EN uses `a-z` plus `'`; RU uses the full lowercase Cyrillic alphabet including `ё`, `ъ`, `ь` and `й`. |
-| `fold` | Scalar-to-string folding table applied one Unicode scalar at a time. Unmapped scalars pass through. Used for case folding and diacritic folding (ES 0.2.3 maps uppercase to lowercase and accents/umlaut to plain vowels but keeps `ñ`/`Ñ` folded to `ñ`, distinct from `n`; EN maps `A-Z` to `a-z` and `’` to `'`; RU maps uppercase Cyrillic `А-Я` and `Ё` to lowercase, keeping `ё` distinct from `е`). Each `from` must be exactly one scalar; `to` must be non-empty. |
+| `fold` | Scalar-to-string folding table applied one Unicode scalar at a time. Unmapped scalars pass through. Used for case folding and diacritic folding (ES 0.2.4 maps uppercase to lowercase and accents/umlaut to plain vowels but keeps `ñ`/`Ñ` folded to `ñ`, distinct from `n`; EN maps `A-Z` to `a-z` and `’` to `'`; RU maps uppercase Cyrillic `А-Я` and `Ё` to lowercase, keeping `ё` distinct from `е`). Each `from` must be exactly one scalar; `to` must be non-empty. |
 | `prefix_fold` | Optional list (default empty, so older packs remain valid) applied only when matching prefix candidates, after `fold`. ES maps `ñ` to `n` here so typing `manan` still reaches `mañana` while exact corrections keep `ñ` distinct. Same `{from, to}` shape and validation as `fold`. |
 | `upper` | Lowercase-to-uppercase scalar table. Defines case detection (`Lower`, `Capitalized`, `Upper`, `Mixed`) and the uppercase applied to suggestions/corrections. Each `from` and `to` must be one scalar; `to` cannot be `=` (reserved `suggest` header marker). |
 | `accept_capitalized` | If true, `is_known` also accepts the capitalized form of a lexicon word. |
@@ -98,7 +98,7 @@ word<TAB>frequency
   exact word the highest frequency wins. Entries are stored sorted by folded key, then word, and looked
   up with binary search.
 
-The ES pack `lexicon.txt` (0.2.3) has 25,509 unique words (302,352 bytes): the 1,100 manually curated
+The ES pack `lexicon.txt` (0.2.4) has 25,509 unique words (302,352 bytes): the 1,100 manually curated
 BloodBoard words, 3 curated supplement words (`transcripción`, `transcripciones`,
 `transcribir`; the Tatoeba export contains no `transcrip-` token), and 24,406 forms mined from the Tatoeba Spanish
 sentences export (`spa_sentences.tsv.bz2`, 444,524 sentences, 3,238,321 tokens; CC BY 2.0 FR). Keeping
@@ -110,20 +110,22 @@ single-letter words other than `a`, `e`, `o`, `u`, `y` are dropped). The generat
 reproducible from the curated snapshots `scripts/es_curated_lexicon.txt` and
 `scripts/es_curated_ngrams.txt`.
 
-The EN pack `lexicon.txt` (0.1.0) has 26,207 unique words (305,464 bytes): 207 curated BloodBoard
+The EN pack `lexicon.txt` (0.2.0) has 31,383 unique words (363,870 bytes): 207 curated BloodBoard
 words (function words, conversation/technology terms and contractions such as `don't`, `it's`,
-`i'm`, `can't`, `won't`, `you're`) plus 26,000 forms mined from the Tatoeba English export
-(`eng_sentences.tsv.bz2`, 2,043,615 sentences, 15,780,247 tokens; CC BY 2.0 FR), capped to the
-26,000 most frequent mined forms (5,176 lower-frequency forms skipped after the cap). Lowercase-only
-surface counting is kept, `'` is a word character, curly `’` is normalized to `'` while mining, and
-common missing-apostrophe spellings (`dont`, `cant`, `wont`, `im`, `doesnt`, ...) are excluded so
-autocorrection can restore the contraction. Single-letter words `a` and `i` are allowed.
+`i'm`, `can't`, `won't`, `you're`) plus 31,176 forms mined from the Tatoeba English export
+(`eng_sentences.tsv.bz2`, 2,043,615 sentences, 15,780,247 tokens; CC BY 2.0 FR), with no
+effective mining cap (the `maxMinedWords` guard is 400,000 since 0.2.0; 27,662 lower-frequency
+surfaces are dropped by the `minWordCount = 4` threshold). Lowercase-only surface counting is kept,
+`'` is a word character, curly `’` is normalized to `'` while mining, and common missing-apostrophe
+spellings (`dont`, `cant`, `wont`, `im`, `doesnt`, ...) are excluded so autocorrection can restore
+the contraction. Single-letter words `a` and `i` are allowed.
 
-The RU pack `lexicon.txt` (0.1.0) has 26,152 unique words (511,646 bytes): 152 curated BloodBoard
-words (function words, single letters `в`, `и`, `с`, `к`, `о`, `у`, `я`, conversation/technology
-terms and `ё` forms such as `всё`, `ещё`, `её`, `идёт`) plus 26,000 forms mined from the Tatoeba
-Russian export (`rus_sentences.tsv.bz2`, 1,246,798 sentences, 7,127,395 tokens; CC BY 2.0 FR),
-capped to the 26,000 most frequent mined forms (29,209 skipped after the cap). Single-letter words
+The RU pack `lexicon.txt` (0.2.0) has 55,361 unique words (1,104,616 bytes): 152 curated
+BloodBoard words (function words, single letters `в`, `и`, `с`, `к`, `о`, `у`, `я`,
+conversation/technology terms and `ё` forms such as `всё`, `ещё`, `её`, `идёт`) plus 55,209 forms
+mined from the Tatoeba Russian export (`rus_sentences.tsv.bz2`, 1,246,798 sentences, 7,127,395
+tokens; CC BY 2.0 FR), with no effective mining cap (the `maxMinedWords` guard is 400,000 since
+0.2.0; 90,036 lower-frequency surfaces are dropped by `minWordCount = 4`). Single-letter words
 `а`, `в`, `и`, `к`, `о`, `с`, `у`, `я` are allowed.
 
 All three packs are generated by the per-pack builder; `<pack>` is `es`, `en` or `ru`, the
@@ -162,10 +164,13 @@ context<TAB>next<TAB>weight
      context, not only the truncated top rows.
   3. Candidates are ranked by deterministic linear interpolation of trigram, bigram and unigram
      probabilities with `CTX_LAMBDA_TRIGRAM = 0.65`, `CTX_LAMBDA_BIGRAM = 0.25`,
-     `CTX_LAMBDA_UNIGRAM = 0.10` and `CTX_SCORE_SCALE = 1e9` (the constants used by
-     `Engine.suggest_ex_ctx`): `score = round(1e9 * (λ3·w3/T3 + λ2·w2/T2 + λ1·freq/total) / active)`,
-     where `active` is the sum of the lambdas of the orders with rows (missing orders renormalize
-     away), `freq` is the maximum folded-lexicon frequency of the candidate surface (including user
+     `CTX_LAMBDA_UNIGRAM = 0.10` and `CTX_SCORE_SCALE = 1e9`; when the trigram context has no
+     rows, the bigram and unigram terms use `NEXT_BIGRAM_ONLY_LAMBDA_BIGRAM = 0.18` and
+     `NEXT_BIGRAM_ONLY_LAMBDA_UNIGRAM = 0.04`:
+     `score = round(1e9 * (λ3·w3/T3 + λ2·w2/T2 + λ1·freq/total) / active)`,
+     where `active` is the sum of the weights of the orders with rows (missing orders renormalize
+     away; the unigram-only context yields the same normalized score as the default weights),
+     `freq` is the maximum folded-lexicon frequency of the candidate surface (including user
      words while personalized) and `total` is the lexicon frequency sum (plus `user_total_freq` while
      personalized). While personalized with a non-empty user dictionary, each user word whose folded
      key is not already offered by a context candidate joins the pool with trigram and bigram weights
@@ -196,19 +201,34 @@ context<TAB>next<TAB>weight
      (including accepted case/plural forms) and returns `0` as a no-op, so a folded-key collision
      between the layers resolves to `u`.
 
-The ES pack `ngrams.txt` (0.2.3) contains 135,081 entries (2,096,687 bytes): the 81 curated entries
-(the 75 earlier rows plus the 6 curated `hola`/`hola que` rows) plus 135,000 entries mined from the
-same Tatoeba export (count `>= 3`, top 135,000 by weight out of 224,569 candidates; two-word and
-one-word folded contexts; 6,378 contexts already in the curated set were skipped). The EN pack (0.1.0) contains 30,049 entries (461,450 bytes): 49 curated
-plus 30,000 mined (832,908 candidates with count `>= 3`). The RU pack (0.1.0) contains 30,043 entries
-(742,753 bytes): 43 curated plus 30,000 mined (450,420 candidates with count `>= 3`). Mined rows for
-contexts already present in the curated set are skipped so the curated next-word behavior is
-preserved. All three packs are generated by `scripts/build_pack_data.ts`; that script writes only
-`lexicon.txt` and `ngrams.txt` (manifest, zip and `build/packs/<id>-<version>.json` are assembled
-separately) and refuses to write anything, exiting non-zero, when a payload would exceed 2 MiB or the
-pair would exceed 4 MiB. The total payload (rules + lexicon + n-grams) of every
-pack stays within the 2 MiB per-file and 4 MiB total caps (ES 2,401,461 B,
-EN 768,721 B, RU 1,256,632 B).
+The ES pack `ngrams.txt` (0.2.4) contains 134,542 entries (2,097,147 bytes): the 81 curated entries
+(the 75 earlier rows plus the 6 curated `hola`/`hola que` rows) plus 134,461 entries mined from the
+same Tatoeba export (count `>= 3`, 224,569 candidates; 6,378 contexts already in the curated set
+were skipped; 14,199 two-word rows ranked beyond 32 per context and 7,434 one-word rows beyond
+1,280 per context were pruned, and 68,475 rows did not fit the remaining byte budget). The EN pack
+(0.2.0) contains 129,779 entries (2,097,129 bytes): 49 curated plus 129,730 mined (837,914
+candidates with count `>= 3`; 103,262 two-word rows beyond 32 per context and 100,655 one-word rows
+beyond 192 per context pruned; 504,267 rows skipped by the byte budget). The RU pack (0.2.0)
+contains 78,152 entries (2,097,148 bytes): 43 curated plus 78,109 mined (480,964 candidates with
+count `>= 3`; 34,110 two-word rows beyond 32 per context and 65,976 one-word rows beyond 192 per
+context pruned; 302,769 rows skipped by the byte budget). Mined rows for contexts already present
+in the curated set are skipped so the curated next-word behavior is preserved. Rows are ranked by
+weight descending (ties by context then next); two-word contexts keep at most the top 32 rows
+(`NEXT_MAX_ROWS` in the engine), which are the only rows the next-word candidate window can
+surface. One-word contexts also feed contextual prefix predictions (`ctx_collect`), whose
+`collect_next` scan walks every row of the context, so they are capped too: 1,280 rows for ES and
+192 rows for EN/RU (`maxRowsPerOneWordContext` in `scripts/build_pack_data.ts`). The caps were
+chosen from heldout, typing-goal and latency measurements: heldout next-word top1 (bigram/trigram)
+is ES 12.27/15.80, EN 11.13/14.19 and RU 10.26/12.79 (was 12.21/15.62, 10.14/11.60 and 9.30/10.62),
+the default typing-goal actions improve or stay flat in every strategy and language, ES unseen-text
+B stays within the 0.5% tolerance (-0.26% `next_word`, +0.39% `prefix`, +0.37% `greedy` against the
+previous pack), and host `suggest_ex_ctx` p95 drops (empty scenario: ES short-prefix typing 2.49 ms
+-> 1.43 ms, EN 1.26 -> 0.44 ms, RU 0.66 -> 0.53 ms). When the 2 MiB payload is full, the remaining
+rows are skipped. All three packs are generated by `scripts/build_pack_data.ts`; that script writes
+only `lexicon.txt` and `ngrams.txt` (manifest, zip and `build/packs/<id>-<version>.json` are
+assembled separately) and refuses to write anything, exiting non-zero, when a payload would exceed
+2 MiB or the pair would exceed 4 MiB. The total payload (rules + lexicon + n-grams) of every pack
+stays within the 2 MiB per-file and 4 MiB total caps (ES 2,401,921 B, EN 2,404,419 B, RU 2,611,015 B).
 
 ## Engine behaviour (Blood API)
 
@@ -229,7 +249,7 @@ EN 768,721 B, RU 1,256,632 B).
   the remaining candidates by frequency. Ties use UTF-8 byte length ascending, then lexicographic order;
   prefixes without a prioritized exact word keep the same frequency-first ranking. Matching also
   compares the `prefix_fold`-folded prefix against each key's `prefix_fold` form, so ES `manan`
-  reaches `mañana` while `fold` keeps `ñ` distinct. With `packs/es` 0.2.3 this yields
+  reaches `mañana` while `fold` keeps `ñ` distinct. With `packs/es` 0.2.4 this yields
   `a` -> `a, al, año`, `va` -> `va, vale, vas`, `van` -> `van, vano`, `ah` -> `ah, ahí, ahora`,
   and keeps `rap` -> `rápido, rápida, rápidamente`; small packs without a frequent exact word (for
   example the mini-pack `ca`) keep frequency order.
@@ -281,9 +301,17 @@ EN 768,721 B, RU 1,256,632 B).
     folded-key surface restorations (accents/umlaut, `rank_cost` 0), (b) missing first letter: prepend
     each unique folded `word_chars` scalar to the folded key and look it up (`rank_cost` 1), and
     (c) bounded OSA over folded lexicon keys up to the capped distance (`rank_cost` = distance).
-    Each lookup and the OSA scan cover the pack lexicon and, while personalized with a non-empty
-    dictionary, the sorted `user_words` (binary search for (a)/(b), scalar-count length pruning for
-    (c)); user surfaces get the input case applied like pack surfaces.
+    Pack candidates are pre-selected by an in-memory deletion-variant index built at
+    `Engine.load` (pack format unchanged): every distinct folded key registers its zero-, one- and
+    two-deletion variants as `(variant scalar length, 32-bit rolling hash, first word index)`
+    entries sorted by that tuple and grouped by variant length (8 bytes per entry, about 1 + m +
+    m*(m-1)/2 entries for a key of m scalars; ~7.4 MB for a 26k-word pack, ~17.5 MB for the 55k-word
+    full RU trial). A probe hashes its own variants and binary-searches only the buckets at
+    `len`, `len - 1` and `len - 2` (empty buckets are skipped, keys above 255 scalars register no
+    variants), then verifies each candidate with the exact OSA distance, so probe cost does not
+    grow with lexicon size. While personalized with a non-empty dictionary the scan covers the
+    sorted `user_words` (binary search for (a)/(b), scalar-count length pruning for (c)); user
+    surfaces get the input case applied like pack surfaces.
     Rank order is `rank_cost`, frequency descending, previous-word bigram weight descending, then
     lexicographic text; `ctx` is the bigram weight of `(fold(prev), candidate_key)` when `prev` is
     non-empty. Input case pattern (`Lower`/`Capitalized`/`Upper`) is applied to candidate surfaces.
@@ -363,7 +391,7 @@ EN 768,721 B, RU 1,256,632 B).
     discards all short `C` (no guessing). These chips are always `auto = false`, even with
     `want_autocorrect = 1`; their score is `(100 - rc) * 1e12 + min(ctx, 999999) * 1000 +
     min(freq, 999)` with `rc = min(rank_cost, 99)` (here `rc = 1`). Legacy `suggest_ex` is unchanged:
-    it never emits these `C` and still requires 4+ scalars. With `packs/es` 0.2.3:
+    it never emits these `C` and still requires 4+ scalars. With `packs/es` 0.2.4:
     `suggest_ex_ctx("tsl", "que", "hola", 1, false)` -> `C tal` (single chip, `auto = 0`);
     `Tsl` -> `Tal`; `qe` after `por` -> `que`; `mu` after `es` -> `muy`; `boy` after `me` -> `voy`;
     real exception `boy` after `yo` -> `C = [soy, voy]` (`yo soy` 414 > `yo voy` 62 in the corpus);
@@ -388,9 +416,9 @@ EN 768,721 B, RU 1,256,632 B).
     `predict_folded`) instead of relying on the capped `predict_folded` list; matching surfaces get the
     input case pattern and are added with trigram/bigram weights `0` only when absent (existing
     surfaces keep their context weights).
-  - Score (deterministic interpolation, constants `CTX_LAMBDA_*` and `CTX_SCORE_SCALE`):
-    `p = (λ3·I3·p3 + λ2·I2·p2 + λ1·p1) / (λ3·I3 + λ2·I2 + λ1)` with `λ3 = 0.65`, `λ2 = 0.25`,
-    `λ1 = 0.10`; `p3 = w3 / T3` when the trigram context total `T3 > 0` (`I3 = 1`, else 0),
+  - Score (deterministic interpolation, constants `PREFIX_LAMBDA_*` and `CTX_SCORE_SCALE`):
+    `p = (λ3·I3·p3 + λ2·I2·p2 + λ1·p1) / (λ3·I3 + λ2·I2 + λ1)` with `λ3 = 0.75`, `λ2 = 0.20`,
+    `λ1 = 0.05`; `p3 = w3 / T3` when the trigram context total `T3 > 0` (`I3 = 1`, else 0),
     `p2 = w2 / T2` when the bigram total `T2 > 0` (`I2 = 1`, else 0), and
     `p1 = lex_max_freq(fold(text)) / total_freq` (`total_freq` is the sum of lexicon frequencies,
     plus `user_total_freq` while personalized; user words are included in `lex_max_freq` while
@@ -401,12 +429,15 @@ EN 768,721 B, RU 1,256,632 B).
     missing `P` frequency surface contributes 0. `score = round(1e9 * p)` (non-negative `i64`).
   - Rank order is score desc, frequency desc, text ascending, truncated to 10 `P`, except that,
     for a non-empty folded prefix, user-dictionary words matching it are emitted before pack
-    candidates (stable partition of that order, same 10 cap; see "Personal dictionary and local
-    learning"). Contextual
+    candidates when they pass `ctx_user_prefix_match` (prefix of at least `USER_PREFIX_MIN_PLEN = 2`
+    scalars and user word of at least `USER_PREFIX_MIN_WLEN = 10` scalars; stable partition of that
+    order, same 10 cap; see "Personal dictionary and local learning"). Shorter or one-key matches
+    were hiding the expected pack completion on new text, so they keep their score rank.
+    Contextual
     candidates outside the frequency top-10 can enter the list. A `prev1` with no n-gram rows
     renormalizes to the unigram term (frequency ranking); because that path skips the exact-word/
     short-extension ordering applied by `predict`, an unknown `prev1` can reorder short prefixes
-    compared with `predict` without emptying the list. With `packs/es` 0.2.3:
+    compared with `predict` without emptying the list. With `packs/es` 0.2.4:
     `suggest_ex_ctx("t", "que", "", ...)` ranks `te`, `tú`, ... and includes `tal` (old top was
     `también`); `q` after `por` ranks `qué` first; `q` after `hola` ranks `qué`, `que` (curated
     `hola` rows); `Q` after `hola` ranks `QUÉ`, `QUE`; `t` after `("hola", "que")` ranks `tal`;
@@ -441,6 +472,10 @@ Limits and constants (`src/pack.blood`):
 | `MAX_LEARNED_ROWS` | `10000` | Maximum learned rows; a new row prunes one existing row first. |
 | `MAX_LEARNED_WEIGHT` | `1_000_000_000_000` | Saturation ceiling for a learned row weight. |
 | `MAX_LEARN_DELTA` | `1_000_000` | Maximum accepted `delta` (valid range `1..=1_000_000`). |
+| `LEARNED_NEXT_SHARE_PCT` | `100` | `next_words` learned budget per pack context (`pack_total * pct / 100`); `MAX_LEARNED_WEIGHT` when the pack has no rows for the context. |
+| `LEARNED_P_SHARE_PCT` | `4` | `collect_next` learned budget per pack context (`pack_total * pct / 100`) for the contextual `P`/`C` path; `MAX_LEARNED_WEIGHT` when the pack has no rows for the context. |
+| `USER_PREFIX_MIN_PLEN` | `2` | Minimum typed scalars of the folded prefix for user-word promotion in contextual `P` (`ctx_user_prefix_match`). |
+| `USER_PREFIX_MIN_WLEN` | `10` | Minimum scalars of a user word for promotion in contextual `P` (`ctx_user_prefix_match`). |
 
 - `Engine.user_add(mut engine, word) -> i64`: returns `1` on insertion, `0` on a no-op and `-1` on
   rejection. The word must pass `rules.is_valid_token`, be non-empty, at most 32 scalars and 128
@@ -463,9 +498,11 @@ Limits and constants (`src/pack.blood`):
   scan of `user_words`; user surfaces get the input case pattern; `origin = u`).
   User words are exempt from the pack `exact_priority` relative-frequency floor: a matching user word
   is emitted even when the pack has a more frequent exact key (`freq * 20 < exact_freq` only filters
-  pack candidates in `push_pred_at`). For a non-empty folded prefix, `predict_folded` and
-  `predict_folded_ctx` emit the matching user words before pack words within the same caps
-  (`max_suggestions` / 10 `P`) and with the pack case pattern applied; among user words an exact key
+  pack candidates in `push_pred_at`). For a non-empty folded prefix, `predict_folded` emits the
+  matching user words before pack words within the same caps (`max_suggestions` / 10 `P`) and with
+  the pack case pattern applied; `predict_folded_ctx` promotes only the matching user words that pass
+  `ctx_user_prefix_match` (`plen >= USER_PREFIX_MIN_PLEN` and `wlen >= USER_PREFIX_MIN_WLEN`); among
+  user words an exact key
   match ranks first, then `freq` descending, then shorter UTF-8 byte
   length, then lexicographic text, without the pack short-prefix `extra <= 2` heuristic. Pack-only
   ranking is unchanged. `predict_folded_ctx` finds the matching user words with a direct scan of the
@@ -493,18 +530,24 @@ Limits and constants (`src/pack.blood`):
 - Learned rows integrate with the pack as follows when personalization is enabled:
   - `next_words` fuses each queried context through `merge_learned_next` with a bounded budget: the
     learned rows of `(prev, cur)` are taken by weight descending then `next_key` ascending, each adds
-    `min(weight, remaining)` with the budget starting at that context's pack weight total (or
-    `MAX_LEARNED_WEIGHT` when the pack has no rows for the context), at most `NEXT_MAX_ROWS` rows,
-    saturated with `sat_add_u64`. A learned row whose folded `next_key` matches a pack candidate adds
-    its effective weight to that candidate and otherwise appends a new one; the effective learned
-    mass is also added to the context total `T`, so a learned row can promote a continuation but
-    never hide the pack bigram or trigram distribution.
+    `min(weight, remaining)` with the budget starting at `pack_total * LEARNED_NEXT_SHARE_PCT / 100`
+    (`100%`, so learned mass can at most match the pack context total; `MAX_LEARNED_WEIGHT` when the
+    pack has no rows for the context), at most `NEXT_MAX_ROWS` rows, saturated with `sat_add_u64`.
+    A learned row whose folded `next_key` matches a pack candidate adds its effective weight to that
+    candidate and otherwise appends a new one; the effective learned mass is also added to the context
+    total `T`, so a learned row can promote a continuation but never hide the pack bigram or trigram
+    distribution. Learned bigram rows (`prev = ""`, queried from `cur`) are merged only for bare
+    one-word contexts (`prev` empty): in a two-word context they were learned from other text and
+    compete with the pair's own trigram evidence (pack rows or the learned rows merged above),
+    displacing candidates on new text. Learned trigram rows still merge for every two-word context
+    under the same budget.
   - `collect_next` (the `P` candidates of `suggest_ex_ctx` and the short contextual `C` chips) merges
-    learned rows for the queried `(prev, cur)` context into the pack candidates with the same bounded
-    budget as `merge_learned_next`: rows are taken by weight descending then `next_key` ascending, at
-    most `NEXT_MAX_ROWS`, each adding `min(weight, remaining)` with the budget starting at the sum of
-    the pack candidates' weights (or `MAX_LEARNED_WEIGHT` when the context has no pack rows), adding
-    weight when the folded `next_key` matches an existing surface and appending otherwise; missing
+    learned rows for the queried `(prev, cur)` context into the pack candidates with a tighter budget:
+    rows are taken by weight descending then `next_key` ascending, at most `NEXT_MAX_ROWS`, each
+    adding `min(weight, remaining)` with the budget starting at `pack_total * LEARNED_P_SHARE_PCT / 100`
+    (`4%` of the sum of the pack candidates' weights; `MAX_LEARNED_WEIGHT` when the context has no
+    pack rows), adding weight when the folded `next_key` matches an existing surface and appending
+    otherwise; missing
     orders still back off as documented above, and a triple context with no rows falls back to the
     bigram/one-word context. `bigram_weight` adds the learned bigram row `("", cur, next_key)` to the
     pack bigram only when that pack pair exists, capped by the pack weight (`min(learned, pack)`), so
@@ -686,21 +729,42 @@ ANDROID_NDK_HOME=<ndk-r28c-install> \
   -o build/libteclado_blood.so
 ```
 
-Resulting artifact properties. Current prebuilts (2026-12-31, Blood 0.0.27 + NDK r28c;
+Resulting artifact properties. Current prebuilts (2027-01-01, Blood 0.0.29 + NDK r28c;
 gates: `load`/`check` ok, tests 91/91, `lint` 0 findings, eval 285/285,
-`bun test scripts/analyze_traces.test.ts` 37 pass, `validate_packs.ts` 3 packs ok):
+`bun test scripts/analyze_traces.test.ts` 37 pass, `validate_packs.ts` 3 packs ok,
+`sim_typing_goal.ts --self-test` PASS; host and arm64 rebuilt twice with the same
+basenames, `cmp` exit 0):
 
-- Android arm64 `libteclado_blood.so`: 468,016 bytes, SHA-256
-  `9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`.
-- Host x86_64 `libteclado_blood_host.so`: 552,568 bytes, SHA-256
-  `dd4c2942d024b210a96f7569a7057a99d1a2905adb0de4d034c4ccbe35b24091`.
+- Android arm64 `libteclado_blood.so`: 472,440 bytes, SHA-256
+  `a73e91ddd26da4bd64abbeeee3a995dfcd787947b042970e56980aa576e78c15`.
+- Host x86_64 `libteclado_blood_host.so`: 572,448 bytes, SHA-256
+  `1f509ccf141b2921c4d3001203a340cb134b8aca0949dc6acc9464200c18eafb`.
 - `teclado_blood.h`: 3,444 bytes, SHA-256
   `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f`; generated
   header, byte-identical between host and arm64 builds, 19 exported symbols
   (unchanged).
 
+These builds use the in-memory deletion-variant index for edit probes
+(outside the pack format; corrections `(c)`); the 2027-01-01 morning prebuilts
+of the linear-scan engine (arm64 `219ea74ec0789d7a568f031d4f8caef70a6564de45197130aface4e847ac8219`
+453,688 bytes, host `fc9a3fd8c7bb26802f9330646a4331f0d53b805930cd2528653009f0a5c4d644`
+545,632 bytes) are superseded by the artifacts above.
+
+Historical prebuilts (2026-12-31, Blood 0.0.27 + NDK r28c; superseded by the
+2027-01-01 prebuilts above; gates: `load`/`check` ok, tests 91/91, `lint` 0
+findings, eval 285/285, `bun test scripts/analyze_traces.test.ts` 37 pass,
+`validate_packs.ts` 3 packs ok, byte-identical rebuilds):
+
+- Android arm64 `libteclado_blood.so`: 470,640 bytes, SHA-256
+  `e27a6e3b343f25e007180b1a390eac2797f7b9550bb951920ccb92855b872bd5`.
+- Host x86_64 `libteclado_blood_host.so`: 556,664 bytes, SHA-256
+  `d15971c7f72ec27c1c09b4e0669e5122275086bac2d07376781562ac5db33b55`.
+- `teclado_blood.h`: 3,444 bytes, SHA-256
+  `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f`; generated
+  header, byte-identical between host and arm64 builds, 19 exported symbols.
+
 Historical prebuilts (2026-12-30, Blood 0.0.27 + NDK r28c; superseded by the
-2026-12-31 prebuilts above; gates: `load`/`check` ok, tests 87/87 at that build,
+2027-01-01 prebuilts above; gates: `load`/`check` ok, tests 87/87 at that build,
 `lint` 0 findings, eval 285/285, `bun test scripts/analyze_traces.test.ts` 35
 pass, `validate_packs.ts` 3 packs ok; independent tester rebuilds byte-identical):
 
@@ -718,7 +782,7 @@ toolchain: `load`/`check` ok, tests 63/63 at K25b (45 base + 10 K14 + 3 K22a + 5
 current suite 82/82 including 2 K25d, 1 allocation budget, 8 properties, the 2
 compound-hyphen tests, the 2 user-prefix tests and the 4 insertion-weight tests); `bun scripts/validate_packs.ts --zips
 build/packs` 3 packs ok; independent tester rebuilds in `tb-k25/b-tester/` byte-identical;
-superseded by the current 2026-12-31 (Blood 0.0.27) prebuilts above, see AGENTS.md):
+superseded by the current 2027-01-01 (Blood 0.0.29) prebuilts above, see AGENTS.md):
 
 - Android arm64 `libteclado_blood.so`: 526,240 bytes, SHA-256
   `a01efc97c8c51e08421675293db004dc505f9524b6b2a5160a33668e436650c5`; ELF 64-bit LSB shared
@@ -746,7 +810,7 @@ superseded by the current 2026-12-31 (Blood 0.0.27) prebuilts above, see AGENTS.
   disable/re-enable cases; it reports `driver: PASS (6 new ABI functions, trap code 0)` with
   `blood_last_trap_code()` and `blood_cdylib_last_trap()` both `0`.
 - K22 artifacts are historical and superseded by the K25b list above and by the current
-  2026-12-31 (Blood 0.0.27) prebuilts listed at the top of this section: arm64 `0bba37bb…`
+  2027-01-01 (Blood 0.0.29) prebuilts listed at the top of this section: arm64 `0bba37bb…`
   502,048 bytes and host `268628c1…` 568,160 bytes.
 
 Blood 0.0.26 measurements (2026-12-29, C1-C3 sources; the build commands above are unchanged):
@@ -783,20 +847,23 @@ measurement, not an Android device measurement.
 
 ## Pack artifact and catalog entry
 
-`build/packs/es-0.2.3.zip` is built from the four pack files at archive root (no directory prefix,
+`build/packs/es-0.2.4.zip` is built from the four pack files at archive root (no directory prefix,
 entry order `manifest.json`, `rules.json`, `lexicon.txt`, `ngrams.txt`) with
-`zip -X` (727,687 bytes, SHA-256
-`cd5b68bc183f13e5ec8e71d0996a380953de4f8883dbaf94707397902652504b`).
-`build/packs/en-0.1.0.zip` (273,436 bytes, SHA-256
-`725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb`) and
-`build/packs/ru-0.1.0.zip` (307,024 bytes, SHA-256
-`ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746`) use the same layout and
+`zip -X` (723,851 bytes, SHA-256
+`b51ddfe6ca8cf14ff85dbbd8071a05cf11f23a21847a805d3ac2c955c01dcebe`).
+`build/packs/en-0.2.0.zip` (778,814 bytes, SHA-256
+`afe1bb9ebd3268a64506db7035bc20da7c2741c39dc197d16b1b159b8a7bfb39`) and
+`build/packs/ru-0.2.0.zip` (716,451 bytes, SHA-256
+`3e3a1c56bce5c6ee4f05a040a0530e2d142f1b3b6a4d357daa88eb2201e1cdb1`) use the same layout and
 `zip -X` command. The historical `es-0.2.1.zip`/`es-0.2.2.zip` and their JSON remain for reference;
-the catalog points at 0.2.3. Each `build/packs/<id>-<version>.json` is the catalog entry for that
-version and carries the zip size and SHA-256 (`schema_version`, `id`, `version`, `layout`, `file`,
-`size`, `sha256`, `license`, `source`, `attribution`). Rebuilding ES 0.2.3 from the same Tatoeba
-snapshot with `bun scripts/build_pack_data.ts es <spa_sentences.tsv> packs/es` reproduces the payload
-byte-for-byte (`lexicon.txt` 302,352 B, `ngrams.txt` 2,096,687 B, `manifest.json` 764 B), and
+the catalog points at 0.2.4/0.2.0. Each `build/packs/<id>-<version>.json` is the catalog entry for
+that version and carries the zip size and SHA-256 (`schema_version`, `id`, `version`, `layout`,
+`file`, `size`, `sha256`, `license`, `source`, `attribution`). Rebuilding ES 0.2.4 from the same
+Tatoeba snapshot with `bun scripts/build_pack_data.ts es <spa_sentences.tsv> packs/es` reproduces the
+payload byte-for-byte (`lexicon.txt` 302,352 B, `ngrams.txt` 2,097,147 B, `manifest.json` 764 B);
+rebuilding EN/RU 0.2.0 from `eng_sentences.tsv`/`rus_sentences.tsv` reproduces their payloads too
+(EN `lexicon.txt` 363,870 B, `ngrams.txt` 2,097,129 B, `manifest.json` 764 B; RU `lexicon.txt`
+1,104,616 B, `ngrams.txt` 2,097,148 B, `manifest.json` 763 B), and
 re-running `zip -X` over the same files and pinned mtimes (`touch -d 2026-01-01T00:00:00Z` with
 `TZ=UTC`) reproduces the archive SHA-256; because `zip -X` keeps source mtimes, any data edit still
 requires recomputing `manifest.json` hashes and both artifact fields. The builder writes only
@@ -815,12 +882,12 @@ generated separately.
     {
       "id": "es",
       "name": "Español",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "layout": "qwerty_es",
-      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip",
+      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.2.4/es-0.2.4.zip",
       "page": "https://github.com/primigenum/bloodboard",
-      "size": 727687,
-      "sha256": "cd5b68bc183f13e5ec8e71d0996a380953de4f8883dbaf94707397902652504b",
+      "size": 723851,
+      "sha256": "b51ddfe6ca8cf14ff85dbbd8071a05cf11f23a21847a805d3ac2c955c01dcebe",
       "license": "CC-BY-2.0-FR",
       "source": "Tatoeba spa_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
       "attribution": "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project"
@@ -828,12 +895,12 @@ generated separately.
     {
       "id": "en",
       "name": "Inglés",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "layout": "qwerty_en",
-      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip",
+      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.2.0/en-0.2.0.zip",
       "page": "https://github.com/primigenum/bloodboard",
-      "size": 273436,
-      "sha256": "725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb",
+      "size": 778814,
+      "sha256": "afe1bb9ebd3268a64506db7035bc20da7c2741c39dc197d16b1b159b8a7bfb39",
       "license": "CC-BY-2.0-FR",
       "source": "Tatoeba eng_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
       "attribution": "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project"
@@ -841,12 +908,12 @@ generated separately.
     {
       "id": "ru",
       "name": "Ruso",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "layout": "jcyuken",
-      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip",
+      "url": "https://github.com/primigenum/bloodboard/releases/download/v0.2.0/ru-0.2.0.zip",
       "page": "https://github.com/primigenum/bloodboard",
-      "size": 307024,
-      "sha256": "ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746",
+      "size": 716451,
+      "sha256": "3e3a1c56bce5c6ee4f05a040a0530e2d142f1b3b6a4d357daa88eb2201e1cdb1",
       "license": "CC-BY-2.0-FR",
       "source": "Tatoeba rus_sentences.tsv (CC BY 2.0 FR) + BloodBoard curated lexicon and n-grams",
       "attribution": "Tatoeba contributors, CC BY 2.0 FR, https://tatoeba.org; BloodBoard project"
@@ -859,10 +926,10 @@ generated separately.
   field, `id` matching `[a-z]{2,8}`, `sha256` as 64 lowercase hex characters, `size > 0` and `https`
   URLs for `url` and `page`. Pack order in the catalog is the installed-pack cycle order used by the
   keyboard language switch key and the deterministic active-pack fallback.
-- Release archives are named `<id>-<version>.zip` (`es-0.2.3.zip`, `en-0.1.0.zip`, `ru-0.1.0.zip`)
+- Release archives are named `<id>-<version>.zip` (`es-0.2.4.zip`, `en-0.2.0.zip`, `ru-0.2.0.zip`)
   and uploaded to GitHub Releases under the URL pattern
   `https://github.com/primigenum/bloodboard/releases/download/v<version>/<id>-<version>.zip`
-  (ES uses `v0.2.3`; EN/RU use `v0.1.0`). The `page` points at the project repository.
+  (ES uses `v0.2.4`; EN/RU use `v0.2.0`). The `page` points at the project repository.
 - The import path accepts only archives whose byte size and SHA-256 match a catalog entry (unknown
   hashes are rejected). The zip must contain exactly the four root entries
   `manifest.json`, `rules.json`, `lexicon.txt` and `ngrams.txt` (no directories, duplicates, paths,
@@ -888,13 +955,15 @@ generated separately.
   archive. Real and declared sizes must match, `manifest.json` must agree with the catalog entry
   (`id`, `version`, `layout`) and every payload file's size and SHA-256. Installation is staged and
   renamed atomically with backup/rollback.
-- The EN/RU release zips (`v0.1.0`) and the ES release zip (`v0.2.3`) are published as
-  assets of the `primigenum/bloodboard` GitHub releases; download them from the catalog
-  URLs or with `gh release download`:
+- The `v0.1.0` (EN/RU 0.1.0) and `v0.2.3` (ES 0.2.3) release assets are published on
+  `primigenum/bloodboard`. The current catalog points at `v0.2.4` (ES 0.2.4) and `v0.2.0`
+  (EN/RU 0.2.0), neither published yet, whose archives are built under `build/packs` and
+  become downloadable once uploaded to those release tags; download them from the catalog URLs or
+  with `gh release download`:
 
 ```sh
-gh release download v0.2.3 --repo primigenum/bloodboard
-gh release download v0.1.0 --repo primigenum/bloodboard
+gh release download v0.2.4 --repo primigenum/bloodboard
+gh release download v0.2.0 --repo primigenum/bloodboard
 ```
 
 ## Scope and limits
@@ -920,8 +989,9 @@ gh release download v0.1.0 --repo primigenum/bloodboard
   casing for Turkish dotted/dotless i).
 - The `layout` field in `manifest.json` is a registry id interpreted by the Android app; unknown
   layout ids fall back to `qwerty_es`.
-- Pack payloads are capped at 2 MiB per file and 4 MiB total; frequencies below the mining top-N
-  cutoff are not included.
+- Pack payloads are capped at 2 MiB per file and 4 MiB total; forms below the `minWordCount = 4`
+  corpus cutoff are not included (the EN/RU `maxMinedWords` guard is 400,000 since 0.2.0, so the
+  full mined lexicon fits; ES has no cap).
 - The user dictionary and local learning layers live in engine memory only; the core does not persist
   them, and each engine starts with both layers empty when loaded.
 

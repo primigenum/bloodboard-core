@@ -1135,7 +1135,7 @@ export interface VisibleChip {
 // deduplicated by visible text, a visible split keeps a slot (limit - 1
 // corrections before it), then remaining corrections/splits/prefixes. Each
 // visible chip keeps the origin of the candidate that produced it.
-function buildWordChipsWithKinds(word: string, items: SuggestItem[], wantCorrections: boolean): VisibleChip[] {
+export function buildWordChipsWithKinds(word: string, items: SuggestItem[], wantCorrections: boolean): VisibleChip[] {
     const limit = MAX_SUGGESTIONS;
     const chips: VisibleChip[] = [];
     const seen = new Set<string>();
@@ -1277,7 +1277,7 @@ function replayWordItems(unit: Unit, engine: EngineAdapter): SuggestItem[] | nul
 
 // Visible NEXT_WORD chips mirror SuggestionPolicy.buildChips: first three
 // non-empty candidates, deduplicated by text, each keeping its origin.
-function nextWordVisibleChips(nexts: NextWordItem[]): VisibleChip[] {
+export function nextWordVisibleChips(nexts: NextWordItem[]): VisibleChip[] {
     const chips: VisibleChip[] = [];
     const seen = new Set<string>();
     for (const item of nexts) {

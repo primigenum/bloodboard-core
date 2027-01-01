@@ -35,6 +35,55 @@ pub struct Ngram {
     pub weight: u64,
 }
 
+/// One node of the folded-lexicon trie, flattened in preorder. Children of node `u`
+/// are the contiguous nodes in `(u + 1) .. sub_end` (`u + 1 == sub_end` is a leaf);
+/// `cp` is the edge scalar. `term_lo`/`term_count` point at the contiguous words of
+/// the key ending at this node (`term_count == 0` otherwise).
+@derive(Copy)
+pub struct TrieNode {
+    pub cp: u32,
+    pub sub_end: u64,
+    pub term_lo: u64,
+    pub term_count: u64,
+}
+
+/// Deletion-variant index entry layout, sorted by `(variant scalar length, hash, word
+/// index)`: 8-bit variant length at `DEL_INDEX_LEN_SHIFT`, 32-bit variant hash above
+/// the word bits and the first `words` index of the folded key in the low
+/// `DEL_INDEX_WORD_BITS` bits. Grouping entries by variant length lets a probe ignore
+/// lengths the lexicon cannot match, so lookups stay flat as the lexicon grows.
+pub const DEL_INDEX_WORD_BITS: u64 = 24u64
+pub const DEL_INDEX_WORD_SPAN: u64 = 16_777_216u64
+pub const DEL_INDEX_LEN_SHIFT: u64 = 56u64
+pub const DEL_INDEX_LEN_MAX: u64 = 255u64
+pub const DEL_HASH_MASK: u64 = 0xFFFF_FFFFu64
+/// Odd multiplier for the rolling deletion-variant hash; the masked product of a
+/// 32-bit accumulator stays far below `u64.MAX`, so no wrapping semantics are needed.
+pub const DEL_HASH_BASE: u64 = 131u64
+
+/// Best surface of one folded key by frequency, precomputed for the unigram fallback.
+pub struct UnigramTop {
+    pub key: str,
+    pub text: str,
+    pub freq: u64,
+}
+
+/// Precomputed prefix-completion lists for a trie node at depth 0..=2: the word
+/// indices in its subtree split into `near` (1-2 extra scalars) and `far` (3+),
+/// each sorted by frequency desc, byte length asc, surface asc.
+@derive(Copy)
+pub struct PredSlot {
+    pub node: u64,
+    pub near_lo: u64,
+    pub near_len: u64,
+    pub far_lo: u64,
+    pub far_len: u64,
+}
+
+/// Maximum number of folded keys kept in `Engine.unigram_top`: 64 suggestions plus
+/// 64 user-dictionary rows that can be skipped while the pack list is consumed.
+pub const UNIGRAM_TOP_LIMIT: u64 = 128u64
+
 /// Folded one-word context -> next word weight, sorted by `(cur, next)`.
 pub struct Bigram {
     pub cur: str,
@@ -63,6 +112,23 @@ pub struct Engine {
     pub bigrams: Vec<Bigram>,
     /// Lexicon indices sorted by `prefix_key`, then `key`, for prefix-range lookups.
     pub prefix_order: Vec<u64>,
+    /// Preorder trie over the folded lexicon keys for bounded edit-distance scans.
+    pub lex_trie: Vec<TrieNode>,
+    /// Sorted `(variant_length, variant_hash, first word index)` entries for the folded
+    /// keys with up to two scalar deletions, used for lexicon-size-independent edit
+    /// probes; `del_len_off` brackets each variant-length bucket.
+    pub del_index: Vec<u64>,
+    pub del_len_off: Vec<u64>,
+    /// Sorted `(node, near/far list)` index for short-prefix completion lookups;
+    /// `pred_words` holds the word indices referenced by each slot.
+    pub pred_slots: Vec<PredSlot>,
+    pub pred_words: Vec<u64>,
+    /// Highest-frequency folded keys (`UNIGRAM_TOP_LIMIT`), sorted by freq desc then
+    /// text asc, for the deterministic unigram fallback.
+    pub unigram_top: Vec<UnigramTop>,
+    /// Lexicon indices whose `prefix_key` differs from `key`, sorted by
+    /// `(prefix_key, key)`; only these can add prefix matches outside the key range.
+    pub prefix_fold_extra: Vec<u64>,
     /// User dictionary words, sorted by `(key, word)` and disjoint from the pack keys.
     pub user_words: Vec<LexWord>,
     /// `user_words` indices sorted by `(prefix_key, key)`.
@@ -276,6 +342,359 @@ priv fn parse_ngrams(text: str, rules: RuleSet) -> Vec<Ngram> fails { EngineErro
     out
 }
 
+/// Builds the preorder folded-key trie. Keys arrive grouped and sorted; LCP with the
+/// previous key plus a path stack emits children contiguously and records subtree ends.
+priv fn build_lex_trie(words: Vec<LexWord>) -> Vec<TrieNode> {
+    let nodes: Vec<TrieNode> = Vec.new()
+    nodes.push(TrieNode { cp: 0u32, sub_end: 0u64, term_lo: 0u64, term_count: 0u64 })
+    let path: Vec<u64> = Vec.new()
+    path.push(0u64)
+    let prev: Vec<u32> = Vec.new()
+    let cur: Vec<u32> = Vec.new()
+    let depth: u64 = 0u64
+    let i: u64 = 0u64
+    while i < words.len() {
+        let key: str = words[i].key
+        let lo: u64 = i
+        while i < words.len() && words[i].key == key { i += 1u64 }
+        let count: u64 = i - lo
+        cur.clear()
+        for ch in key.chars() {
+            let cp: u32 = ch
+            cur.push(cp)
+        }
+        let max_lcp: u64 = if prev.len() < cur.len() { prev.len() } else { cur.len() }
+        let lcp: u64 = 0u64
+        while lcp < max_lcp && prev[lcp] == cur[lcp] { lcp += 1u64 }
+        while depth > lcp {
+            let u: u64 = path[depth]
+            nodes[u].sub_end = nodes.len()
+            depth -= 1u64
+        }
+        let j: u64 = lcp + 1u64
+        while j <= cur.len() {
+            let cp: u32 = cur[j - 1u64]
+            let u: u64 = nodes.len()
+            nodes.push(TrieNode {
+                cp,
+                sub_end: 0u64,
+                term_lo: 0u64,
+                term_count: 0u64,
+            })
+            if j < path.len() {
+                path[j] = u
+            } else {
+                path.push(u)
+            }
+            depth = j
+            j += 1u64
+        }
+        let term: u64 = path[cur.len()]
+        nodes[term].term_lo = lo
+        nodes[term].term_count = count
+        prev.clear()
+        let k: u64 = 0u64
+        while k < cur.len() {
+            prev.push(cur[k])
+            k += 1u64
+        }
+    }
+    while depth > 0u64 {
+        let u: u64 = path[depth]
+        nodes[u].sub_end = nodes.len()
+        depth -= 1u64
+    }
+    nodes[0u64].sub_end = nodes.len()
+    nodes
+}
+
+priv fn build_unigram_top(words: Vec<LexWord>) -> Vec<UnigramTop> {
+    let all: Vec<UnigramTop> = Vec.new()
+    let i: u64 = 0u64
+    while i < words.len() {
+        let key: str = words[i].key
+        let found: bool = false
+        let best_freq: u64 = 0u64
+        let best_word: str = ""
+        while i < words.len() && words[i].key == key {
+            let w: str = words[i].word
+            let f: u64 = words[i].freq
+            if !found || f > best_freq || (f == best_freq && w < best_word) {
+                found = true
+                best_freq = f
+                best_word = w.clone()
+            }
+            i += 1u64
+        }
+        all.push(UnigramTop { key: key.clone(), text: best_word, freq: best_freq })
+    }
+    all.sort_by(|a: UnigramTop, b: UnigramTop| -> Ordering {
+        if a.freq != b.freq {
+            if a.freq > b.freq { Ordering.Less } else { Ordering.Greater }
+        } else {
+            std.text.cmp(a.text, b.text)
+        }
+    })
+    let out: Vec<UnigramTop> = Vec.with_capacity(if all.len() < UNIGRAM_TOP_LIMIT {
+        all.len()
+    } else {
+        UNIGRAM_TOP_LIMIT
+    })
+    let i2: u64 = 0u64
+    while i2 < all.len() && i2 < UNIGRAM_TOP_LIMIT {
+        out.push(UnigramTop {
+            key: all[i2].key.clone(),
+            text: all[i2].text.clone(),
+            freq: all[i2].freq,
+        })
+        i2 += 1u64
+    }
+    out
+}
+
+priv fn build_prefix_fold_extra(words: Vec<LexWord>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    let i: u64 = 0u64
+    while i < words.len() {
+        if words[i].prefix_key != words[i].key {
+            out.push(i)
+        }
+        i += 1u64
+    }
+    out.sort_by(|a: u64, b: u64| -> Ordering {
+        match std.text.cmp(words[a].prefix_key, words[b].prefix_key) {
+            Ordering.Equal => std.text.cmp(words[a].key, words[b].key),
+            other => other,
+        }
+    })
+    out
+}
+
+/// Rolling hash of `scalars` with positions `skip1`/`skip2` removed (`u64.MAX` skips
+/// nothing there). Shared by the index build and the edit probes.
+pub fn del_hash_scalars(scalars: Vec<u32>, skip1: u64, skip2: u64) -> u64 {
+    let h: u64 = 0u64
+    let i: u64 = 0u64
+    while i < scalars.len() {
+        if i != skip1 && i != skip2 {
+            let cp: u64 = scalars[i].to_u64()
+            h = (h * DEL_HASH_BASE + cp + 1u64) & DEL_HASH_MASK
+        }
+        i += 1u64
+    }
+    h
+}
+
+/// Packs one deletion-variant index entry: variant scalar length, variant hash and the
+/// first `words` index of the folded key owning the variant.
+pub fn del_entry(len: u64, h: u64, word_index: u64) -> u64 {
+    (len << DEL_INDEX_LEN_SHIFT) | ((h & DEL_HASH_MASK) << DEL_INDEX_WORD_BITS) | word_index
+}
+
+/// Builds the deletion-variant index over the distinct folded keys (one entry per
+/// variant, packed and sorted by length, then hash). Every key of `words` is registered
+/// with its zero-, one- and two-deletion variants so a probe with up to two deletions on
+/// the query side covers any OSA distance <= 2 (shared subsequence bound). Keys longer
+/// than `DEL_INDEX_LEN_MAX` scalars cannot be represented in the entry layout.
+priv fn build_del_index(words: Vec<LexWord>) -> Vec<u64> {
+    if words.len() >= DEL_INDEX_WORD_SPAN { return Vec.new() }
+    let out: Vec<u64> = Vec.new()
+    let scalars: Vec<u32> = Vec.new()
+    let j: u64 = 0u64
+    while j < words.len() {
+        let key: str = words[j].key
+        if j == 0u64 || key != words[j - 1u64].key {
+            scalars.clear()
+            for ch in key.chars() {
+                let cp: u32 = ch
+                scalars.push(cp)
+            }
+            let m: u64 = scalars.len()
+            if m <= DEL_INDEX_LEN_MAX {
+                out.push(del_entry(m, del_hash_scalars(scalars, u64.MAX, u64.MAX), j))
+                let a: u64 = 0u64
+                while a < m {
+                    out.push(del_entry(m - 1u64, del_hash_scalars(scalars, a, u64.MAX), j))
+                    let b: u64 = a + 1u64
+                    while b < m {
+                        out.push(del_entry(m - 2u64, del_hash_scalars(scalars, a, b), j))
+                        b += 1u64
+                    }
+                    a += 1u64
+                }
+            }
+        }
+        j += 1u64
+    }
+    out.sort_by(|a: u64, b: u64| -> Ordering {
+        if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal }
+    })
+    out
+}
+
+/// Start offsets of each variant-length bucket in the sorted deletion-variant index;
+/// entry `v` is the first entry whose variant length is `v`, and the last entry closes
+/// the `DEL_INDEX_LEN_MAX` bucket.
+priv fn build_del_offsets(entries: Vec<u64>) -> Vec<u64> {
+    let buckets: u64 = DEL_INDEX_LEN_MAX + 2u64
+    let off: Vec<u64> = Vec.filled(buckets, 0u64)
+    for e in entries {
+        let len: u64 = e >> DEL_INDEX_LEN_SHIFT
+        if len <= DEL_INDEX_LEN_MAX {
+            off[len + 1u64] = off[len + 1u64] + 1u64
+        }
+    }
+    let k: u64 = 1u64
+    while k < buckets {
+        off[k] = off[k] + off[k - 1u64]
+        k += 1u64
+    }
+    off
+}
+
+/// First direct child of `parent` (preorder: siblings chain through `sub_end`).
+priv fn trie_child(nodes: Vec<TrieNode>, parent: u64, cp: u32) -> u64 {
+    let c: u64 = parent + 1u64
+    let end: u64 = nodes[parent].sub_end
+    while c < end {
+        if nodes[c].cp == cp { return c }
+        c = nodes[c].sub_end
+    }
+    u64.MAX
+}
+
+/// Builds the short-prefix completion cache for trie nodes at depth 0..=2. Every word
+/// is registered in its depth-0/1/2 ancestor buckets (excluding exact keys); each
+/// bucket is filled in global `(freq desc, bytes asc, word asc)` order, so the stored
+/// lists are already ranked and only a bounded slice needs case/pattern handling.
+priv fn build_pred_cache(
+    words: Vec<LexWord>,
+    nodes: Vec<TrieNode>,
+    mut slots: Vec<PredSlot>,
+    mut out_words: Vec<u64>
+) {
+    let order: Vec<u64> = Vec.with_capacity(words.len())
+    let i: u64 = 0u64
+    while i < words.len() {
+        order.push(i)
+        i += 1u64
+    }
+    order.sort_by(|a: u64, b: u64| -> Ordering {
+        if words[a].freq != words[b].freq {
+            if words[a].freq > words[b].freq { Ordering.Less } else { Ordering.Greater }
+        } else if words[a].word.len() != words[b].word.len() {
+            if words[a].word.len() < words[b].word.len() { Ordering.Less } else { Ordering.Greater }
+        } else {
+            std.text.cmp(words[a].word, words[b].word)
+        }
+    })
+    let counts: Vec<u64> = Vec.filled(nodes.len() * 2u64, 0u64)
+    let oi: u64 = 0u64
+    while oi < order.len() {
+        let idx: u64 = order[oi]
+        let len: u64 = words[idx].scalar_count
+        let c0: u32 = 0u32
+        let c1: u32 = 0u32
+        let got: u64 = 0u64
+        for ch in words[idx].key.chars() {
+            let cp: u32 = ch
+            if got == 0u64 { c0 = cp }
+            if got == 1u64 { c1 = cp }
+            got += 1u64
+        }
+        let g0: u64 = if len <= 2u64 { 0u64 } else { 1u64 }
+        counts[g0] += 1u64
+        if len >= 2u64 {
+            let n1: u64 = trie_child(nodes, 0u64, c0)
+            if n1 < nodes.len() {
+                let g1: u64 = if len - 1u64 <= 2u64 { 0u64 } else { 1u64 }
+                counts[n1 * 2u64 + g1] += 1u64
+            }
+        }
+        if len >= 3u64 {
+            let n1: u64 = trie_child(nodes, 0u64, c0)
+            if n1 < nodes.len() {
+                let n2: u64 = trie_child(nodes, n1, c1)
+                if n2 < nodes.len() {
+                    let g2: u64 = if len - 2u64 <= 2u64 { 0u64 } else { 1u64 }
+                    counts[n2 * 2u64 + g2] += 1u64
+                }
+            }
+        }
+        oi += 1u64
+    }
+    let total: u64 = 0u64
+    let ni: u64 = 0u64
+    while ni < nodes.len() {
+        let cn: u64 = counts[ni * 2u64]
+        let cf: u64 = counts[ni * 2u64 + 1u64]
+        if cn > 0u64 || cf > 0u64 {
+            let near_lo: u64 = total
+            total += cn
+            let far_lo: u64 = total
+            total += cf
+            slots.push(PredSlot {
+                node: ni,
+                near_lo,
+                near_len: cn,
+                far_lo,
+                far_len: cf,
+            })
+            counts[ni * 2u64] = near_lo
+            counts[ni * 2u64 + 1u64] = far_lo
+        }
+        ni += 1u64
+    }
+    out_words.clear()
+    let z: u64 = 0u64
+    while z < total {
+        out_words.push(0u64)
+        z += 1u64
+    }
+    let oi2: u64 = 0u64
+    while oi2 < order.len() {
+        let idx: u64 = order[oi2]
+        let len: u64 = words[idx].scalar_count
+        let c0: u32 = 0u32
+        let c1: u32 = 0u32
+        let got: u64 = 0u64
+        for ch in words[idx].key.chars() {
+            let cp: u32 = ch
+            if got == 0u64 { c0 = cp }
+            if got == 1u64 { c1 = cp }
+            got += 1u64
+        }
+        let g0: u64 = if len <= 2u64 { 0u64 } else { 1u64 }
+        let p0: u64 = counts[g0]
+        out_words[p0] = idx
+        counts[g0] = p0 + 1u64
+        if len >= 2u64 {
+            let n1: u64 = trie_child(nodes, 0u64, c0)
+            if n1 < nodes.len() {
+                let g1: u64 = if len - 1u64 <= 2u64 { 0u64 } else { 1u64 }
+                let k1: u64 = n1 * 2u64 + g1
+                let p1: u64 = counts[k1]
+                out_words[p1] = idx
+                counts[k1] = p1 + 1u64
+            }
+        }
+        if len >= 3u64 {
+            let n1: u64 = trie_child(nodes, 0u64, c0)
+            if n1 < nodes.len() {
+                let n2: u64 = trie_child(nodes, n1, c1)
+                if n2 < nodes.len() {
+                    let g2: u64 = if len - 2u64 <= 2u64 { 0u64 } else { 1u64 }
+                    let k2: u64 = n2 * 2u64 + g2
+                    let p2: u64 = counts[k2]
+                    out_words[p2] = idx
+                    counts[k2] = p2 + 1u64
+                }
+            }
+        }
+        oi2 += 1u64
+    }
+}
+
 pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError } {
     let manifest_path: str = std.path.join(dir, "manifest.json")
     let manifest_text: str = try {
@@ -345,6 +764,14 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
     }
     let bigrams: Vec<Bigram> = build_bigrams(ngrams, rules)
     let prefix_order: Vec<u64> = build_prefix_order(words)
+    let lex_trie: Vec<TrieNode> = build_lex_trie(words)
+    let pred_slots: Vec<PredSlot> = Vec.new()
+    let pred_words: Vec<u64> = Vec.new()
+    build_pred_cache(words, lex_trie, mut pred_slots, mut pred_words)
+    let unigram_top: Vec<UnigramTop> = build_unigram_top(words)
+    let prefix_fold_extra: Vec<u64> = build_prefix_fold_extra(words)
+    let del_index: Vec<u64> = build_del_index(words)
+    let del_len_off: Vec<u64> = build_del_offsets(del_index)
     let user_words: Vec<LexWord> = Vec.new()
     let user_prefix_order: Vec<u64> = Vec.new()
     let learned: Vec<LearnedNgram> = Vec.new()
@@ -357,6 +784,13 @@ pub fn Engine.load(dir: str) -> Engine needs { std.sys.Fs } fails { EngineError 
         freq3000,
         bigrams,
         prefix_order,
+        lex_trie,
+        del_index,
+        del_len_off,
+        pred_slots,
+        pred_words,
+        unigram_top,
+        prefix_fold_extra,
         user_words,
         user_prefix_order,
         user_total_freq: 0u64,
