@@ -7,17 +7,18 @@ priv extern service CabiHeap {
     priv fn release(p: std.ffi.MutPtr<u64>) = "free";
 }
 
-priv fn cb_bytes_eq(raw: [u8], s: str) -> bool {
-    let b: [u8] = s
-    if raw.len != b.len { return false }
-    for i in 0u64..raw.len {
-        if raw[i] != b[i] { return false }
+/// Allocates the C handle slot through `CabiHeap`, mirroring a C caller.
+priv fn cb_alloc_slot() -> std.ffi.MutPtr<u64> needs { CabiHeap } {
+    let slot: Option<std.ffi.MutPtr<u64>> = Option.None
+    let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
+    assert rc == 0
+    match slot {
+        .Some(slot_ptr) => slot_ptr,
+        .None => {
+            assert false
+            std.ffi.MutPtr<u64>.null()
+        },
     }
-    true
-}
-
-priv fn cb_decode(raw: [u8]) -> Option<str> {
-    wire_strict_utf8(raw)
 }
 
 priv fn cb_slice_eq(a: [u8], b: [u8]) -> bool {
@@ -26,6 +27,15 @@ priv fn cb_slice_eq(a: [u8], b: [u8]) -> bool {
         if a[i] != b[i] { return false }
     }
     true
+}
+
+priv fn cb_bytes_eq(raw: [u8], s: str) -> bool {
+    let b: [u8] = s
+    cb_slice_eq(raw, b)
+}
+
+priv fn cb_decode(raw: [u8]) -> Option<str> {
+    wire_strict_utf8(raw)
 }
 
 priv fn cb_digits(s: str) -> bool {
@@ -288,15 +298,10 @@ test "cabi suggest emits a header plus predict lines and matches components" {
     provide { std.sys.SystemFs } {
         let abs: str = std.sys.Fs.resolve("packs/es")?
         let dir_bytes: [u8] = abs
-        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
-        provide { CabiHeap } {
-            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
-            assert rc == 0
-        }
-        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let slot_ptr: std.ffi.MutPtr<u64> = provide { CabiHeap } { cb_alloc_slot() }
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
         let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
-        assert h != 0u64
+        std.test.assert_ne("handle", h, 0u64)
         let out: [u8; 512] = [0u8; 512]
         assert c_suggest(h, b"hol", 1u32, 0i32, mut out) > 6i64
         assert cb_bytes_eq(out[0u64..6u64], "=\nhola")
@@ -374,15 +379,10 @@ test "cabi init writes a raw handle and predict next_words autocorrect close use
     provide { std.sys.SystemFs } {
         let abs: str = std.sys.Fs.resolve("packs/es")?
         let dir_bytes: [u8] = abs
-        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
-        provide { CabiHeap } {
-            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
-            assert rc == 0
-        }
-        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let slot_ptr: std.ffi.MutPtr<u64> = provide { CabiHeap } { cb_alloc_slot() }
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
         let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
-        assert h != 0u64
+        std.test.assert_ne("handle", h, 0u64)
         let out: [u8; 512] = [0u8; 512]
         let hol: i64 = c_predict(h, b"hol", mut out)
         assert hol > 4i64
@@ -425,15 +425,10 @@ test "cabi suggest_ex emits ordered wire lines with caps and context disambiguat
     provide { std.sys.SystemFs } {
         let abs: str = std.sys.Fs.resolve("packs/es")?
         let dir_bytes: [u8] = abs
-        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
-        provide { CabiHeap } {
-            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
-            assert rc == 0
-        }
-        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let slot_ptr: std.ffi.MutPtr<u64> = provide { CabiHeap } { cb_alloc_slot() }
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
         let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
-        assert h != 0u64
+        std.test.assert_ne("handle", h, 0u64)
         let buf: [u8; 4096] = [0u8; 4096]
         let n: i64 = c_suggest_ex(h, b"vion", b"", 1u32, 1i32, mut buf)
         assert n > 0i64
@@ -538,12 +533,7 @@ test "cabi reports -1 for bad arguments and -2 for small buffers" {
     provide { std.sys.SystemFs } {
         let abs: str = std.sys.Fs.resolve("packs/es")?
         let dir_bytes: [u8] = abs
-        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
-        provide { CabiHeap } {
-            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
-            assert rc == 0
-        }
-        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let slot_ptr: std.ffi.MutPtr<u64> = provide { CabiHeap } { cb_alloc_slot() }
         let sentinel: u64 = 0xDEAD_BEEF_CAFE_1234u64
         provide { std.Unsafe } { slot_ptr.write(sentinel) }
         let bad: Vec<u8> = Vec.with_capacity(1u64)
@@ -558,7 +548,7 @@ test "cabi reports -1 for bad arguments and -2 for small buffers" {
         assert unchanged == sentinel
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
         let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
-        assert h != 0u64
+        std.test.assert_ne("handle", h, 0u64)
         let out: [u8; 512] = [0u8; 512]
         let small: [u8; 2] = [0u8; 2]
         assert c_predict(0u64, b"hol", mut out) == -1i64
@@ -592,15 +582,10 @@ test "cabi is_known user dictionary learning and personalization work without tr
     provide { std.sys.SystemFs } {
         let abs: str = std.sys.Fs.resolve("packs/es")?
         let dir_bytes: [u8] = abs
-        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
-        provide { CabiHeap } {
-            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
-            assert rc == 0
-        }
-        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let slot_ptr: std.ffi.MutPtr<u64> = provide { CabiHeap } { cb_alloc_slot() }
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
         let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
-        assert h != 0u64
+        std.test.assert_ne("handle", h, 0u64)
         let buf: [u8; 512] = [0u8; 512]
         let bad: Vec<u8> = Vec.with_capacity(1u64)
         bad.push_byte(0xFFu8)
@@ -778,12 +763,7 @@ test "cabi init rejects a corrupt pack directory and does not trap" {
         let abs: str = std.sys.Fs.resolve("packs/es")?
         let bad_dir: str = std.path.join(abs, "..")
         let dir_bytes: [u8] = bad_dir
-        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
-        provide { CabiHeap } {
-            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
-            assert rc == 0
-        }
-        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let slot_ptr: std.ffi.MutPtr<u64> = provide { CabiHeap } { cb_alloc_slot() }
         let sentinel: u64 = 0x1122_3344_5566_7788u64
         provide { std.Unsafe } { slot_ptr.write(sentinel) }
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == -1i64
@@ -815,15 +795,10 @@ test "cabi wire origin is p u l and strict parsers reject other origins" {
     provide { std.sys.SystemFs } {
         let abs: str = std.sys.Fs.resolve("packs/es")?
         let dir_bytes: [u8] = abs
-        let slot: Option<std.ffi.MutPtr<u64>> = Option.None
-        provide { CabiHeap } {
-            let rc: i32 = CabiHeap.alloc(mut slot, std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(8u64))
-            assert rc == 0
-        }
-        let Option.Some(slot_ptr) = slot else { assert false; return }
+        let slot_ptr: std.ffi.MutPtr<u64> = provide { CabiHeap } { cb_alloc_slot() }
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
         let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
-        assert h != 0u64
+        std.test.assert_ne("handle", h, 0u64)
         assert c_user_add(h, b"primigenum") == 1i64
         assert c_user_add(h, b"Xkopr") == 1i64
         let buf: [u8; 4096] = [0u8; 4096]

@@ -384,7 +384,7 @@ test "segmentation splits concatenated text into known words" {
     }
 }
 
-priv fn same_str_vec(a: Vec<str>, b: Vec<str>) -> bool {
+priv fn same_texts(a: Vec<str>, b: Vec<str>) -> bool {
     if a.len() != b.len() { return false }
     for i in 0u64..a.len() {
         if a[i] != b[i] { return false }
@@ -418,7 +418,7 @@ priv fn suggest_matches_components(
     } else {
         Option.None
     }
-    same_str_vec(got.candidates, want_candidates)
+    same_texts(got.candidates, want_candidates)
         && same_option_str(got.correction, want_correction)
 }
 
@@ -571,14 +571,6 @@ priv fn sx_origin_of(items: Vec<SuggestExItem>, kind: u8, text: str) -> u8 {
         if it.kind == kind && it.text == text { return it.origin }
     }
     0u8
-}
-
-priv fn same_texts(a: Vec<str>, b: Vec<str>) -> bool {
-    if a.len() != b.len() { return false }
-    for i in 0u64..a.len() {
-        if a[i] != b[i] { return false }
-    }
-    true
 }
 
 /// Pack with a frequent short exact-free prefix (`ca`: 10) and heavier pack
@@ -990,7 +982,7 @@ test "suggest_ex_ctx uses prev2 trigram and falls back to bigram" {
         // Unknown trigram context falls back to the bigram `(prev1)` ranking.
         let fallback: Vec<SuggestExItem> = es.suggest_ex_ctx("l", "recomendaciones", "zzz", 1u64, false)
         let no_tri_l: Vec<SuggestExItem> = es.suggest_ex_ctx("l", "recomendaciones", "", 1u64, false)
-        assert same_str_vec(
+        assert same_texts(
             sx_kind_texts(fallback, SUGGEST_EX_P),
             sx_kind_texts(no_tri_l, SUGGEST_EX_P),
         )
@@ -1190,7 +1182,7 @@ test "cabi suggest_ex_ctx validates utf8, buffers, handles and emits contextual 
         let Option.Some(slot_ptr) = slot else { assert false; return }
         assert c_init(dir_bytes, Option.Some(slot_ptr)) == 0i64
         let h: u64 = provide { std.Unsafe } { slot_ptr.read() }
-        assert h != 0u64
+        std.test.assert_ne("handle", h, 0u64)
         let buf: [u8; 4096] = [0u8; 4096]
         let small: [u8; 2] = [171u8; 2]
         let bad: Vec<u8> = Vec.with_capacity(1u64)

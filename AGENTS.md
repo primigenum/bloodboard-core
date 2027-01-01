@@ -24,31 +24,44 @@ trigram `(prev2, prev1)`, context weight margin 1.5, always `auto = false`; e.g.
 `Hola que tsl` -> `tal`, `qe` after `por` -> `que`, `boy` after `me` -> `voy`,
 while `boy` after `yo` returns `soy` and `voy` by corpus weights; see
 `PACK_FORMAT.md`, "`Engine.suggest_ex_ctx`"). For a non-empty folded prefix,
-`predict_folded`/`predict_folded_ctx` emit matching user-dictionary words before
-pack words (among user words an exact key match first, then insertion weight
-descending, shorter text and lexicographic order; pack order unchanged; same caps;
-user words are exempt from the pack `exact_priority` frequency floor, and the ctx
-path scans user ranges directly so all matching words enter `P` beyond the
-`predict_folded` cap; `PACK_FORMAT.md`, "Personal dictionary and local learning").
+`predict_folded` emits matching user-dictionary words before pack words and
+`predict_folded_ctx` promotes only those matching `ctx_user_prefix_match`
+(`USER_PREFIX_MIN_PLEN = 2` typed scalars and `USER_PREFIX_MIN_WLEN = 10` user
+scalars; shorter or one-key matches keep their score rank, since promoting them
+hid the expected pack completion on new text). Among user words an exact key match
+first, then insertion weight descending, shorter text and lexicographic order;
+pack order unchanged; same caps; user words are exempt from the pack
+`exact_priority` frequency floor, and the ctx path scans user ranges directly so
+all matching words enter `P` beyond the `predict_folded` cap; `PACK_FORMAT.md`,
+"Personal dictionary and local learning").
 User-dictionary words also supply `C`/`S` candidates with the pack thresholds,
 costs and input case (`origin = u`; empty dictionary leaves pack output unchanged).
 `next_words` (K25b) interpolates trigram/bigram/unigram candidates with the
-`CTX_LAMBDA_*` constants; while personalized it adds user words with zero n-gram
-weight to context pools (skipping folded duplicates) and falls back to
+`CTX_LAMBDA_*` constants (bigram-only contexts use `NEXT_BIGRAM_ONLY_LAMBDA_*`);
+`suggest_ex_ctx` prefix ranking uses `PREFIX_LAMBDA_*`. While personalized,
+`next_words` adds user words with zero n-gram weight to context pools
+(skipping folded duplicates) and falls back to
 deterministic unigrams when no context rows exist: user words first (insertion
 weight desc, text asc, capped), then pack unigrams (frequency desc, text asc, one
 surface per folded key; never empty unless `max_suggestions = 0`). When a
 user-dictionary context word has no pack context rows and learned-only rows would
 fill the visible strip (`min(3, max_suggestions)`) with no user word, user words
-are promoted ahead of the remaining candidates; learned rows stay listed. The C ABI
+are promoted ahead of the remaining candidates; learned rows stay listed. While
+personalized, learned `next_words` rows fuse with a bounded budget of
+`pack_total * LEARNED_NEXT_SHARE_PCT / 100` (100%, or `MAX_LEARNED_WEIGHT` when
+the pack has no rows for the context), learned bigram rows are merged only for
+bare one-word contexts (`prev` empty; two-word contexts use their own trigram
+evidence, pack or learned), and contextual `collect_next` (`P`/`C`)
+caps learned rows at `LEARNED_P_SHARE_PCT = 4` of the pack context total
+(`PACK_FORMAT.md`, "Personal dictionary and local learning"). The C ABI
 exports and header are unchanged (19 symbols). The `suggest_ex`/`suggest_ex_ctx`
 wire carries a trailing `origin` column (`kind\ttext\tscore\tauto\torigin\n`) and
 `next_words` emits `text\torigin` lines separated by `\n`, where `origin` is `p`
 (pack), `u` (user dictionary) or `l` (local learning, only in `next_words`); see
 `PACK_FORMAT.md` for the exact rules. Consumers must read the new column.
 
-Engine package: `teclado_blood_core` 0.1.0 (`package.blood`). Packs: ES 0.2.3,
-EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
+Engine package: `teclado_blood_core` 0.1.0 (`package.blood`). Packs: ES 0.2.4,
+EN 0.2.0, RU 0.2.0. Catalog: `catalog.json` (must stay identical to the app's
 `app/src/main/assets/catalog.json`).
 
 ## Structure
@@ -69,6 +82,10 @@ EN 0.1.0, RU 0.1.0. Catalog: `catalog.json` (must stay identical to the app's
 - `scripts/eval_personalization.ts` + `scripts/eval_personalization_lib.ts`:
   offline deterministic personalization evaluator (clean vs learned history,
   disjoint heldout split, negative personalization-off check; Bun only).
+- `scripts/bench_latency.ts`: host latency benchmark over the C ABI (Bun FFI;
+  scenarios `off`/`empty`/`replay`/`full`, per-op nearest-rank percentiles and
+  counters, deterministic output SHA-256; aggregates only, write `--out`
+  outside the repo).
 - `eval/`: `run_eval.blood`, `report.md`, `latency_bench.c`, `latency_report.md`,
   `predictions_k25d.md`, `predictions_k25h.md`, synthetic trace fixtures and
   versioned trace/personalization results.
@@ -84,8 +101,8 @@ bun scripts/validate_packs.ts                       # manifests, payload hashes,
 bun scripts/validate_packs.ts --zips build/packs     # also verify downloaded release zips
 ```
 
-Blood toolchain (not public; 0.0.27 is the current default and the toolchain that
-ran the gates below and built the 2026-12-31 prebuilts) is required for
+Blood toolchain (not public; 0.0.29 is the current default and the toolchain that
+ran the gates below and built the 2027-01-01 prebuilts) is required for
 compilation, tests and evals; CI only runs the Bun validation above. Expected
 results: `load`/`check` ok, `blood test
 teclado_blood_core --frozen` 91/91 (62 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
@@ -101,10 +118,22 @@ blood --db <tmp-db> run teclado_blood_core_eval.main
 
 Build the shared library and header as documented in `PACK_FORMAT.md`; arm64
 builds set `ANDROID_NDK_HOME` to an Android NDK r28c install. Current prebuilts
-(2026-12-31, Blood 0.0.27 + NDK r28c): arm64
-`9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212` 468016 B and
-host `dd4c2942d024b210a96f7569a7057a99d1a2905adb0de4d034c4ccbe35b24091` 552568 B;
+(2027-01-01, Blood 0.0.29 + NDK r28c): arm64
+`a73e91ddd26da4bd64abbeeee3a995dfcd787947b042970e56980aa576e78c15` 472440 B and
+host `1f509ccf141b2921c4d3001203a340cb134b8aca0949dc6acc9464200c18eafb` 572448 B;
 `teclado_blood.h` `6ac566d1…` 3444 B and the 19 exported symbols are unchanged.
+The app repository ships this arm64 prebuilt (`libteclado_blood.so`
+`a73e91dd…` 472440 B) in app `0.2.0-blood` (versionCode 37, embedded catalog
+`65733384…` with packs ES 0.2.4 / EN 0.2.0 / RU 0.2.0; `v0.2.4`/`v0.2.0` not
+published yet). App CI checks out this repository's `main` and builds pack zips
+for its tests, so its catalog tests stay red until this repository's new catalog
+and packs reach `main`; CI here skips `validate_packs.ts --zips` until the new
+release assets are published. Edit probes
+(`suggest_ex`/`suggest_ex_ctx` `C` candidates) use an in-memory deletion-variant
+index built at `Engine.load` (pack format unchanged; `PACK_FORMAT.md`,
+corrections `(c)`), about 8 bytes per variant (~7.4 MB for a 26k-word pack); the
+retired 2027-01-01 morning prebuilts (`219ea74e…` 453688 B arm64, `fc9a3fd8…`
+545632 B host) used the linear lexicon scan.
 Regenerating packs needs the Tatoeba exports
 (CC BY 2.0 FR), which are not in the repo:
 
@@ -125,6 +154,7 @@ bun scripts/eval_nextword_reranker.ts --pack <dir> --heldout <heldout.tsv> --out
 bun scripts/audit_nextword_leak.ts --train <train.tsv> --heldout <heldout.tsv> --pack-train <dir> --pack-shipped <dir> --curated-dir <scripts_dir> --lang es --out <dir>  # train/heldout leakage audit
 bun scripts/replay_traces.ts --traces <traces.jsonl> --pack <pack_dir> --lib <libteclado_blood_host.so> --lang es --label <name> --out <dir> [--recorded] [--user-words <file>] [--chips-out <file>]  # offline replay of bloodboard-traces-v1/v2 typing traces (--recorded: recorded chips only, no engine; --user-words: seed user_add before replay; --chips-out: raw probe with origins/slots, keep outside the repo)
 bun scripts/analyze_traces.ts --traces <traces.jsonl> --out <dir> [--format auto|v1|v2] [--json]  # offline summary.json + report.md, no engine
+bun scripts/bench_latency.ts --pack <pack_dir> --heldout <heldout.tsv> --lib <libteclado_blood_host.so> --lang es --out <dir> --label <name>  # host per-op latency JSON+MD (--iterations/--warmup/--sample-words/--seed/--scenarios/--ops)
 bun test scripts/analyze_traces.test.ts                # analyzer/parser tests (incl. privacy negative test)
 ```
 
@@ -167,15 +197,17 @@ pending `ForNextWord` context for the 0-letter unit); v1 keeps its chips on
 `eval/predictions_k25h.md`.
 
 Release zips are distributed as assets of `primigenum/bloodboard` releases (ES
-under tag `v0.2.3`; EN and RU under tag `v0.1.0`) because the catalog URLs are
-embedded in the app. Both releases are published on `primigenum/bloodboard`
-(tags on the app repository `main` commit
-`dd85f5f3f5dec4effb79ab357a416ceb00a98b85`): `v0.1.0` holds the app APK
-`bloodboard-0.1.32-blood.apk` (0.1.32-blood, versionCode 33, 1,264,337 bytes,
+under tag `v0.2.4`; EN and RU under tag `v0.2.0`) because the catalog URLs are
+embedded in the app. The published tags are `v0.1.0` (app APK
+`bloodboard-0.1.32-blood.apk`, 0.1.32-blood, versionCode 33, 1,264,337 bytes,
 SHA-256
-`05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c`), the
-EN/RU 0.1.0 zips, `catalog.json` and `SHA256SUMS`; `v0.2.3` holds the ES 0.2.3
-zip, `catalog.json` and `SHA256SUMS`. Do not move files between those tags.
+`05a3aacb4273b4e49ff7dde131527ad18de53b42651c64a468f44791ee86ef2c`, the
+EN/RU 0.1.0 zips, `catalog.json`, `SHA256SUMS`) and `v0.2.3` (ES 0.2.3 zip,
+`catalog.json`, `SHA256SUMS`), both on the app repository `main` commit
+`dd85f5f3f5dec4effb79ab357a416ceb00a98b85`. The current catalog (`ES 0.2.4`,
+`EN/RU 0.2.0`) requires publishing `v0.2.4` (ES zip) and `v0.2.0` (EN/RU zips;
+`v0.2.0` not published yet) with `catalog.json` and `SHA256SUMS` from
+`build/packs/`. Do not move files between existing tags.
 
 ## Rules
 

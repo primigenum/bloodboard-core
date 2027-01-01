@@ -32,15 +32,19 @@ jobs:
       - name: Validate manifests, payload hashes and catalog
         run: bun scripts/validate_packs.ts
 
+      # The catalog points at v0.2.4 (ES) and v0.2.0 (EN/RU), which are not
+      # published yet: curl fails, `complete` stays 0 and the zip check below is
+      # skipped with a warning until the release assets exist. Once published,
+      # this step downloads the real archives and `--zips` verifies them.
       - name: Download published pack zips
         id: download
         run: |
           mkdir -p build/packs
           ok=1
           for url in \
-            "https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip" \
-            "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip" \
-            "https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip"; do
+            "https://github.com/primigenum/bloodboard/releases/download/v0.2.4/es-0.2.4.zip" \
+            "https://github.com/primigenum/bloodboard/releases/download/v0.2.0/en-0.2.0.zip" \
+            "https://github.com/primigenum/bloodboard/releases/download/v0.2.0/ru-0.2.0.zip"; do
             name="${url##*/}"
             if curl -fsSL -o "build/packs/$name" "$url"; then
               echo "downloaded $name"

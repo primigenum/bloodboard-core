@@ -39,17 +39,23 @@ releases, because the catalog URLs embedded in the APK point to those tags:
 - `v0.2.2`: historical reference, not published (`es-0.2.2.zip`, `catalog.json`,
   `SHA256SUMS`)
 - `v0.2.3`: `es-0.2.3.zip`, `catalog.json`, `SHA256SUMS`
+- `v0.2.4`: `es-0.2.4.zip`, `catalog.json`, `SHA256SUMS` (not published yet)
+- `v0.2.0`: `en-0.2.0.zip`, `ru-0.2.0.zip`, `catalog.json`, `SHA256SUMS` (not
+  published yet)
 
-Both `v0.1.0` and `v0.2.3` are published in `primigenum/bloodboard` (tags on the
-app repository `main` commit `dd85f5f3f5dec4effb79ab357a416ceb00a98b85`); the
-published zips are byte-identical to `build/packs/*.zip` (see the validation
-section below).
+The `v0.1.0` and `v0.2.3` releases are published in `primigenum/bloodboard`
+(tags on the app repository `main` commit
+`dd85f5f3f5dec4effb79ab357a416ceb00a98b85`); their published zips were
+byte-identical to the matching `build/packs/*.zip` at publication. The current
+catalog points at `v0.2.4` (ES 0.2.4) and `v0.2.0` (EN/RU 0.2.0, not published
+yet): their archives are built in `build/packs/` and become downloadable from
+the URLs below once uploaded to those release tags.
 
 | Pack | Version | Bytes | SHA-256 | URL |
 |---|---|---|---|---|
-| `es` | 0.2.3 | 727687 | `cd5b68bc183f13e5ec8e71d0996a380953de4f8883dbaf94707397902652504b` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip` |
-| `en` | 0.1.0 | 273436 | `725286ad8c5e495677e8bd31fc8c79a66e3b5ed9f8b6178726c7f4f1de9fe1bb` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip` |
-| `ru` | 0.1.0 | 307024 | `ba2edc857c2357dc29684c4929e5390a5e0c701a25c58f587ec1526702007746` | `https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip` |
+| `es` | 0.2.4 | 723851 | `b51ddfe6ca8cf14ff85dbbd8071a05cf11f23a21847a805d3ac2c955c01dcebe` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.4/es-0.2.4.zip` |
+| `en` | 0.2.0 | 778814 | `afe1bb9ebd3268a64506db7035bc20da7c2741c39dc197d16b1b159b8a7bfb39` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.0/en-0.2.0.zip` |
+| `ru` | 0.2.0 | 716451 | `3e3a1c56bce5c6ee4f05a040a0530e2d142f1b3b6a4d357daa88eb2201e1cdb1` | `https://github.com/primigenum/bloodboard/releases/download/v0.2.0/ru-0.2.0.zip` |
 
 Each zip contains exactly the four root entries `manifest.json`, `rules.json`,
 `lexicon.txt` and `ngrams.txt`. The payload limits are 2 MiB per file and 4 MiB
@@ -65,9 +71,9 @@ other tools) and no Blood toolchain:
 
 ```sh
 bun scripts/validate_packs.ts
-# ok es 0.2.3: 3 payload files, manifest and catalog match
-# ok en 0.1.0: 3 payload files, manifest and catalog match
-# ok ru 0.1.0: 3 payload files, manifest and catalog match
+# ok es 0.2.4: 3 payload files, manifest and catalog match
+# ok en 0.2.0: 3 payload files, manifest and catalog match
+# ok ru 0.2.0: 3 payload files, manifest and catalog match
 # validate_packs: 3 packs ok
 ```
 
@@ -81,19 +87,19 @@ pass it with `--zips`:
 
 ```sh
 mkdir -p build/packs
-curl -fL -o build/packs/es-0.2.3.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.3/es-0.2.3.zip
-curl -fL -o build/packs/en-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/en-0.1.0.zip
-curl -fL -o build/packs/ru-0.1.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.1.0/ru-0.1.0.zip
+curl -fL -o build/packs/es-0.2.4.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.4/es-0.2.4.zip
+curl -fL -o build/packs/en-0.2.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.0/en-0.2.0.zip
+curl -fL -o build/packs/ru-0.2.0.zip https://github.com/primigenum/bloodboard/releases/download/v0.2.0/ru-0.2.0.zip
 bun scripts/validate_packs.ts --zips build/packs
-# ... , zip ok 727687 B / 273436 B / 307024 B
+# ... , zip ok 723851 B / 778814 B / 716451 B
 ```
 
 The `--zips` mode adds the archive size and SHA-256 against the catalog, the exact
 four root entries, and that the embedded `manifest.json` and payloads match the
 repository pack (it reads the zip with a small built-in parser plus
 `node:zlib`). CI (`.github/workflows/ci.yml`) runs both modes; when a release asset
-is missing (for example for a future tag), the download step prints a warning and
-skips only that mode.
+is missing (for example for a future tag, currently `v0.2.4`/`v0.2.0` until
+published), the download step prints a warning and skips only that mode.
 
 ## Evaluation and latency
 
@@ -167,11 +173,14 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 91/91), `lint` 0, eval
   `el perrro es mu grande`, `hola qeu tal yo tambein qiero`) and 2 negatives
   (`hola si que tal` with known words and `tsl que tal` without context).
 - K25b engine changes: `Engine.next_words` scores the trigram `(prev, current)`,
-  bigram `(current)`/`(prev)` and unigram candidates with the same deterministic
-  linear interpolation used by `suggest_ex_ctx` (`CTX_LAMBDA_TRIGRAM = 0.65`,
-  `CTX_LAMBDA_BIGRAM = 0.25`, `CTX_LAMBDA_UNIGRAM = 0.10`, `CTX_SCORE_SCALE = 1e9`,
-  active orders renormalized); each context contributes its top `NEXT_MAX_ROWS = 32`
-  rows by weight (totals over the full context), surfaces are deduplicated across
+  bigram `(current)`/`(prev)` and unigram candidates with deterministic linear
+  interpolation (`CTX_LAMBDA_TRIGRAM = 0.65`, `CTX_LAMBDA_BIGRAM = 0.25`,
+  `CTX_LAMBDA_UNIGRAM = 0.10`; bigram-only contexts use
+  `NEXT_BIGRAM_ONLY_LAMBDA_BIGRAM = 0.18` and `NEXT_BIGRAM_ONLY_LAMBDA_UNIGRAM = 0.04`;
+  `CTX_SCORE_SCALE = 1e9`, active orders renormalized). `suggest_ex_ctx` prefix
+  scoring uses `PREFIX_LAMBDA_TRIGRAM = 0.75`, `PREFIX_LAMBDA_BIGRAM = 0.20`
+  and `PREFIX_LAMBDA_UNIGRAM = 0.05`. Each context contributes its top
+  `NEXT_MAX_ROWS = 32` rows by weight (totals over the full context), surfaces are deduplicated across
   contexts, ranked by score desc then text asc and truncated to `max_suggestions`.
   Unknown or empty contexts no longer return empty: they fall back to deterministic
   unigrams (up to `max_suggestions`; active user words first by insertion weight desc
@@ -183,9 +192,11 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 91/91), `lint` 0, eval
   user-dictionary words join the candidate pool with zero n-gram weight (folded
   duplicates skipped), so they compete
   through the unigram term. Learned rows fuse through `merge_learned_next`
-  with a budget capped by the pack context total (effective weight
-  `min(weight, remaining)`, at most `NEXT_MAX_ROWS` rows, saturated), so they cannot
-  hide the pack bigram/trigram. The C ABI and header are unchanged (19 symbols). ES
+  with a budget capped by the pack context total (`LEARNED_NEXT_SHARE_PCT = 100`;
+  effective weight `min(weight, remaining)`, at most `NEXT_MAX_ROWS` rows,
+  saturated), so they cannot hide the pack bigram/trigram; learned bigram rows
+  are skipped when the pack has trigram rows for the context. The C ABI and
+  header are unchanged (19 symbols). ES
   trigram top1 15.599 / top3 25.236 / MRR 0.2200 / recall@10 37.840 (baseline
   14.973 / 23.452 / 0.2030 / 32.463); EN/RU trigram top3 and MRR also improve;
   `autoBAD` and valid-case counts are unchanged. Host `next_words` p95 is
@@ -193,11 +204,11 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 91/91), `lint` 0, eval
   and commands: [`eval/predictions_k25b.md`](eval/predictions_k25b.md).
 - K25d engine changes (personalization calibration, measured with simulated
   history): `collect_next` (the `P` candidates of `suggest_ex_ctx` and the short
-  contextual `C` chips) now merges learned rows under the same bounded budget as
-  `merge_learned_next` (at most `NEXT_MAX_ROWS` rows by weight desc then
-  `next_key` asc, effective weight `min(weight, remaining)`, budget = pack context
-  total or `MAX_LEARNED_WEIGHT` when the context has no pack rows), so learned rows
-  cannot dominate the pack context. `bigram_weight` adds a learned bigram row only
+  contextual `C` chips) now merges learned rows under a bounded budget (at most
+  `NEXT_MAX_ROWS` rows by weight desc then `next_key` asc, effective weight
+  `min(weight, remaining)`, budget = pack context total or `MAX_LEARNED_WEIGHT`
+  when the context has no pack rows; currently `LEARNED_P_SHARE_PCT = 4`), so
+  learned rows cannot dominate the pack context. `bigram_weight` adds a learned bigram row only
   when that pair exists in the pack, capped by the pack weight
   (`min(learned, pack)`), so it amplifies a pack context but cannot invent one.
   Two Blood tests added (`history feeding policy replays deterministically`,
@@ -208,6 +219,67 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 91/91), `lint` 0, eval
   in all groups ES/EN/RU. Metrics, split hashes, `autoBAD` comparison and commands:
   [`eval/predictions_k25d.md`](eval/predictions_k25d.md); versioned results in
   `eval/predictions/personalization/{es,en,ru}/`.
+- T4c engine changes (learned-mass calibration, measured with the typing
+  benchmark): learned `next_words` rows fuse with a budget of `pack_total *
+  LEARNED_NEXT_SHARE_PCT / 100` (`100`; `MAX_LEARNED_WEIGHT` when the pack has no
+  context rows), learned bigram rows are skipped when the pack has trigram rows
+  for `(prev, current)`, and contextual `collect_next` (`P`/`C`) caps learned rows
+  at `LEARNED_P_SHARE_PCT = 4` of the pack context total. On the ES typing
+  benchmark (5 seeds, corrected space accounting) pass 2 cuts `greedy` actions
+  -66.3% and `next_word` -74.7%; on unseen text B the learned state keeps `greedy`
+  +0.28%, `next_word` +0.19%, `prefix` +0.14% and `type` 0% (tolerance 0.5%).
+  ABI and header unchanged (19 symbols).
+- T4f engine changes (learning regression on unseen text, typing benchmark):
+  learned bigram rows in `next_words` merge only for bare `(current)` contexts
+  (`prev` empty), since in two-word contexts they competed with the pair's
+  trigram evidence, and contextual `P` promotes user-dictionary words only when
+  `plen >= USER_PREFIX_MIN_PLEN = 2` and `wlen >= USER_PREFIX_MIN_WLEN = 10`.
+  On ES public 5k (10 seeds) unseen-text B stays within `+0.20%` `next_word`,
+  `+0.01%` `prefix`, `+0.22%` `greedy` (`type` 0%) while pass 2 cuts `next_word`
+  -69.4%, `prefix` -30.2% and `greedy` -59.9%; cross `userA -> publicB` B is at
+  most +0.48% and self `A -> B` at most -0.48%. `publicA -> userB` (public
+  history, unseen user text) remains at +1.08% `next_word` / +0.78% `prefix` /
+  +0.99% `greedy`: learned trigrams in `next_words` drive both that overshoot and
+  the A gain, and the learned-trigram tests pin the weight, so it is documented
+  as a measured limit. ABI and header unchanged (19 symbols).
+- T4e engine latency measurement and hot-path optimizations:
+  `scripts/bench_latency.ts` measures per-operation host latency over the C ABI
+  with the app call policy (`off`/`empty`/`replay`/`full`; aggregates, counters
+  and hashes only). With a realistic replay (156 user words + 2720 learned rows)
+  `next_words` p50 is 47-74 us in ES/EN/RU (was 1.28-2.76 ms) and
+  `suggest_ex_ctx` p50 drops 5-30% (long words ~0.85-1.18 ms; worst host peak
+  6.35 ms in ES short-prefix typing); `is_known`, `user_add` and `learn` stay in
+  the microsecond range. Changes: fold user words and pack/learned surfaces once
+  per merge (`next_ranked`, `merge_learned_next`, `collect_next`) and a banded
+  bounded edit distance in `scalar_distance`. Benchmark output SHA-256 per
+  operation, heldout next-word metrics, typing-benchmark default/`--learning`
+  JSON and the 91 Blood tests are unchanged; C ABI/header keep 19 symbols. No
+  measured core call explains the 101 ms trace maximum.
+- T5 context coverage within the 2 MiB payload (ES 0.2.4, EN/RU 0.1.1): the
+  builder caps one-word contexts (1,280 rows in ES, 192 in EN/RU) because
+  `collect_next` walks every row of the context; heldout next-word top1
+  (bigram/trigram) is ES 12.27/15.80, EN 11.13/14.19 and RU 10.26/12.79 (was
+  12.21/15.62, 10.14/11.60, 9.30/10.62), the default typing-goal actions
+  improve or stay flat, ES unseen-text B stays within 0.5% (-0.26%
+  `next_word`, +0.39% `prefix`, +0.37% `greedy`), and host `suggest_ex_ctx`
+  p95 drops (empty scenario short-prefix typing: ES 2.49 -> 1.43 ms, EN 1.26
+  -> 0.44 ms, RU 0.66 -> 0.53 ms). ABI/header unchanged (19 symbols).
+- T5b EN/RU lexicon expansion (EN/RU 0.2.0, ES stays 0.2.4):
+  `scripts/build_pack_data.ts` lifts the EN/RU mined-word cap (26,000 ->
+  400,000; `minWordCount` 4 unchanged) so `lexicon.txt` grows EN 26,207 ->
+  31,383 words (305,464 -> 363,870 B) and RU 26,152 -> 55,361 words (511,646 ->
+  1,104,616 B); `ngrams.txt` stays within the 2 MiB payload (EN 129,779 rows,
+  2,097,129 B; RU 78,152 rows, 2,097,148 B). Heldout token coverage (len >= 2,
+  folded) rises EN 93.89% -> 94.25% and RU 90.77% -> 95.16%; heldout next-word
+  top1 bigram/trigram is EN 11.13/14.19 -> 11.13/14.18, RU 10.26/12.79 ->
+  10.33/12.87, ES unchanged at 12.27/15.80. Typing-goal default (5 seeds): EN
+  `greedy` -0.07%, `next_word` +0.04%, RU `greedy` -1.34%, `prefix` -1.26%,
+  ES identical; `--learning` unseen-text B stays within 0.5% (EN `greedy`
+  -0.08% and `next_word` +0.04%; RU `prefix` -0.04% and `next_word` 0%) and ES
+  is unchanged. Host p95 base -> full stays within the accepted T5c envelope
+  (max delta EN +13.5%, RU +32.7% in cells >50 us; absolute p95 <= 234 us);
+  leak audit direct heldout leak is 0% for EN (unchanged) and 0% for RU (was
+  0.022% bigram / 0.004% trigram). ABI/header/prebuilts unchanged (19 symbols).
 - K12c pack ES 0.2.3: 135,081 n-grams (81 curated + 135,000 mined) with curated
   `hola` and `hola que` rows; `suggest_ex_ctx` `q` after `hola` ranks `qué`,
   `que` (`Q`: `QUÉ`, `QUE`), `t` after `hola que` ranks `tal`, and `next_words`
@@ -223,7 +295,7 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 91/91), `lint` 0, eval
   prev1 hola` p95 964.720 us; `suggest_ex_ctx t prev1 que prev2 hola` p95
   4431.366 us; `suggest_ex holamundo` p95 513.755 us and `suggest_ex porejemplo`
   p95 462.418 us. Raw numbers are in `eval/report.md`; not measured on arm64.
-- Packs: ES 25509 words / 135081 n-grams; EN 26207 / 30049; RU 26152 / 30043.
+- Packs: ES 25509 words / 134542 n-grams; EN 31383 / 129779; RU 55361 / 78152.
 
 Reproduce the evaluation from this directory with a temporary Blood store:
 
@@ -241,43 +313,67 @@ authored for BloodBoard; it is not borrowed from Claviatura.
 
 The complete pack format, C ABI, build commands and artifact hashes are in
 [`PACK_FORMAT.md`](PACK_FORMAT.md). The Blood language toolchain (`blood`, current
-default 0.0.27; the current prebuilts below were produced with 0.0.27 + NDK r28c,
+default 0.0.29; the current prebuilts below were produced with 0.0.29 + NDK r28c,
 while the K25b reference artifacts were produced with 0.0.21/0.0.23) is not
 publicly distributed, so this repository's CI does not compile the core. Build
 outputs are not committed; the app repository ships the prebuilt
-`libteclado_blood.so` (arm64-v8a) used by the APK (Blood 0.0.27 arm64 build,
-468,016 bytes, SHA-256
-`9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`).
+`libteclado_blood.so` (arm64-v8a) used by the APK: in app `0.2.0-blood`
+(versionCode 37, embedded catalog `65733384…`, packs ES 0.2.4 / EN 0.2.0 / RU
+0.2.0, `v0.2.4`/`v0.2.0` not published yet) it is the current arm64 build below
+(Blood 0.0.29, 472,440 bytes, SHA-256
+`a73e91ddd26da4bd64abbeeee3a995dfcd787947b042970e56980aa576e78c15`). App CI
+checks out this repository's `main`, so its catalog tests fail with the old
+catalog until this PR merges; CI here skips `validate_packs.ts --zips` until the
+new release assets exist.
 
-Current artifacts (2026-12-31, Blood 0.0.27 + NDK r28c, reproducible byte for
+Current artifacts (2027-01-01, Blood 0.0.29 + NDK r28c, reproducible byte for
 byte):
 
-- Android arm64 `libteclado_blood.so`: 468,016 bytes, SHA-256
-  `9fdc3d9e0cdad6080f8adfc569e4283fec137ead70d641a4da76f93a3bcb5212`; the app
-  repository ships this prebuilt.
-- Host x86_64 `libteclado_blood_host.so`: 552,568 bytes, SHA-256
-  `dd4c2942d024b210a96f7569a7057a99d1a2905adb0de4d034c4ccbe35b24091`.
+- Android arm64 `libteclado_blood.so`: 472,440 bytes, SHA-256
+  `a73e91ddd26da4bd64abbeeee3a995dfcd787947b042970e56980aa576e78c15`.
+- Host x86_64 `libteclado_blood_host.so`: 572,448 bytes, SHA-256
+  `1f509ccf141b2921c4d3001203a340cb134b8aca0949dc6acc9464200c18eafb`.
 - Generated header `teclado_blood.h`: 3444 bytes, SHA-256
   `6ac566d188f429ba3bff63554c799ecd75736e270145e9b14ddf81b040c2505f` (unchanged
   since K22; includes `teclado_blood_suggest_ex`, `teclado_blood_suggest_ex_ctx`
   and the 6 K14 personalization exports; the app repository vendored
   `jni/teclado_blood.h` stays byte-identical; 19 exported symbols unchanged).
 
+These builds add the in-memory deletion-variant index behind the edit probes
+(pack format, ABI and outputs unchanged; see `PACK_FORMAT.md`, corrections
+`(c)`): roughly 8 bytes per indexed variant, about 7.4 MB for a 26k-word pack
+and 17.5 MB for the 55k-word full RU trial, built once at `Engine.load`.
+
+Historical artifacts (2027-01-01 morning, Blood 0.0.29 + NDK r28c; linear edit
+scan, superseded by the artifacts above): Android arm64 `libteclado_blood.so`
+453,688 bytes, SHA-256
+`219ea74ec0789d7a568f031d4f8caef70a6564de45197130aface4e847ac8219`; host x86_64
+`libteclado_blood_host.so` 545,632 bytes, SHA-256
+`fc9a3fd8c7bb26802f9330646a4331f0d53b805930cd2528653009f0a5c4d644`; same
+`teclado_blood.h` (3,444 bytes, 19 symbols).
+
+Historical artifacts (2026-12-31, Blood 0.0.27 + NDK r28c; superseded by the
+2027-01-01 artifacts above): Android arm64 `libteclado_blood.so` 470,640 bytes,
+SHA-256 `e27a6e3b343f25e007180b1a390eac2797f7b9550bb951920ccb92855b872bd5`;
+host x86_64 `libteclado_blood_host.so` 556,664 bytes, SHA-256
+`d15971c7f72ec27c1c09b4e0669e5122275086bac2d07376781562ac5db33b55`; same
+`teclado_blood.h` (3,444 bytes, 19 symbols).
+
 Historical artifacts (2026-12-30, Blood 0.0.27 + NDK r28c; superseded by the
-2026-12-31 artifacts above): Android arm64 `libteclado_blood.so` 465,264 bytes,
+2027-01-01 artifacts above): Android arm64 `libteclado_blood.so` 465,264 bytes,
 SHA-256 `5de21481c0275481c8a7280671eefe7790bb48c18c468c542115f0bce953a096`;
 host x86_64 `libteclado_blood_host.so` 547,640 bytes, SHA-256
 `0c24c0a0f0ee59b030dd860dddc47167b13ae7c85797307d82db2fa77d2cd53f`; same
 `teclado_blood.h` (3,444 bytes, 19 symbols).
 
-Gates for the current sources ran with Blood 0.0.27 (load/check ok, `test
+Gates for the current sources ran with Blood 0.0.29 (load/check ok, `test
 teclado_blood_core --frozen` 91/91, `lint` 0, eval 285/285; `validate_packs.ts`
 3 packs ok and `analyze_traces.test.ts` 37 pass) and rebuilds of the prebuilt
 sources are byte-identical with the same packs and C ABI.
 Historical K25b reference
 artifacts measured 2026-12-27/28 (host build in `tb-k25/b/new/` and arm64 build
 in `tb-k25/b/arm/`, not regenerated into this repository's `build/`),
-superseded by the 2026-12-31 artifacts above:
+superseded by the 2027-01-01 artifacts above:
 
 - Android arm64 `libteclado_blood.so` (Blood 0.0.21, `#ecd70744`, NDK r28c):
   526240 bytes, SHA-256
@@ -296,7 +392,7 @@ Gates for K25b ran with Blood 0.0.23 (load/check ok, tests 63/63 at K25b, `lint`
 toolchains rebuilt the sources byte-identically (0.0.21 + NDK r28c arm64 and
 0.0.23 host) with the same packs and C ABI. K22 artifacts (arm64 `0bba37bb…`
 502048 bytes, host `268628c1…` 568160 bytes) and earlier K14/K21 artifacts are
-historical and superseded by the 2026-12-31 artifacts above; an arm64 build with
+historical and superseded by the 2027-01-01 artifacts above; an arm64 build with
 0.0.23 was not verified.
 
 With the toolchain installed:
@@ -333,7 +429,7 @@ exit before writing if either payload would exceed 2 MiB or their sum 4 MiB.
 `manifest.json` (inventory with exact size/SHA-256 per payload), the release zips
 and `build/packs/<id>-<version>.json` are assembled separately. Rebuilding the zips
 requires only the four pack files (with `zip -X` from inside `packs/<id>/`,
-preserving the four root entries; for ES 0.2.3 the mtimes are pinned with
+preserving the four root entries; mtimes are pinned with
 `touch -d 2026-01-01T00:00:00Z` under `TZ=UTC`; the archive is byte-identical when
 rebuilt from the same files and mtimes).
 
@@ -392,6 +488,22 @@ bun scripts/auto_suite.ts --lib <libteclado_blood_host.so> --pack <pack_dir> --l
 - `scripts/eval_personalization_lib.ts`: shared library module (no CLI) with the
   heldout tokenizer, split/hash and disjointness check, and history feed used by
   `eval_personalization.ts` and `auto_suite.ts`.
+
+- `scripts/bench_latency.ts`: host latency benchmark over the C ABI
+  (`suggest_ex_ctx` plus `is_known` as one request, `next_words`, `user_add`,
+  `learn`, clears and `set_personalization`) applying the app call policy
+  (`maxEdits` 2 for 7+ scalars else 1, `wantCorrections` from 2 scalars,
+  `next_words(prev2, prev1)`). Deterministic scenarios `off`, `empty`, `replay`
+  (156 user words + 2720 learned rows derived from the public heldout split) and
+  `full` (2000 + 10000, cap paths); each operation reports nearest-rank
+  p50/p90/p95/p99/max, counts over 1/5/10/50 ms and an output SHA-256. Outputs
+  carry aggregates, counters and hashes only (never input text) and belong
+  outside the repo (`--out`); optional `--scenarios`, `--ops`, `--iterations`,
+  `--warmup`, `--sample-words`, `--seed` and `--label`:
+
+```sh
+bun scripts/bench_latency.ts --pack <pack_dir> --heldout <heldout.tsv> --lib <libteclado_blood_host.so> --lang es --out <dir> --label <name>
+```
 
 - `scripts/train_nextword_reranker.ts`: offline deterministic training and int8
   export of the B0 next-word re-ranker from a train-only pack and TSV; optional

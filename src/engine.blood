@@ -455,6 +455,145 @@ priv fn lower_bound_user_prefix_key(engine: Engine, key: str) -> u64 {
     lo
 }
 
+/// Index of the `PredSlot` whose `node` equals `node`, or `u64.MAX`.
+priv fn pred_slot_find(slots: Vec<PredSlot>, node: u64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = slots.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if slots[mid].node < node {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    if lo < slots.len() && slots[lo].node == node { lo } else { u64.MAX }
+}
+
+/// Appends up to `limit` distinct applied texts from one precomputed bucket list,
+/// including every entry tied in `(freq, bytes)` with the boundary so the caller's
+/// final comparator sees the complete tie group.
+priv fn collect_pred_stream(
+    engine: Engine,
+    mut cands: Vec<PredCand>,
+    lo: u64,
+    count: u64,
+    pkey_len: u64,
+    pattern: CasePattern,
+    exact_priority: bool,
+    exact_freq: u64,
+    limit: u64
+) {
+    let src: Vec<u64> = engine.pred_words
+    let mark: u64 = cands.len()
+    let distinct: u64 = 0u64
+    let boundary_freq: u64 = 0u64
+    let boundary_bytes: u64 = 0u64
+    let i: u64 = 0u64
+    while i < count {
+        let idx: u64 = src[lo + i]
+        let w: LexWord = engine.words[idx]
+        let freq: u64 = w.freq
+        let bytes: u64 = w.word.len()
+        if exact_priority && freq * 20u64 < exact_freq { break }
+        if distinct >= limit && (freq != boundary_freq || bytes != boundary_bytes) { break }
+        let text: str = apply_input_case(engine, w.word, pattern)
+        let extra: u64 = if w.scalar_count > pkey_len { w.scalar_count - pkey_len } else { 0u64 }
+        cands.push(PredCand { text: text.clone(), freq, bytes, extra, exact: false, user: false })
+        let duplicate: bool = for k in mark..(cands.len() - 1u64) {
+            if cands[k].text == text { break true }
+        } else { false }
+        if !duplicate {
+            distinct += 1u64
+            if distinct == limit {
+                boundary_freq = freq
+                boundary_bytes = bytes
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Pack-side candidates for a folded prefix of 0..=2 scalars when every pack word
+/// has `prefix_key == key` (no prefix-fold extras): exact terminal group plus the
+/// cached near/far completion lists of that trie node.
+priv fn Engine.collect_pred_short(
+    engine: Engine,
+    mut cands: Vec<PredCand>,
+    pkey: str,
+    pkey_len: u64,
+    pattern: CasePattern,
+    exact_priority: bool,
+    exact_freq: u64,
+    limit: u64
+) {
+    let nodes: Vec<TrieNode> = engine.lex_trie
+    let node: u64 = 0u64
+    let valid: bool = true
+    if pkey_len > 0u64 {
+        let d0: std.text.Decoded = std.text.decode_char(pkey, 0u64)
+        let next0: u64 = trie_child(nodes, 0u64, d0.c)
+        if next0 == u64.MAX {
+            valid = false
+        } else {
+            node = next0
+            if pkey_len == 2u64 {
+                let d1: std.text.Decoded = std.text.decode_char(pkey, d0.len)
+                let next1: u64 = trie_child(nodes, node, d1.c)
+                if next1 == u64.MAX {
+                    valid = false
+                } else {
+                    node = next1
+                }
+            }
+        }
+    }
+    if !valid { return }
+    let tcount: u64 = nodes[node].term_count
+    if tcount > 0u64 {
+        let tlo: u64 = nodes[node].term_lo
+        let ti: u64 = tlo
+        while ti < tlo + tcount {
+            let w: LexWord = engine.words[ti]
+            let text: str = apply_input_case(engine, w.word, pattern)
+            cands.push(PredCand {
+                text,
+                freq: w.freq,
+                bytes: w.word.len(),
+                extra: 0u64,
+                exact: true,
+                user: false,
+            })
+            ti += 1u64
+        }
+    }
+    let slot: u64 = pred_slot_find(engine.pred_slots, node)
+    if slot == u64.MAX { return }
+    let s: PredSlot = engine.pred_slots[slot]
+    collect_pred_stream(
+        engine,
+        mut cands,
+        s.near_lo,
+        s.near_len,
+        pkey_len,
+        pattern,
+        exact_priority,
+        exact_freq,
+        limit,
+    )
+    collect_pred_stream(
+        engine,
+        mut cands,
+        s.far_lo,
+        s.far_len,
+        pkey_len,
+        pattern,
+        exact_priority,
+        exact_freq,
+        limit,
+    )
+}
+
 priv fn push_user_pred_at(
     engine: Engine,
     mut cands: Vec<PredCand>,
@@ -481,38 +620,51 @@ priv fn push_user_pred_at(
 
 priv fn Engine.predict_folded(engine: Engine, prefix: str, pkey: str) -> Vec<str> {
     let limit: u64 = engine.rules.max_suggestions
+    if limit == 0u64 { return Vec.new() }
     let pattern: CasePattern = engine.rules.case_pattern(prefix)
     let exact_freq: u64 = lex_max_freq(engine, pkey)
     let exact_priority: bool = exact_freq >= 500u64
     let pkey_len: u64 = pkey.char_count()
     let short_prefix: bool = pkey_len <= 2u64
     let cands: Vec<PredCand> = Vec.new()
-    // Lexicon is sorted by `key`: matching keys form a contiguous range.
-    let ki: u64 = lower_bound_words(engine.words, pkey)
-    while ki < engine.words.len() && engine.words[ki].key.starts_with(pkey) {
-        push_pred_at(engine, mut cands, ki, pkey, pattern, exact_priority, exact_freq, pkey_len)
-        ki += 1u64
-    }
-    // `prefix_key` order differs from `key` order (prefix_fold), so scan its index range;
-    // skip words already emitted from the key range. An empty prefix is already fully
-    // covered by the key range.
-    let pi: u64 = if pkey.len() > 0u64 { lower_bound_prefix_key(engine, pkey) } else { engine.prefix_order.len() }
-    while pi < engine.prefix_order.len() {
-        let idx: u64 = engine.prefix_order[pi]
-        if !engine.words[idx].prefix_key.starts_with(pkey) { break }
-        if !engine.words[idx].key.starts_with(pkey) {
-            push_pred_at(
-                engine,
-                mut cands,
-                idx,
-                pkey,
-                pattern,
-                exact_priority,
-                exact_freq,
-                pkey_len,
-            )
+    if engine.prefix_fold_extra.len() == 0u64 && short_prefix {
+        engine.collect_pred_short(
+            mut cands,
+            pkey,
+            pkey_len,
+            pattern,
+            exact_priority,
+            exact_freq,
+            limit,
+        )
+    } else {
+        // Lexicon is sorted by `key`: matching keys form a contiguous range.
+        let ki: u64 = lower_bound_words(engine.words, pkey)
+        while ki < engine.words.len() && engine.words[ki].key.starts_with(pkey) {
+            push_pred_at(engine, mut cands, ki, pkey, pattern, exact_priority, exact_freq, pkey_len)
+            ki += 1u64
         }
-        pi += 1u64
+        // `prefix_key` order differs from `key` order (prefix_fold), so scan its index range;
+        // skip words already emitted from the key range. An empty prefix is already fully
+        // covered by the key range.
+        let pi: u64 = if pkey.len() > 0u64 { lower_bound_prefix_key(engine, pkey) } else { engine.prefix_order.len() }
+        while pi < engine.prefix_order.len() {
+            let idx: u64 = engine.prefix_order[pi]
+            if !engine.words[idx].prefix_key.starts_with(pkey) { break }
+            if !engine.words[idx].key.starts_with(pkey) {
+                push_pred_at(
+                    engine,
+                    mut cands,
+                    idx,
+                    pkey,
+                    pattern,
+                    exact_priority,
+                    exact_freq,
+                    pkey_len,
+                )
+            }
+            pi += 1u64
+        }
     }
     if engine.personalized {
         let uki: u64 = lower_bound_user_words(engine, pkey)
@@ -618,11 +770,12 @@ priv fn collect_next(engine: Engine, prev_key: str, cur_key: str) -> Vec<NextCan
         i += 1u64
     }
     if engine.personalized {
-        // Learned rows of the context are fused with the same bounded budget as
-        // `merge_learned_next`: a pack context's total weight caps the effective
-        // learned mass and at most `NEXT_MAX_ROWS` rows are taken (weight desc, key
-        // asc), so user rows can promote a continuation but never swamp the pack
-        // distribution or the scan cost of the contextual prefix list.
+        // Learned rows of the context are fused with a small share
+        // (`LEARNED_P_SHARE_PCT`) of the pack context total (or
+        // `MAX_LEARNED_WEIGHT` when the context has no pack rows) and at most
+        // `NEXT_MAX_ROWS` rows are taken (weight desc, key asc), so user rows can
+        // promote a continuation but never swamp the pack distribution or the scan
+        // cost of the contextual prefix list.
         let li: u64 = lower_bound_learned_context(engine, prev_key, cur_key)
         let rows: Vec<LearnedNgram> = Vec.new()
         let lj: u64 = li
@@ -652,21 +805,28 @@ priv fn collect_next(engine: Engine, prev_key: str, cur_key: str) -> Vec<NextCan
                 pack_total = sat_add_u64(pack_total, out[oi].weight)
                 oi += 1u64
             }
-            let remaining: u64 = if pack_total > 0u64 { pack_total } else { MAX_LEARNED_WEIGHT }
+            let remaining: u64 = if pack_total > 0u64 {
+                pack_total * LEARNED_P_SHARE_PCT / 100u64
+            } else { MAX_LEARNED_WEIGHT }
             let used: u64 = 0u64
+            // Fold pack surfaces once; appended learned surfaces fold to their own next_key.
+            let out_keys: Vec<str> = Vec.with_capacity(out.len() + NEXT_MAX_ROWS)
+            for o in out {
+                out_keys.push(engine.rules.fold(o.text))
+            }
             for r in rows {
                 if remaining == 0u64 || used >= NEXT_MAX_ROWS { break }
                 let eff: u64 = if r.weight > remaining { remaining } else { r.weight }
                 remaining -= eff
                 used += 1u64
-                let match_idx: u64 = for m in 0u64..out.len() {
-                    let folded: str = engine.rules.fold(out[m].text)
-                    if folded == r.next_key { break m }
-                } else { out.len() }
+                let match_idx: u64 = for m in 0u64..out_keys.len() {
+                    if out_keys[m] == r.next_key { break m }
+                } else { out_keys.len() }
                 if match_idx < out.len() {
                     out[match_idx].weight = sat_add_u64(out[match_idx].weight, eff)
                 } else {
                     out.push(NextCand { text: r.next.clone(), weight: eff })
+                    out_keys.push(r.next_key.clone())
                 }
             }
         }
@@ -843,10 +1003,11 @@ priv fn collect_next_top(
     total
 }
 
-/// Fuses one context's learned rows into `xs`. Learned mass is capped by the pack
-/// context total (or `MAX_LEARNED_WEIGHT` when the context has no pack rows), taken
-/// in weight desc / key asc order, so a learned row can promote a continuation but
-/// never hide the pack distribution; returns the effective learned mass added.
+/// Fuses one context's learned rows into `xs`. Learned mass is capped at
+/// `pack_total * LEARNED_NEXT_SHARE_PCT / 100` (or `MAX_LEARNED_WEIGHT` when the
+/// context has no pack rows), taken in weight desc / key asc order, so a learned row
+/// can promote a continuation but never hide the pack distribution; returns the
+/// effective learned mass added.
 priv fn merge_learned_next(
     learned: Vec<LearnedNgram>,
     fold_rules: Vec<RulePair>,
@@ -896,19 +1057,25 @@ priv fn merge_learned_next(
             std.text.cmp(a.next_key, b.next_key)
         }
     })
-    let remaining: u64 = if pack_total > 0u64 { pack_total } else { MAX_LEARNED_WEIGHT }
+    let remaining: u64 = if pack_total > 0u64 {
+        pack_total * LEARNED_NEXT_SHARE_PCT / 100u64
+    } else { MAX_LEARNED_WEIGHT }
     let added: u64 = 0u64
     let used: u64 = 0u64
+    // Fold existing surfaces once; appended learned surfaces fold to their own next_key.
+    let xs_keys: Vec<str> = Vec.with_capacity(xs.len() + NEXT_MAX_ROWS)
+    for x in xs {
+        xs_keys.push(fold_with_scalars(fold_rules, from_cps, x.text))
+    }
     for r in rows {
         if remaining == 0u64 || used >= NEXT_MAX_ROWS { break }
         let eff: u64 = if r.weight > remaining { remaining } else { r.weight }
         remaining -= eff
         added = sat_add_u64(added, eff)
         used += 1u64
-        let match_idx: u64 = for m in 0u64..xs.len() {
-            let folded: str = fold_with_scalars(fold_rules, from_cps, xs[m].text)
-            if folded == r.next_key { break m }
-        } else { xs.len() }
+        let match_idx: u64 = for m in 0u64..xs_keys.len() {
+            if xs_keys[m] == r.next_key { break m }
+        } else { xs_keys.len() }
         if match_idx < xs.len() {
             if is_tri {
                 xs[match_idx].w_tri = sat_add_u64(xs[match_idx].w_tri, eff)
@@ -923,6 +1090,7 @@ priv fn merge_learned_next(
                 from_pack: false,
                 from_learned: true,
             })
+            xs_keys.push(r.next_key.clone())
         }
     }
     added
@@ -975,61 +1143,34 @@ priv fn unigram_next(engine: Engine, limit: u64) -> Vec<PrefixCand> {
     }
     let remaining: u64 = if out.len() < limit { limit - out.len() } else { 0u64 }
     if remaining == 0u64 { return out }
-    let words: Vec<LexWord> = engine.words
-    let top: Vec<NextCand> = Vec.new()
+    let top: Vec<UnigramTop> = engine.unigram_top
+    let taken_pack: u64 = 0u64
     let i: u64 = 0u64
-    while i < words.len() {
-        let key: str = words[i].key.clone()
-        let best_freq: u64 = 0u64
-        let best_word: str = ""
-        while i < words.len() && words[i].key == key {
-            let w: LexWord = words[i]
-            if best_word.len() == 0u64 || w.freq > best_freq
-                || (w.freq == best_freq && w.word < best_word) {
-                best_freq = w.freq
-                best_word = w.word.clone()
-            }
-            i += 1u64
-        }
+    while i < top.len() && taken_pack < remaining {
+        let e: UnigramTop = top[i]
         let taken: bool = for k in 0u64..user_rows.len() {
-            if user_rows[k].key == key { break true }
+            if user_rows[k].key == e.key { break true }
         } else { false }
-        if taken { continue }
-        let take: bool = if top.len() < remaining {
-            true
-        } else {
-            let last: NextCand = top[top.len() - 1u64]
-            best_freq > last.weight || (best_freq == last.weight && best_word < last.text)
+        if !taken {
+            out.push(PrefixCand {
+                text: e.text.clone(),
+                score: 0i64,
+                freq: 0u64,
+                user: false,
+                origin: ORIGIN_PACK,
+            })
+            taken_pack += 1u64
         }
-        if !take { continue }
-        let pos: u64 = for k in 0u64..top.len() {
-            if best_freq > top[k].weight
-                || (best_freq == top[k].weight && best_word < top[k].text) {
-                break k
-            }
-        } else { top.len() }
-        if top.len() >= remaining {
-            let _ = top.try_remove(remaining - 1u64)
-        }
-        let _ = top.insert(pos, NextCand { text: best_word.clone(), weight: best_freq }) ?? ()
-    }
-    for t in top {
-        out.push(PrefixCand {
-            text: t.text.clone(),
-            score: 0i64,
-            freq: 0u64,
-            user: false,
-            origin: ORIGIN_PACK,
-        })
+        i += 1u64
     }
     out
 }
 
 /// Contextual next-word ranking before the `max_suggestions` cap: interpolates trigram
 /// `(prev, current)`, bigram `(current)` or `(prev)` and unigram probabilities with
-/// the `CTX_LAMBDA_*` weights and `CTX_SCORE_SCALE`; inactive orders drop out and the
-/// remaining weights are renormalized. Unknown or empty contexts fall back to the
-/// deterministic unigram list instead of returning empty. With a user-dictionary context
+/// `CTX_LAMBDA_*` with a trigram context, `NEXT_BIGRAM_ONLY_LAMBDA_*` without one,
+/// and `CTX_SCORE_SCALE`; missing orders drop out and renormalize; unknown or empty
+/// contexts fall back to deterministic unigrams. With a user-dictionary context
 /// word and no pack context row, user words rank ahead of learned-only rows so local
 /// learning cannot hide the active user dictionary; a pack context row keeps the
 /// contextual ranking. Origins resolve as user dictionary `u` (folded key in
@@ -1069,7 +1210,13 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
             t_tri = sat_add_u64(pack_tri, add_tri)
         }
         pack_big = collect_next_top(ngrams, "", cur_key, false, mut cands)
-        let add_big: u64 = if learned_on {
+        // Learned bigram rows only refine bare `(current)` contexts (`prev` empty):
+        // with a two-word context they were learned from other text and compete
+        // with the pair's trigram evidence (pack rows, or the learned rows merged
+        // above), displacing candidates on new text. With no trigram row for
+        // `(prev, current)` the interpolated trigram probability covers the context
+        // and generic learned bigrams would only displace better evidence.
+        let add_big: u64 = if learned_on && prev_key.len() == 0u64 && pack_tri == 0u64 {
             merge_learned_next(
                 learned, fold_rules, from_cps, "", cur_key, false, pack_big, mut cands,
             )
@@ -1094,11 +1241,15 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
     // can surface them. Folded keys already offered by a context candidate are skipped
     // to avoid duplicate surfaces.
     if personalized && user_words.len() > 0u64 {
-        let key_cps: Vec<u32> = Vec.new()
+        // Fold every existing candidate once: user keys are unique, so the words
+        // appended below can never match a later user key and need not be rescanned.
+        let cand_keys: Vec<str> = Vec.with_capacity(cands.len())
+        for c in cands {
+            cand_keys.push(fold_with_scalars(fold_rules, from_cps, c.text))
+        }
         for w in user_words {
-            let present: bool = for k in 0u64..cands.len() {
-                fold_scalars_into(fold_rules, from_cps, cands[k].text, mut key_cps)
-                if cps_eq_str(key_cps, w.key) { break true }
+            let present: bool = for k in 0u64..cand_keys.len() {
+                if cand_keys[k] == w.key { break true }
             } else { false }
             if !present {
                 cands.push(NextRankCand {
@@ -1111,9 +1262,12 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
             }
         }
     }
-    let active: f64 = CTX_LAMBDA_UNIGRAM
-    if t_big > 0u64 { active += CTX_LAMBDA_BIGRAM }
-    if t_tri > 0u64 { active += CTX_LAMBDA_TRIGRAM }
+    let l3: f64 = if t_tri > 0u64 { CTX_LAMBDA_TRIGRAM } else { 0.0 }
+    let l2: f64 = if t_big > 0u64 {
+        if t_tri > 0u64 { CTX_LAMBDA_BIGRAM } else { NEXT_BIGRAM_ONLY_LAMBDA_BIGRAM }
+    } else { 0.0 }
+    let l1: f64 = if t_tri > 0u64 { CTX_LAMBDA_UNIGRAM } else { NEXT_BIGRAM_ONLY_LAMBDA_UNIGRAM }
+    let active: f64 = l1 + l2 + l3
     let ranked: Vec<PrefixCand> = Vec.with_capacity(cands.len())
     let key_cps: Vec<u32> = Vec.with_capacity(16u64)
     for c in cands {
@@ -1136,13 +1290,13 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
         }
         let prob: f64 = 0.0
         if t_tri > 0u64 && c.w_tri > 0u64 {
-            prob += CTX_LAMBDA_TRIGRAM * (c.w_tri.to_f64() / t_tri.to_f64())
+            prob += l3 * (c.w_tri.to_f64() / t_tri.to_f64())
         }
         if t_big > 0u64 && c.w_big > 0u64 {
-            prob += CTX_LAMBDA_BIGRAM * (c.w_big.to_f64() / t_big.to_f64())
+            prob += l2 * (c.w_big.to_f64() / t_big.to_f64())
         }
         if total_freq > 0.0 {
-            prob += CTX_LAMBDA_UNIGRAM * (freq.to_f64() / total_freq)
+            prob += l1 * (freq.to_f64() / total_freq)
         }
         let normalized: f64 = if active > 0.0 { prob / active } else { 0.0 }
         let score_f: f64 = (normalized * CTX_SCORE_SCALE).round()
@@ -1206,10 +1360,10 @@ priv fn Engine.next_ranked(engine: Engine, prev: str, current: str) -> Vec<Prefi
 }
 
 /// Next-word ranking over interpolated trigram `(prev, current)`, bigram `(current)`
-/// or `(prev)` and unigram probabilities. Interpolation weights and score scale match
-/// `predict_folded_ctx` (`CTX_LAMBDA_*`, `CTX_SCORE_SCALE`); inactive orders drop out
-/// and the remaining weights are renormalized. Unknown or empty contexts fall back to
-/// the deterministic unigram list instead of returning empty.
+/// or `(prev)` and unigram probabilities: `CTX_LAMBDA_*` with a trigram context,
+/// `NEXT_BIGRAM_ONLY_LAMBDA_*` without one, `PREFIX_LAMBDA_*` in `predict_folded_ctx`
+/// prefix ranking, `CTX_SCORE_SCALE`; missing orders renormalize; unknown or empty
+/// contexts fall back to deterministic unigrams instead of returning empty.
 pub fn Engine.next_words(engine: Engine, prev: str, current: str) -> Vec<str> {
     let limit: u64 = engine.rules.max_suggestions
     if limit == 0u64 { return Vec.new() }
@@ -1270,9 +1424,20 @@ priv fn scalar_distance(
         } else { true }
         if same { return Option<u64>.Some(0u64) }
     }
+    // Banded DP: a path to distance <= cap never leaves |i - j| <= cap, because
+    // every edit step changes that diagonal offset by at most one. Cells outside
+    // the band are clamped to cap + 1, so any value <= cap is exact and anything
+    // above it is still rejected identically.
+    let inf: u64 = cap + 1u64
     let width: u64 = m + 1u64
+    let total: u64 = width * 3u64
+    let k: u64 = 0u64
+    while k < total {
+        scratch[k] = inf
+        k += 1u64
+    }
     let j: u64 = 0u64
-    while j < width {
+    while j < width && j <= cap {
         scratch[j] = j
         j += 1u64
     }
@@ -1281,10 +1446,18 @@ priv fn scalar_distance(
         let cur_base: u64 = (i % 3u64) * width
         let prev_base: u64 = ((i + 2u64) % 3u64) * width
         let prev2_base: u64 = ((i + 1u64) % 3u64) * width
-        scratch[cur_base] = i
-        let row_min: u64 = i
-        let c: u64 = 1u64
-        while c <= m {
+        let lo: u64 = if i > cap { i - cap } else { 1u64 }
+        let hi: u64 = if i + cap < m { i + cap } else { m }
+        scratch[cur_base] = if lo == 1u64 { i } else { inf }
+        if lo > 1u64 {
+            scratch[cur_base + lo - 1u64] = inf
+        }
+        if hi < m {
+            scratch[cur_base + hi + 1u64] = inf
+        }
+        let row_min: u64 = if lo == 1u64 { i } else { inf }
+        let c: u64 = lo
+        while c <= hi {
             let cost: u64 = if a[i - 1u64] == b[c - 1u64] { 0u64 } else { 1u64 }
             let d: u64 = scratch[prev_base + c - 1u64] + cost
             if scratch[prev_base + c] + 1u64 < d { d = scratch[prev_base + c] + 1u64 }
@@ -1296,6 +1469,7 @@ priv fn scalar_distance(
                     d = scratch[prev2_base + c - 2u64] + 1u64
                 }
             }
+            if d > inf { d = inf }
             scratch[cur_base + c] = d
             if d < row_min { row_min = d }
             c += 1u64
@@ -1309,6 +1483,95 @@ priv fn scalar_distance(
     } else {
         Option<u64>.None
     }
+}
+
+/// Adds every distinct lexicon key word index stored under one `(length, hash)`
+/// variant inside the index bucket `[lo_pos, hi_pos)`, skipping indices already
+/// collected by another variant of the same probe.
+priv fn del_probe_add(
+    entries: Vec<u64>,
+    lo_pos: u64,
+    hi_pos: u64,
+    len_v: u64,
+    h: u64,
+    mut out: Vec<u64>
+) {
+    let lo_key: u64 = del_entry(len_v, h, 0u64)
+    let hi_key: u64 = lo_key + DEL_INDEX_WORD_SPAN
+    let lo: u64 = lo_pos
+    let bhi: u64 = hi_pos
+    while lo < bhi {
+        let mid: u64 = (lo + bhi) / 2u64
+        if entries[mid] < lo_key { lo = mid + 1u64 } else { bhi = mid }
+    }
+    let i: u64 = lo
+    while i < hi_pos && entries[i] < hi_key {
+        let wi: u64 = entries[i] & (DEL_INDEX_WORD_SPAN - 1u64)
+        let dup: bool = for k in 0u64..out.len() {
+            if out[k] == wi { break true }
+        } else { false }
+        if !dup { out.push(wi) }
+        i += 1u64
+    }
+}
+
+/// First word index of each pack key whose up-to-two-deletion variants intersect the
+/// query's variants within `cap` deletions. Callers still verify the exact OSA distance.
+/// Variants are bucketed by scalar length: a query variant of length `v` can only match
+/// keys of `v..v+2` scalars, so lengths the lexicon cannot produce skip their whole
+/// family of variants (long words cost nothing once no key is near their length).
+priv fn edit_probe_candidates(engine: Engine, key_scalars: Vec<u32>, cap: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    let entries: Vec<u64> = engine.del_index
+    let off: Vec<u64> = engine.del_len_off
+    if entries.len() == 0u64 || cap > 2u64 { return out }
+    let m: u64 = key_scalars.len()
+    if m == 0u64 || m > DEL_INDEX_LEN_MAX + 1u64 { return out }
+    let full_ok: bool = m <= DEL_INDEX_LEN_MAX && off[m + 1u64] > off[m]
+    let one_ok: bool = cap >= 1u64 && m >= 1u64 && m - 1u64 <= DEL_INDEX_LEN_MAX
+        && off[m] > off[m - 1u64]
+    let two_ok: bool = cap >= 2u64 && m >= 2u64 && m - 2u64 <= DEL_INDEX_LEN_MAX
+        && off[m - 1u64] > off[m - 2u64]
+    if full_ok {
+        del_probe_add(
+            entries,
+            off[m],
+            off[m + 1u64],
+            m,
+            del_hash_scalars(key_scalars, u64.MAX, u64.MAX),
+            mut out,
+        )
+    }
+    if !one_ok && !two_ok { return out }
+    let a: u64 = 0u64
+    while a < m {
+        if one_ok {
+            del_probe_add(
+                entries,
+                off[m - 1u64],
+                off[m],
+                m - 1u64,
+                del_hash_scalars(key_scalars, a, u64.MAX),
+                mut out,
+            )
+        }
+        if two_ok {
+            let b: u64 = a + 1u64
+            while b < m {
+                del_probe_add(
+                    entries,
+                    off[m - 2u64],
+                    off[m - 1u64],
+                    m - 2u64,
+                    del_hash_scalars(key_scalars, a, b),
+                    mut out,
+                )
+                b += 1u64
+            }
+        }
+        a += 1u64
+    }
+    out
 }
 
 /// Best correction within `max_edits` (capped by the pack's `max_edits_cap`) on folded
@@ -1337,41 +1600,89 @@ priv fn Engine.autocorrect_folded(
     if cap == 0u64 { return Option.None }
     let key_scalars: Vec<u32> = decode_scalars(key)
     let key_count: u64 = key_scalars.len()
-    let max_width: u64 = key_count + cap + 1u64
-    let scratch: Vec<u64> = Vec.filled(max_width * 3u64, 0u64)
-    let w_scalars: Vec<u32> = Vec.with_capacity(max_width)
+    let accent_cost: u64 = engine.rules.accent_edit_cost
     let found: bool = false
     let best_cost: u64 = 0u64
     let best_freq: u64 = 0u64
     let best_word: str = ""
-    for w in engine.words {
-        let w_count: u64 = w.scalar_count
-        let diff: u64 = if w_count > key_count {
-            w_count - key_count
-        } else {
-            key_count - w_count
+    if cap <= 2u64 {
+        // Probe the deletion-variant index (flat in lexicon size), then verify each
+        // candidate key with the exact bounded OSA distance. Keys at distance zero
+        // also enter the index through their zero-deletion variant and compete with
+        // `accent_edit_cost` (accent-only corrections).
+        let candidates: Vec<u64> = edit_probe_candidates(engine, key_scalars, cap)
+        let max_width: u64 = key_count + cap + 1u64
+        let scratch: Vec<u64> = Vec.filled(max_width * 3u64, 0u64)
+        let w_scalars: Vec<u32> = Vec.with_capacity(max_width)
+        for wi in candidates {
+            let wkey: str = engine.words[wi].key
+            let w_count: u64 = engine.words[wi].scalar_count
+            let diff: u64 = if w_count > key_count {
+                w_count - key_count
+            } else {
+                key_count - w_count
+            }
+            if diff > cap { continue }
+            decode_scalars_into(wkey, mut w_scalars)
+            let dist: u64 = match scalar_distance(
+                key_scalars.view_of(),
+                w_scalars.view_of(),
+                cap,
+                mut scratch,
+            ) {
+                .Some(d) => d,
+                .None => continue,
+            }
+            let cost: u64 = if dist == 0u64 { accent_cost } else { dist }
+            if cost > max_edits { continue }
+            let ti: u64 = wi
+            while ti < engine.words.len() && engine.words[ti].key == wkey {
+                let w: LexWord = engine.words[ti]
+                let better: bool = !found || cost < best_cost
+                    || (cost == best_cost && (w.freq > best_freq
+                        || (w.freq == best_freq && w.word < best_word)))
+                if better {
+                    found = true
+                    best_cost = cost
+                    best_freq = w.freq
+                    best_word = w.word.clone()
+                }
+                ti += 1u64
+            }
         }
-        if diff > cap { continue }
-        decode_scalars_into(w.key, mut w_scalars)
-        let dist: u64 = match scalar_distance(
-            key_scalars.view_of(),
-            w_scalars.view_of(),
-            cap,
-            mut scratch,
-        ) {
-            .Some(d) => d,
-            .None => continue,
-        }
-        let cost: u64 = if dist == 0u64 { engine.rules.accent_edit_cost } else { dist }
-        if cost > max_edits { continue }
-        let better: bool = !found || cost < best_cost
-            || (cost == best_cost && (w.freq > best_freq
-                || (w.freq == best_freq && w.word < best_word)))
-        if better {
-            found = true
-            best_cost = cost
-            best_freq = w.freq
-            best_word = w.word.clone()
+    } else {
+        let max_width: u64 = key_count + cap + 1u64
+        let scratch: Vec<u64> = Vec.filled(max_width * 3u64, 0u64)
+        let w_scalars: Vec<u32> = Vec.with_capacity(max_width)
+        for w in engine.words {
+            let w_count: u64 = w.scalar_count
+            let diff: u64 = if w_count > key_count {
+                w_count - key_count
+            } else {
+                key_count - w_count
+            }
+            if diff > cap { continue }
+            decode_scalars_into(w.key, mut w_scalars)
+            let dist: u64 = match scalar_distance(
+                key_scalars.view_of(),
+                w_scalars.view_of(),
+                cap,
+                mut scratch,
+            ) {
+                .Some(d) => d,
+                .None => continue,
+            }
+            let cost: u64 = if dist == 0u64 { accent_cost } else { dist }
+            if cost > max_edits { continue }
+            let better: bool = !found || cost < best_cost
+                || (cost == best_cost && (w.freq > best_freq
+                    || (w.freq == best_freq && w.word < best_word)))
+            if better {
+                found = true
+                best_cost = cost
+                best_freq = w.freq
+                best_word = w.word.clone()
+            }
         }
     }
     if !found { return Option.None }
@@ -1528,6 +1839,18 @@ priv struct CtxShortInput {
     priv prev2_key: str,
 }
 
+@derive(Copy)
+priv struct CtxCollectFlags {
+    priv present: bool,
+    priv is_tri: bool,
+}
+
+@derive(Copy)
+priv struct SuggestExFlags {
+    priv want_autocorrect: bool,
+    priv use_context: bool,
+}
+
 priv struct CorrCand {
     priv text: str,
     priv freq: u64,
@@ -1584,17 +1907,39 @@ priv const SPLIT_EDIT_MIN_PIECE: u64 = 3u64
 priv const SUGGEST_EX_MAX_C: u64 = 3u64
 priv const SUGGEST_EX_MAX_S: u64 = 3u64
 priv const SUGGEST_EX_MAX_P: u64 = 10u64
-// Interpolation weights for contextual prefix ranking: trigram, bigram and unigram
+// Interpolation weights for contextual next-word ranking: trigram, bigram and unigram
 // probabilities are normalized by their context totals, weighted, then renormalized
 // over the orders that exist for the request.
 priv const CTX_LAMBDA_TRIGRAM: f64 = 0.65
 priv const CTX_LAMBDA_BIGRAM: f64 = 0.25
 priv const CTX_LAMBDA_UNIGRAM: f64 = 0.10
+// Bigram-only next-word contexts have no trigram mass to normalize against; this
+// split ranks their continuations above the plain next-word unigram share.
+priv const NEXT_BIGRAM_ONLY_LAMBDA_BIGRAM: f64 = 0.18
+priv const NEXT_BIGRAM_ONLY_LAMBDA_UNIGRAM: f64 = 0.04
+// Contextual prefix ranking starts from a typed prefix, so it trusts the trigram
+// context more than next-word ranking does.
+priv const PREFIX_LAMBDA_TRIGRAM: f64 = 0.75
+priv const PREFIX_LAMBDA_BIGRAM: f64 = 0.20
+priv const PREFIX_LAMBDA_UNIGRAM: f64 = 0.05
 priv const CTX_SCORE_SCALE: f64 = 1_000_000_000.0
 // Strongest continuations kept per context order; contexts fan out up to a few
 // thousand rows and the tail never reaches the top 10 while its weight still
 // counts in the context total.
 priv const NEXT_MAX_ROWS: u64 = 32u64
+// Learned mass a pack context may absorb is `pack_total * share / 100` so local
+// learning can reshape ranking without taking over the pack distribution. Next-word
+// ranking may double a pack context's mass; contextual prefix ranking keeps learned
+// rows to a small share so they surface a typed prefix without reshuffling pack
+// probabilities. Contexts without pack rows use `MAX_LEARNED_WEIGHT`.
+priv const LEARNED_NEXT_SHARE_PCT: u64 = 100u64
+priv const LEARNED_P_SHARE_PCT: u64 = 4u64
+// User-dictionary prefix promotion in contextual `P` (`ctx_user_prefix_match`) needs a
+// typed prefix of at least two scalars and a user word of at least ten: promoted user
+// words are emitted before pack candidates, and one-key or short completions were
+// displacing the pack word on new text.
+priv const USER_PREFIX_MIN_PLEN: u64 = 2u64
+priv const USER_PREFIX_MIN_WLEN: u64 = 10u64
 
 priv fn bigram_weight(engine: Engine, cur: str, next: str) -> u64 {
     let lo: u64 = 0u64
@@ -1895,15 +2240,22 @@ priv fn collect_corrections(
         }
     }
 
-    // Bounded OSA over folded lexicon keys for the remaining edits.
-    let max_width: u64 = key_count + cap + 1u64
-    let scratch: Vec<u64> = Vec.filled(max_width * 3u64, 0u64)
+    // Bounded OSA over folded lexicon keys: probe the deletion-variant index (flat in
+    // lexicon size), then verify each candidate key with the exact banded distance.
+    let probe_cands: Vec<u64> = edit_probe_candidates(engine, key_scalars, cap)
+    let max_width: u64 = key_count + cap + 2u64
+    let scratch: Vec<u64> = Vec.filled(3u64 * max_width, 0u64)
     let w_scalars: Vec<u32> = Vec.with_capacity(max_width)
-    for w in engine.words {
-        let w_count: u64 = w.scalar_count
-        let diff: u64 = if w_count > key_count { w_count - key_count } else { key_count - w_count }
+    for wi in probe_cands {
+        let wkey: str = engine.words[wi].key
+        let w_count: u64 = engine.words[wi].scalar_count
+        let diff: u64 = if w_count > key_count {
+            w_count - key_count
+        } else {
+            key_count - w_count
+        }
         if diff > cap { continue }
-        decode_scalars_into(w.key, mut w_scalars)
+        decode_scalars_into(wkey, mut w_scalars)
         let dist: u64 = match scalar_distance(
             key_scalars.view_of(),
             w_scalars.view_of(),
@@ -1913,10 +2265,15 @@ priv fn collect_corrections(
             .Some(d) => d,
             .None => continue,
         }
-        if dist == 0u64 { continue }
-        let text: str = apply_input_case(engine, w.word, pattern)
-        let ctx: u64 = candidate_context(engine, prev_key, w.key)
-        add_corr_candidate(mut out, word, text, w.freq, ctx, dist, dist)
+        if dist == 0u64 || dist > cap { continue }
+        let ti: u64 = wi
+        while ti < engine.words.len() && engine.words[ti].key == wkey {
+            let w: LexWord = engine.words[ti]
+            let text: str = apply_input_case(engine, w.word, pattern)
+            let ctx: u64 = candidate_context(engine, prev_key, w.key)
+            add_corr_candidate(mut out, word, text, w.freq, ctx, dist, dist)
+            ti += 1u64
+        }
     }
     // User words get the same length/distance pruning and edit cap as the pack.
     if user_layer {
@@ -2166,34 +2523,79 @@ priv fn lex_neighbor_match_words(
     })
 }
 
-/// Neighbor lookup across the pack lexicon and the active user dictionary.
-priv fn lex_neighbor_match(engine: Engine, cps: Vec<u32>) -> Option<SplitEditNeighbor> {
-    let pack: Option<SplitEditNeighbor> = lex_neighbor_match_words(engine, engine.words, cps)
-    match pack {
-        Option.Some(m) => Option.Some(m),
-        Option.None => {
-            if engine.personalized && engine.user_words.len() > 0u64 {
-                lex_neighbor_match_words(engine, engine.user_words, cps)
-            } else {
-                Option.None
-            }
+/// Follows `scalars[from..end]` from trie node `start`, or `u64.MAX` when the path
+/// leaves the trie.
+priv fn trie_walk_range(
+    nodes: Vec<TrieNode>,
+    start: u64,
+    scalars: Vec<u32>,
+    from: u64,
+    end: u64
+) -> u64 {
+    let n: u64 = start
+    let i: u64 = from
+    while i < end {
+        n = trie_child(nodes, n, scalars[i])
+        if n == u64.MAX { return u64.MAX }
+        i += 1u64
+    }
+    n
+}
+
+/// Records the best pack surface (frequency desc, word asc, positive frequency only)
+/// of a terminal trie node as a one-edit neighbor, deduplicated by folded key.
+priv fn split_pack_terminal_add(
+    engine: Engine,
+    node: u64,
+    piece_key: str,
+    mut found: Vec<SplitEditNeighbor>
+) {
+    let nodes: Vec<TrieNode> = engine.lex_trie
+    if node == u64.MAX || node >= nodes.len() { return }
+    let tcount: u64 = nodes[node].term_count
+    if tcount == 0u64 { return }
+    let tlo: u64 = nodes[node].term_lo
+    let key: str = engine.words[tlo].key
+    if key == piece_key { return }
+    let any: bool = false
+    let best_freq: u64 = 0u64
+    let best_word: str = ""
+    let ti: u64 = tlo
+    while ti < tlo + tcount {
+        let f: u64 = engine.words[ti].freq
+        let w: str = engine.words[ti].word
+        if f > 0u64 && (!any || f > best_freq || (f == best_freq && w < best_word)) {
+            any = true
+            best_freq = f
+            best_word = w.clone()
         }
+        ti += 1u64
+    }
+    if !any { return }
+    let duplicate: bool = for i in 0u64..found.len() {
+        if found[i].key == key { break true }
+    } else { false }
+    if !duplicate {
+        found.push(SplitEditNeighbor { key: key.clone(), surface: best_word, freq: best_freq })
     }
 }
 
-priv fn split_edit_neighbor_add(
+/// User-dictionary half of the one-edit neighbor lookup: the pack keeps precedence,
+/// so a candidate key already present in `found` is skipped.
+priv fn split_user_neighbor_add(
     engine: Engine,
     cps: Vec<u32>,
     piece_key: str,
     mut found: Vec<SplitEditNeighbor>
 ) {
     if cps_eq_str(cps, piece_key) { return }
-    let nb: SplitEditNeighbor = match lex_neighbor_match(engine, cps) {
+    if !engine.personalized || engine.user_words.len() == 0u64 { return }
+    let nb: SplitEditNeighbor = match lex_neighbor_match_words(engine, engine.user_words, cps) {
         .Some(m) => m,
         .None => return,
     }
     let duplicate: bool = for i in 0u64..found.len() {
-        if cps_eq_str(cps, found[i].key) { break true }
+        if found[i].key == nb.key { break true }
     } else { false }
     if !duplicate { found.push(nb) }
 }
@@ -2201,55 +2603,135 @@ priv fn split_edit_neighbor_add(
 /// Every folded lexicon key at exactly one edit (deletion, adjacent transposition,
 /// insertion or substitution over the pack alphabet) from `piece_key`, with the best
 /// surface of each key by frequency desc then word asc. The original key is excluded.
+/// The pack side walks the folded-key trie directly (cost independent of lexicon
+/// size); the user dictionary keeps the candidate-key generator.
 priv fn split_edit_neighbors(engine: Engine, piece_key: str) -> Vec<SplitEditNeighbor> {
     let found: Vec<SplitEditNeighbor> = Vec.new()
     let scalars: Vec<u32> = decode_scalars(piece_key)
     let len: u64 = scalars.len()
     if len == 0u64 { return found }
-    let cand: Vec<u32> = Vec.with_capacity(len + 1u64)
-    for i in 0u64..len {
-        cand.clear()
-        for j in 0u64..len {
-            if j != i { cand.push(scalars[j]) }
+    let nodes: Vec<TrieNode> = engine.lex_trie
+    // Deletions: walk the piece prefix once; positions past the last existing trie
+    // prefix cannot lead to a neighbor.
+    let di: u64 = 0u64
+    let dnode: u64 = 0u64
+    let dvalid: bool = true
+    while di < len {
+        if dvalid {
+            let node: u64 = trie_walk_range(nodes, dnode, scalars, di + 1u64, len)
+            split_pack_terminal_add(engine, node, piece_key, mut found)
+            let next: u64 = trie_child(nodes, dnode, scalars[di])
+            if next == u64.MAX {
+                dvalid = false
+            } else {
+                dnode = next
+            }
         }
-        split_edit_neighbor_add(engine, cand, piece_key, mut found)
+        di += 1u64
     }
+    // Adjacent transpositions.
     if len >= 2u64 {
-        for i in 0u64..(len - 1u64) {
-            if scalars[i] == scalars[i + 1u64] { continue }
-            cand.clear()
-            for j in 0u64..len {
-                if j == i {
-                    cand.push(scalars[i + 1u64])
-                } else if j == i + 1u64 {
-                    cand.push(scalars[i])
+        let ti: u64 = 0u64
+        let tnode: u64 = 0u64
+        let tvalid: bool = true
+        while ti + 1u64 < len {
+            if tvalid {
+                if scalars[ti] != scalars[ti + 1u64] {
+                    let n1: u64 = trie_child(nodes, tnode, scalars[ti + 1u64])
+                    if n1 != u64.MAX {
+                        let n2: u64 = trie_child(nodes, n1, scalars[ti])
+                        if n2 != u64.MAX {
+                            let node: u64 = trie_walk_range(nodes, n2, scalars, ti + 2u64, len)
+                            split_pack_terminal_add(engine, node, piece_key, mut found)
+                        }
+                    }
+                }
+                let next: u64 = trie_child(nodes, tnode, scalars[ti])
+                if next == u64.MAX {
+                    tvalid = false
                 } else {
-                    cand.push(scalars[j])
+                    tnode = next
                 }
             }
-            split_edit_neighbor_add(engine, cand, piece_key, mut found)
+            ti += 1u64
         }
     }
-    let letters: Vec<str> = engine.rules.alphabet
-    for letter in letters {
+    // Insertions and substitutions over single-scalar alphabet entries; the prefix
+    // node advances along the piece for each position without storing a path array.
+    for letter in engine.rules.alphabet {
         let dec: std.text.Decoded = std.text.decode_char(letter, 0u64)
         if dec.len != letter.len() { continue }
         let cp: u32 = dec.c
-        for i in 0u64..=len {
-            cand.clear()
-            for j in 0u64..=len {
-                if j == i { cand.push(cp) }
-                if j < len { cand.push(scalars[j]) }
+        let inode: u64 = 0u64
+        let ivalid: bool = true
+        let i: u64 = 0u64
+        while i <= len && ivalid {
+            let child: u64 = trie_child(nodes, inode, cp)
+            if child != u64.MAX {
+                let node: u64 = trie_walk_range(nodes, child, scalars, i, len)
+                split_pack_terminal_add(engine, node, piece_key, mut found)
+                if i < len && cp != scalars[i] {
+                    let node2: u64 = trie_walk_range(nodes, child, scalars, i + 1u64, len)
+                    split_pack_terminal_add(engine, node2, piece_key, mut found)
+                }
             }
-            split_edit_neighbor_add(engine, cand, piece_key, mut found)
+            if i < len {
+                let next: u64 = trie_child(nodes, inode, scalars[i])
+                if next == u64.MAX {
+                    ivalid = false
+                } else {
+                    inode = next
+                }
+            }
+            i += 1u64
         }
+    }
+    // User dictionary candidates; only needed when the user layer is active.
+    if engine.personalized && engine.user_words.len() > 0u64 {
+        let cand: Vec<u32> = Vec.with_capacity(len + 1u64)
         for i in 0u64..len {
-            if cp == scalars[i] { continue }
             cand.clear()
             for j in 0u64..len {
-                if j == i { cand.push(cp) } else { cand.push(scalars[j]) }
+                if j != i { cand.push(scalars[j]) }
             }
-            split_edit_neighbor_add(engine, cand, piece_key, mut found)
+            split_user_neighbor_add(engine, cand, piece_key, mut found)
+        }
+        if len >= 2u64 {
+            for i in 0u64..(len - 1u64) {
+                if scalars[i] == scalars[i + 1u64] { continue }
+                cand.clear()
+                for j in 0u64..len {
+                    if j == i {
+                        cand.push(scalars[i + 1u64])
+                    } else if j == i + 1u64 {
+                        cand.push(scalars[i])
+                    } else {
+                        cand.push(scalars[j])
+                    }
+                }
+                split_user_neighbor_add(engine, cand, piece_key, mut found)
+            }
+        }
+        for letter in engine.rules.alphabet {
+            let dec: std.text.Decoded = std.text.decode_char(letter, 0u64)
+            if dec.len != letter.len() { continue }
+            let cp: u32 = dec.c
+            for i in 0u64..=len {
+                cand.clear()
+                for j in 0u64..=len {
+                    if j == i { cand.push(cp) }
+                    if j < len { cand.push(scalars[j]) }
+                }
+                split_user_neighbor_add(engine, cand, piece_key, mut found)
+            }
+            for i in 0u64..len {
+                if cp == scalars[i] { continue }
+                cand.clear()
+                for j in 0u64..len {
+                    if j == i { cand.push(cp) } else { cand.push(scalars[j]) }
+                }
+                split_user_neighbor_add(engine, cand, piece_key, mut found)
+            }
         }
     }
     found.sort_by(|a: SplitEditNeighbor, b: SplitEditNeighbor| -> Ordering {
@@ -2694,13 +3176,12 @@ priv fn ctx_collect(
     engine: Engine,
     prev_key: str,
     cur_key: str,
-    present: bool,
+    flags: CtxCollectFlags,
     pattern: CasePattern,
     pkey: str,
-    is_tri: bool,
     mut xs: Vec<CtxSurface>
 ) -> u64 {
-    if !present { return 0u64 }
+    if !flags.present { return 0u64 }
     let raw: Vec<NextCand> = collect_next(engine, prev_key, cur_key)
     let fold_rules: Vec<RulePair> = engine.rules.fold_rules
     let from_cps: Vec<u32> = engine.rules.fold_from_cps
@@ -2710,14 +3191,20 @@ priv fn ctx_collect(
         total += nc.weight
         let cased: str = apply_input_case(engine, nc.text, pattern)
         if !fold_starts_with_scalars(fold_rules, from_cps, cased, pkey_scalars) { continue }
-        ctx_surface_add(mut xs, cased, nc.weight, is_tri)
+        ctx_surface_add(mut xs, cased, nc.weight, flags.is_tri)
     }
     total
 }
 
 /// True when a candidate surface (already folded into `cps`) is a user-dictionary word
 /// matching the folded prefix through `key` or `prefix_key`, mirroring the user ranges
-/// of `predict_folded`. Returns false without scanning when the layer is off or empty.
+/// of `predict_folded`, and long enough to be worth promoting. Returns false without
+/// scanning when the layer is off or empty.
+///
+/// Promoted words are emitted before pack candidates, so promotion is limited to
+/// `USER_PREFIX_MIN_PLEN` typed scalars and `USER_PREFIX_MIN_WLEN` user scalars:
+/// shorter matches are where unrelated user words hide the expected pack hit on new
+/// text, while longer already-typed matches are the deliberate user-word case.
 priv fn ctx_user_prefix_match(engine: Engine, cps: Vec<u32>, pkey: str) -> bool {
     if pkey.len() == 0u64 || !engine.personalized || engine.user_words.len() == 0u64 {
         return false
@@ -2726,15 +3213,19 @@ priv fn ctx_user_prefix_match(engine: Engine, cps: Vec<u32>, pkey: str) -> bool 
     if pos >= engine.user_words.len() || !cps_eq_str(cps, engine.user_words[pos].key) {
         return false
     }
-    engine.user_words[pos].key.starts_with(pkey)
+    let matches: bool = engine.user_words[pos].key.starts_with(pkey)
         || engine.user_words[pos].prefix_key.starts_with(pkey)
+    if !matches { return false }
+    engine.user_words[pos].key.char_count() >= USER_PREFIX_MIN_WLEN
+        && pkey.char_count() >= USER_PREFIX_MIN_PLEN
 }
 
 /// Contextual prefix candidates: prefix completions from `predict` fused with n-gram
 /// continuations of the bigram `(prev1)` and, when `prev2` is non-empty, the trigram
 /// `(prev2, prev1)`. Scores are a deterministic interpolation of trigram, bigram and
 /// unigram probabilities; rank is score desc, frequency desc, text asc, except that
-/// user-dictionary words matching a non-empty prefix are emitted before pack candidates.
+/// user-dictionary words promoted by `ctx_user_prefix_match` are emitted before pack
+/// candidates.
 priv fn predict_folded_ctx(
     engine: Engine,
     input: CtxPrefixInput
@@ -2748,20 +3239,18 @@ priv fn predict_folded_ctx(
         engine,
         "",
         input.prev1_key,
-        has_big,
+        CtxCollectFlags { present: has_big, is_tri: false },
         pattern,
         input.key,
-        false,
         mut surfaces,
     )
     let t_tri: u64 = ctx_collect(
         engine,
         input.prev2_key,
         input.prev1_key,
-        has_tri,
+        CtxCollectFlags { present: has_tri, is_tri: true },
         pattern,
         input.key,
-        true,
         mut surfaces,
     )
     let prefixes: Vec<str> = input.prefixes
@@ -2808,9 +3297,9 @@ priv fn predict_folded_ctx(
             up += 1u64
         }
     }
-    let active: f64 = CTX_LAMBDA_UNIGRAM
-    if t_big > 0u64 { active += CTX_LAMBDA_BIGRAM }
-    if t_tri > 0u64 { active += CTX_LAMBDA_TRIGRAM }
+    let active: f64 = PREFIX_LAMBDA_UNIGRAM
+    if t_big > 0u64 { active += PREFIX_LAMBDA_BIGRAM }
+    if t_tri > 0u64 { active += PREFIX_LAMBDA_TRIGRAM }
     let total_freq: f64 = if engine.personalized {
         engine.total_freq + engine.user_total_freq.to_f64()
     } else {
@@ -2825,13 +3314,13 @@ priv fn predict_folded_ctx(
         let freq: u64 = lex_max_freq_scalars(engine, key_cps)
         let prob: f64 = 0.0
         if t_tri > 0u64 {
-            prob += CTX_LAMBDA_TRIGRAM * (s.w_tri.to_f64() / t_tri.to_f64())
+            prob += PREFIX_LAMBDA_TRIGRAM * (s.w_tri.to_f64() / t_tri.to_f64())
         }
         if t_big > 0u64 {
-            prob += CTX_LAMBDA_BIGRAM * (s.w_big.to_f64() / t_big.to_f64())
+            prob += PREFIX_LAMBDA_BIGRAM * (s.w_big.to_f64() / t_big.to_f64())
         }
         if total_freq > 0.0 {
-            prob += CTX_LAMBDA_UNIGRAM * (freq.to_f64() / total_freq)
+            prob += PREFIX_LAMBDA_UNIGRAM * (freq.to_f64() / total_freq)
         }
         let normalized: f64 = if active > 0.0 { prob / active } else { 0.0 }
         let score_f: f64 = (normalized * CTX_SCORE_SCALE).round()
@@ -2913,7 +3402,13 @@ pub fn Engine.suggest_ex(
     max_edits: u64,
     want_autocorrect: bool
 ) -> Vec<SuggestExItem> {
-    engine.suggest_ex_impl(word, prev, "", max_edits, want_autocorrect, false)
+    engine.suggest_ex_impl(
+        word,
+        prev,
+        "",
+        max_edits,
+        SuggestExFlags { want_autocorrect: want_autocorrect, use_context: false },
+    )
 }
 
 /// Contextual variant of `suggest_ex`: `C`, `S` and `auto` are computed exactly as in
@@ -2928,7 +3423,13 @@ pub fn Engine.suggest_ex_ctx(
     max_edits: u64,
     want_autocorrect: bool
 ) -> Vec<SuggestExItem> {
-    engine.suggest_ex_impl(word, prev1, prev2, max_edits, want_autocorrect, true)
+    engine.suggest_ex_impl(
+        word,
+        prev1,
+        prev2,
+        max_edits,
+        SuggestExFlags { want_autocorrect: want_autocorrect, use_context: true },
+    )
 }
 
 /// True when `text` folds to a key held by the active user dictionary. Allocation-free
@@ -2958,13 +3459,12 @@ priv fn Engine.suggest_ex_impl(
     prev1: str,
     prev2: str,
     max_edits: u64,
-    want_autocorrect: bool,
-    use_context: bool
+    flags: SuggestExFlags
 ) -> Vec<SuggestExItem> {
     let out: Vec<SuggestExItem> = Vec.new()
     let key: str = engine.rules.fold(word)
     let prev_key: str = engine.rules.fold(prev1)
-    let prev2_key: str = if use_context { engine.rules.fold(prev2) } else { "" }
+    let prev2_key: str = if flags.use_context { engine.rules.fold(prev2) } else { "" }
     // A non-empty prefix must be a valid token to complete; invalid input such as
     // `deep-` or `--` must not inherit hyphenated user words through raw string match.
     let token_ok: bool = word.len() == 0u64 || engine.rules.is_valid_token(word)
@@ -2973,7 +3473,7 @@ priv fn Engine.suggest_ex_impl(
     } else {
         Vec.new()
     }
-    let short_ctx: Vec<CorrCand> = if use_context {
+    let short_ctx: Vec<CorrCand> = if flags.use_context {
         collect_ctx_short_corrections(
             engine,
             CtxShortInput {
@@ -2988,7 +3488,7 @@ priv fn Engine.suggest_ex_impl(
         Vec.new()
     }
 
-    if want_autocorrect {
+    if flags.want_autocorrect {
         let corr: Vec<CorrCand> = collect_corrections(engine, word, key, prev_key, max_edits)
         let auto: bool = if corr.len() > 0u64 {
             let top: CorrCand = corr[0].clone()
@@ -3090,7 +3590,7 @@ priv fn Engine.suggest_ex_impl(
         })
     }
 
-    if use_context && prev_key.len() > 0u64 {
+    if flags.use_context && prev_key.len() > 0u64 {
         if token_ok {
             let ctx_prefixes: Vec<PrefixCand> = predict_folded_ctx(
                 engine,
