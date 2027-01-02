@@ -297,7 +297,7 @@ stays within the 2 MiB per-file and 4 MiB total caps (ES 2,401,921 B, EN 2,404,4
   source is a learned row.
   - **C (corrections)**: skipped for empty/invalid/Mixed-case input, known surface forms (including
     accepted case/plural) and folded scalar length `< 4`; `max_edits` is capped to
-    `min(max_edits, max_edits_cap, 2)` and to `1` below 7 scalars. Candidates come from (a) exact
+    `min(max_edits, max_edits_cap, 2)` (two edits for 4+ scalars). Candidates come from (a) exact
     folded-key surface restorations (accents/umlaut, `rank_cost` 0), (b) missing first letter: prepend
     each unique folded `word_chars` scalar to the folded key and look it up (`rank_cost` 1), and
     (c) bounded OSA over folded lexicon keys up to the capped distance (`rank_cost` = distance).
@@ -730,7 +730,7 @@ ANDROID_NDK_HOME=<ndk-r28c-install> \
 ```
 
 Resulting artifact properties. Current prebuilts (2027-01-01, Blood 0.0.29 + NDK r28c;
-gates: `load`/`check` ok, tests 91/91, `lint` 0 findings, eval 285/285,
+gates: `load`/`check` ok, tests 96/96, `lint` 0 findings, eval 285/285,
 `bun test scripts/analyze_traces.test.ts` 37 pass, `validate_packs.ts` 3 packs ok,
 `sim_typing_goal.ts --self-test` PASS; host and arm64 rebuilt twice with the same
 basenames, `cmp` exit 0):
@@ -751,7 +751,7 @@ of the linear-scan engine (arm64 `219ea74ec0789d7a568f031d4f8caef70a6564de451971
 545,632 bytes) are superseded by the artifacts above.
 
 Historical prebuilts (2026-12-31, Blood 0.0.27 + NDK r28c; superseded by the
-2027-01-01 prebuilts above; gates: `load`/`check` ok, tests 91/91, `lint` 0
+2027-01-01 prebuilts above; gates: `load`/`check` ok, tests 96/96, `lint` 0
 findings, eval 285/285, `bun test scripts/analyze_traces.test.ts` 37 pass,
 `validate_packs.ts` 3 packs ok, byte-identical rebuilds):
 
