@@ -67,7 +67,7 @@ EN 0.2.0, RU 0.2.0. Catalog: `catalog.json` (must stay identical to the app's
 ## Structure
 
 - `src/{rules,pack,engine,cabi}.blood`: engine sources and C ABI (including the 6
-  K14 personalization exports); `src/*_tests.blood`: Blood tests (91/91 expected,
+  K14 personalization exports); `src/*_tests.blood`: Blood tests (96/96 expected,
   including `src/alloc_budget_tests.blood` and `src/property_tests.blood`).
 - `packs/{es,en,ru}/`: `manifest.json` (inventory with size + SHA-256 per payload),
   `rules.json`, `lexicon.txt`, `ngrams.txt`.
@@ -105,8 +105,9 @@ Blood toolchain (not public; 0.0.29 is the current default and the toolchain tha
 ran the gates below and built the 2027-01-01 prebuilts) is required for
 compilation, tests and evals; CI only runs the Bun validation above. Expected
 results: `load`/`check` ok, `blood test
-teclado_blood_core --frozen` 91/91 (62 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d
-+ 1 allocation budget + 8 properties), `lint` 0, eval 285/285:
+teclado_blood_core --frozen` 96/96 (62 base + 2 two-edit + 3 near-space + 10 K14
++ 3 K22a + 5 K25b + 2 K25d + 1 allocation budget + 8 properties), `lint` 0, eval
+285/285:
 
 ```sh
 blood --db <tmp-db> load .

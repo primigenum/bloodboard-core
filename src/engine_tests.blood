@@ -887,6 +887,200 @@ test "real spanish suggest_ex auto gate requires a measured confidence margin" {
     }
 }
 
+/// Small lexicon with isolated targets at 4, 5, 6 and 7 scalars so two-edit probes
+/// have a single expected correction per typed token.
+priv fn write_two_edit_pack(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lex: str = std.text.with_capacity(64u64)
+    lex.push("casa\t100\n")
+    lex.push("camino\t90\n")
+    lex.push("perro\t80\n")
+    lex.push("ventana\t70\n")
+    let ng: str = std.text.with_capacity(32u64)
+    ng.push("hola\tcasa\t100\n")
+    write_pack_text(root, rules_json_with_limit(4u64), lex, ng)?
+}
+
+test "suggest_ex allows two-edit chips for 4, 5, 6 and 7 scalar words" {
+    provide { std.sys.MemFs } {
+        write_two_edit_pack("/two_edit")?
+        let engine: Engine = Engine.load("/two_edit")?
+        // 4 scalars, two substitutions.
+        let c4: Vec<SuggestExItem> = engine.suggest_ex("coso", "", 2u64, true)
+        assert sx_first_text(c4, SUGGEST_EX_C) == "casa"
+        assert !sx_any_auto(c4)
+        // 5 scalars, two substitutions.
+        let c5: Vec<SuggestExItem> = engine.suggest_ex("parra", "", 2u64, true)
+        assert sx_first_text(c5, SUGGEST_EX_C) == "perro"
+        assert !sx_any_auto(c5)
+        // 6 scalars, two substitutions.
+        let c6: Vec<SuggestExItem> = engine.suggest_ex("cimina", "", 2u64, true)
+        assert sx_first_text(c6, SUGGEST_EX_C) == "camino"
+        assert !sx_any_auto(c6)
+        // Adjacent transposition plus substitution.
+        let trans: Vec<SuggestExItem> = engine.suggest_ex("caimna", "", 2u64, true)
+        assert sx_first_text(trans, SUGGEST_EX_C) == "camino"
+        assert !sx_any_auto(trans)
+        // Two insertions, deletion plus substitution, and two deletions.
+        let ins: Vec<SuggestExItem> = engine.suggest_ex("casado", "", 2u64, true)
+        assert sx_first_text(ins, SUGGEST_EX_C) == "casa"
+        assert !sx_any_auto(ins)
+        let delsub: Vec<SuggestExItem> = engine.suggest_ex("cmina", "", 2u64, true)
+        assert sx_first_text(delsub, SUGGEST_EX_C) == "camino"
+        assert !sx_any_auto(delsub)
+        let del2: Vec<SuggestExItem> = engine.suggest_ex("cmin", "", 2u64, true)
+        assert sx_first_text(del2, SUGGEST_EX_C) == "camino"
+        assert !sx_any_auto(del2)
+        // 7+ scalars keep two edits; transposition plus deletion reaches a 7-scalar target.
+        let c7: Vec<SuggestExItem> = engine.suggest_ex("venteno", "", 2u64, true)
+        assert sx_first_text(c7, SUGGEST_EX_C) == "ventana"
+        assert !sx_any_auto(c7)
+        let deltrans: Vec<SuggestExItem> = engine.suggest_ex("vetnan", "", 2u64, true)
+        assert sx_first_text(deltrans, SUGGEST_EX_C) == "ventana"
+        assert !sx_any_auto(deltrans)
+    }
+}
+
+test "suggest_ex keeps one-edit, short-word and max_edits limits on two-edit words" {
+    provide { std.sys.MemFs } {
+        write_two_edit_pack("/two_edit_limit")?
+        let engine: Engine = Engine.load("/two_edit_limit")?
+        // One edit on 4..6 scalars keeps C and the current auto behavior.
+        let one4: Vec<SuggestExItem> = engine.suggest_ex("caza", "", 2u64, true)
+        assert sx_first_text(one4, SUGGEST_EX_C) == "casa"
+        assert sx_auto_text(one4, SUGGEST_EX_C, "casa")
+        let one5: Vec<SuggestExItem> = engine.suggest_ex("pero", "", 2u64, true)
+        assert sx_first_text(one5, SUGGEST_EX_C) == "perro"
+        let one6: Vec<SuggestExItem> = engine.suggest_ex("caminp", "", 2u64, true)
+        assert sx_first_text(one6, SUGGEST_EX_C) == "camino"
+        // max_edits=1 still caps every length at one edit; max_edits=0 keeps no C.
+        let lim4: Vec<SuggestExItem> = engine.suggest_ex("coso", "", 1u64, true)
+        assert sx_kind_texts(lim4, SUGGEST_EX_C).len() == 0u64
+        let lim5: Vec<SuggestExItem> = engine.suggest_ex("parra", "", 1u64, true)
+        assert sx_kind_texts(lim5, SUGGEST_EX_C).len() == 0u64
+        let lim6: Vec<SuggestExItem> = engine.suggest_ex("cimina", "", 1u64, true)
+        assert sx_kind_texts(lim6, SUGGEST_EX_C).len() == 0u64
+        let lim7: Vec<SuggestExItem> = engine.suggest_ex("venteno", "", 1u64, true)
+        assert sx_kind_texts(lim7, SUGGEST_EX_C).len() == 0u64
+        let one_lim: Vec<SuggestExItem> = engine.suggest_ex("caza", "", 1u64, true)
+        assert sx_first_text(one_lim, SUGGEST_EX_C) == "casa"
+        let zero: Vec<SuggestExItem> = engine.suggest_ex("caza", "", 0u64, true)
+        assert sx_kind_texts(zero, SUGGEST_EX_C).len() == 0u64
+        // 2-3 scalars stay unchanged: legacy needs 4+ scalars and short contextual
+        // corrections accept exactly one edit even when max_edits is two.
+        let short_legacy: Vec<SuggestExItem> = engine.suggest_ex("cas", "", 2u64, true)
+        assert sx_kind_texts(short_legacy, SUGGEST_EX_C).len() == 0u64
+        let short_two_edits: Vec<SuggestExItem> = engine.suggest_ex_ctx("cos", "hola", "", 2u64, false)
+        assert sx_kind_texts(short_two_edits, SUGGEST_EX_C).len() == 0u64
+        let short_ctx_legacy: Vec<SuggestExItem> = engine.suggest_ex_ctx("cos", "hola", "", 2u64, true)
+        assert sx_kind_texts(short_ctx_legacy, SUGGEST_EX_C).len() == 0u64
+        let short_one_edit: Vec<SuggestExItem> = engine.suggest_ex_ctx("cas", "hola", "", 2u64, false)
+        assert sx_first_text(short_one_edit, SUGGEST_EX_C) == "casa"
+        assert !sx_any_auto(short_one_edit)
+    }
+}
+
+test "nearSpaceLettersAfterHolaAreUnknownExceptPluralS" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        assert engine.is_known("hola")
+        assert engine.is_known("casas") && engine.is_known("luces")
+        assert !engine.is_known("perrros")
+        // `holas` has no lexicon entry; plural_rules `s -> ""` accepts it as a plural.
+        assert engine.is_known("holas")
+        let near: Vec<str> = Vec.new()
+        near.push("holam")
+        near.push("holaz")
+        near.push("holax")
+        near.push("holac")
+        near.push("holav")
+        near.push("holab")
+        near.push("holan")
+        for word in near {
+            assert !engine.is_known(word)
+        }
+    }
+}
+
+test "nearSpaceLetterAfterHolaOffersOneEditAutoCorrection" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        let near: Vec<str> = Vec.new()
+        near.push("holam")
+        near.push("holaz")
+        near.push("holax")
+        near.push("holac")
+        near.push("holav")
+        near.push("holab")
+        for word in near {
+            let one: Vec<SuggestExItem> = engine.suggest_ex(word, "", 1u64, true)
+            assert sx_kind_texts(one, SUGGEST_EX_C).len() == 1u64
+            assert sx_first_text(one, SUGGEST_EX_C) == "hola"
+            assert sx_auto_text(one, SUGGEST_EX_C, "hola")
+            assert sx_origin_of(one, SUGGEST_EX_C, "hola") == ORIGIN_PACK
+            let two: Vec<SuggestExItem> = engine.suggest_ex(word, "", 2u64, true)
+            let cs: Vec<str> = sx_kind_texts(two, SUGGEST_EX_C)
+            assert cs.len() == 3u64
+            assert cs[0] == "hola" && cs[1] == "hora" && cs[2] == "horas"
+            assert sx_auto_text(two, SUGGEST_EX_C, "hola")
+            assert !sx_auto_text(two, SUGGEST_EX_C, "hora")
+            assert !sx_auto_text(two, SUGGEST_EX_C, "horas")
+            assert sx_origin_of(two, SUGGEST_EX_C, "hola") == ORIGIN_PACK
+        }
+        // `holan` also reaches `molan` (one edit) and the `holandés` prefix completions.
+        let holan1: Vec<SuggestExItem> = engine.suggest_ex("holan", "", 1u64, true)
+        let holan_c1: Vec<str> = sx_kind_texts(holan1, SUGGEST_EX_C)
+        assert holan_c1.len() == 2u64 && holan_c1[0] == "hola" && holan_c1[1] == "molan"
+        assert sx_auto_text(holan1, SUGGEST_EX_C, "hola")
+        assert !sx_auto_text(holan1, SUGGEST_EX_C, "molan")
+        assert vec_contains_text(sx_kind_texts(holan1, SUGGEST_EX_P), "holandés")
+        let holan2: Vec<SuggestExItem> = engine.suggest_ex("holan", "", 2u64, true)
+        let holan_c2: Vec<str> = sx_kind_texts(holan2, SUGGEST_EX_C)
+        assert holan_c2.len() == 3u64 && holan_c2[2] == "han"
+        assert !sx_auto_text(holan2, SUGGEST_EX_C, "han")
+        // `holas` is known through plural_rules `s -> ""`, so it yields no C chips.
+        let holas: Vec<SuggestExItem> = engine.suggest_ex("holas", "", 2u64, true)
+        assert sx_kind_texts(holas, SUGGEST_EX_C).len() == 0u64
+        assert !sx_any_auto(holas)
+        // Contextual variant keeps the same one-edit auto correction.
+        let ctx: Vec<SuggestExItem> = engine.suggest_ex_ctx("holam", "que", "", 2u64, true)
+        let ctx_c: Vec<str> = sx_kind_texts(ctx, SUGGEST_EX_C)
+        assert ctx_c.len() == 3u64 && ctx_c[0] == "hola" && ctx_c[1] == "hora" && ctx_c[2] == "horas"
+        assert sx_auto_text(ctx, SUGGEST_EX_C, "hola")
+        assert !sx_auto_text(ctx, SUGGEST_EX_C, "hora")
+        assert sx_origin_of(ctx, SUGGEST_EX_C, "hola") == ORIGIN_PACK
+        // Disabling autocorrection drops the legacy C tier altogether.
+        let off: Vec<SuggestExItem> = engine.suggest_ex("holam", "", 2u64, false)
+        assert sx_kind_texts(off, SUGGEST_EX_C).len() == 0u64
+    }
+}
+
+test "twoEditCandidateNearSpaceLetterNeverAuto" {
+    provide { std.sys.SystemFs } {
+        let engine: Engine = Engine.load("packs/es")?
+        // Two near-space letters appended: `hola` is two deletions away (distance 2).
+        let one: Vec<SuggestExItem> = engine.suggest_ex("holazx", "", 1u64, true)
+        assert sx_kind_texts(one, SUGGEST_EX_C).len() == 0u64
+        let two: Vec<SuggestExItem> = engine.suggest_ex("holazx", "", 2u64, true)
+        let cs: Vec<str> = sx_kind_texts(two, SUGGEST_EX_C)
+        assert cs.len() == 3u64 && cs[0] == "hola" && cs[1] == "hogaza" && cs[2] == "golazo"
+        assert !sx_any_auto(two)
+        assert sx_origin_of(two, SUGGEST_EX_C, "hola") == ORIGIN_PACK
+        // Another two-edit near-space token: never auto.
+        let alt: Vec<SuggestExItem> = engine.suggest_ex("holaxz", "", 2u64, true)
+        let alt_cs: Vec<str> = sx_kind_texts(alt, SUGGEST_EX_C)
+        assert alt_cs.len() == 1u64 && alt_cs[0] == "hola"
+        assert !sx_any_auto(alt)
+        // Context does not promote a distance-2 candidate to auto.
+        let ctx: Vec<SuggestExItem> = engine.suggest_ex_ctx("holazx", "que", "", 2u64, true)
+        let ctx_cs: Vec<str> = sx_kind_texts(ctx, SUGGEST_EX_C)
+        assert ctx_cs.len() == 3u64 && ctx_cs[0] == "hola"
+        assert !sx_any_auto(ctx)
+        // Distance 1 keeps its auto correction for contrast.
+        let near: Vec<SuggestExItem> = engine.suggest_ex("holam", "", 2u64, true)
+        assert sx_auto_text(near, SUGGEST_EX_C, "hola")
+    }
+}
+
 test "real spanish suggest_ex splits restore accents and enie from the lexicon" {
     provide { std.sys.SystemFs } {
         let engine: Engine = Engine.load("packs/es")?

@@ -105,14 +105,15 @@ published), the download step prints a warning and skips only that mode.
 
 Measured 2026-12-27/28 for K25b with the Blood 0.0.23 toolchain (the K25b arm64
 prebuilt was produced with 0.0.21 + NDK r28c): `load`/`check` ok, tests 63/63 at
-K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 91/91), `lint` 0, eval
+K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 96/96), `lint` 0, eval
 285/285, exit code 0:
 
 - Blood gates: `load`, `check`, tests **63/63** at K25b (45 base + 10 K14 + 3 K22a
   + 5 K25b) and `lint` 0. K25d re-ran the gates on 2026-12-28 with Blood 0.0.23:
   tests **65/65** at K25d (45 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d), `lint` 0,
-  eval 285/285 and `validate_packs.ts` 3 packs ok; the current suite is 91/91
-  (62 base + 10 K14 + 3 K22a + 5 K25b + 2 K25d + 1 allocation budget + 8 properties),
+  eval 285/285 and `validate_packs.ts` 3 packs ok; the current suite is 96/96
+  (62 base + 2 two-edit + 3 near-space + 10 K14 + 3 K22a + 5 K25b + 2 K25d
+  + 1 allocation budget + 8 properties),
   including the compound-hyphen, user-dictionary prefix/ranking, user `C`/`S` origin
   and `next_words` personalization tests (plus the user-context promotion ahead of
   learned-only rows); see [`eval/predictions_k25d.md`](eval/predictions_k25d.md).
@@ -213,7 +214,7 @@ K25b (45 base + 10 K14 + 3 K22a + 5 K25b; current suite 91/91), `lint` 0, eval
   (`min(learned, pack)`), so it amplifies a pack context but cannot invent one.
   Two Blood tests added (`history feeding policy replays deterministically`,
   `contextual P bounds learned rows and mass`), total 65/65 at K25d (current suite
-  91/91); the C ABI exports, header and `LearnedNgram` layout are unchanged (19 exported symbols). Personalized
+  96/96); the C ABI exports, header and `LearnedNgram` layout are unchanged (19 exported symbols). Personalized
   `next_words` with a 500-per-mille history improves EN top1 (+0.22 points) and
   slightly lowers ES (-0.57) and RU (-0.12); `autoBAD` stays at the clean baseline
   in all groups ES/EN/RU. Metrics, split hashes, `autoBAD` comparison and commands:
@@ -367,7 +368,7 @@ host x86_64 `libteclado_blood_host.so` 547,640 bytes, SHA-256
 `teclado_blood.h` (3,444 bytes, 19 symbols).
 
 Gates for the current sources ran with Blood 0.0.29 (load/check ok, `test
-teclado_blood_core --frozen` 91/91, `lint` 0, eval 285/285; `validate_packs.ts`
+teclado_blood_core --frozen` 96/96, `lint` 0, eval 285/285; `validate_packs.ts`
 3 packs ok and `analyze_traces.test.ts` 37 pass) and rebuilds of the prebuilt
 sources are byte-identical with the same packs and C ABI.
 Historical K25b reference

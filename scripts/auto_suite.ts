@@ -401,8 +401,9 @@ function main(): void {
         fail("suggest_ex_ctx buffer growth exhausted");
     }
 
+    // Engine correction budget: 4+ scalars get up to two edits (auto still gated at distance <= 1).
     function maxEditsFor(word: string): number {
-        return [...word].length > 5 ? 2 : 1;
+        return [...word].length >= 4 ? 2 : 1;
     }
 
     function decodeScore(score: number): { rc: number; freq: number; ctx: number } {
